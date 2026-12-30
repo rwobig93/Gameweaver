@@ -846,6 +846,24 @@ fn compare_keeps_what_servers_depend_on() {
         e["definition"]["launch"].as_array_mut().unwrap().push(step);
     });
     assert_eq!(compare(&Catalog::new(), &helper), Vec::<String>::new());
+    // A world that is made for a server that has one under another name.
+    let first = |creates: Option<&str>, revision: u32| {
+        Catalog::with(|e| {
+            e["paths_revision"] = json!(revision);
+            if let Some(creates) = creates {
+                let mut step = e["definition"]["launch"][0].clone();
+                step["key"] = json!("create");
+                step["first_start"] = json!({ "creates": creates });
+                e["definition"]["launch"].as_array_mut().unwrap().push(step);
+            }
+        })
+    };
+    let one = first(Some("saves/one.zip"), 0);
+    for old in [first(None, 0), first(Some("saves/world.zip"), 0)] {
+        assert_finding(&compare(&old, &one), ENTRY, "first start");
+        let said = first(Some("saves/one.zip"), 1);
+        assert_eq!(compare(&old, &said), Vec::<String>::new());
+    }
 
     let empty = Catalog::new();
     std::fs::remove_dir_all(empty.path().join("games")).unwrap();

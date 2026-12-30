@@ -98,6 +98,14 @@ describe("ProfileDetail", () => {
 		expect(await screen.findByRole("button", { name: "Discard my changes and reload" })).toBeInTheDocument();
 	});
 
+	it("says which step runs only before the first start", async () => {
+		const create = { key: "create", executable: "game.sh", args: [], priority: 2, first_start: { creates: "saves/world.zip" } };
+		const definition = { ...DEFINITION, launch: [...DEFINITION.launch, create] };
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile({ definition: definition as never }));
+		await renderDetail("startup");
+		expect(await screen.findByText("Runs before the first start, while saves/world.zip is missing")).toBeInTheDocument();
+	});
+
 	it("saves the launch order chosen with the Move buttons", async () => {
 		vi.spyOn(profilesApi, "get").mockResolvedValue(profile());
 		const save = vi.spyOn(profilesApi, "save").mockResolvedValue(profile({ version: 4 }));

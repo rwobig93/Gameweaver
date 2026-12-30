@@ -27,11 +27,11 @@ pub mod variables;
 pub use admin::{AdminKind, AdminPatch, AdminReason};
 pub use diff::{Difference, Kept, overlay_between};
 pub use launch::{
-    LaunchCommand, LaunchError, Program, build_launch, launch_order, primary_index, primary_step,
-    secondary_steps,
+    LaunchCommand, LaunchError, Program, build_first_start, build_launch, first_start_step,
+    launch_order, primary_index, primary_step, secondary_steps,
 };
 pub use model::{
-    ArchiveFolder, ConfigItem, ContentType, Definition, Interpreter, ItemId, ItemPatch,
+    ArchiveFolder, ConfigItem, ContentType, Definition, FirstStart, Interpreter, ItemId, ItemPatch,
     LaunchOption, LaunchPatch, LaunchStep, ModFileLayout, ModSpec, OVERLAY_SCHEMA_VERSION, Os,
     ParseError, PerSystem, PortOffset, PortProtocol, PortRequirement, PortRole, PortSpec,
     ProfileOverlay, ProgramPatch, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessPatch,

@@ -28,6 +28,7 @@ pub mod attach;
 pub mod boot;
 #[cfg(test)]
 pub mod fake;
+pub mod first_start;
 pub mod host;
 pub mod ipc_auth;
 pub mod ipc_server;
@@ -188,6 +189,16 @@ pub trait Runtime: fmt::Debug + Send + Sync + 'static {
     /// Re-attach to every server with a runtime record and report what was found, one
     /// outcome per record.
     fn attach_all(&self) -> BoxFuture<'_, Result<Vec<AttachOutcome>, RuntimeError>>;
+
+    /// Before a start that somebody asked for: runs the step that makes a file the game needs,
+    /// while the file is missing. Everything else that starts a server only refuses then, so a
+    /// lost world is never replaced behind the back of its owner.
+    fn first_start<'a>(
+        &'a self,
+        _server: &'a ServerRecord,
+    ) -> BoxFuture<'a, Result<(), RuntimeError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
 
     /// Launch `server`; a server that is already running is left alone.
     fn start<'a>(&'a self, server: &'a ServerRecord) -> BoxFuture<'a, Result<(), RuntimeError>>;

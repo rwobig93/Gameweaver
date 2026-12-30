@@ -298,6 +298,7 @@ async fn a_crash_is_restarted_within_the_policy_and_the_loop_is_stopped_at_its_l
     rig.runtime.crash(id, Some(3));
     rig.reconciler.pass().await.unwrap();
     assert_eq!(rig.runtime.starts(id), 1, "the first restart waits 5 s");
+    assert_eq!(rig.runtime.first_starts(id), 0, "nobody asked for a start");
     assert_eq!(
         rig.states(id).await.last(),
         Some(&(ServerRunState::Crashed, "crash".to_owned(), Some(3)))

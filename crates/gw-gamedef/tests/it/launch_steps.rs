@@ -26,6 +26,112 @@ fn codes(def: &Definition) -> Vec<IssueCode> {
 }
 
 #[test]
+fn a_step_before_the_first_start_is_no_part_of_the_server() {
+    let first = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut json = serde_json::json!({
+            "schema_version": 1,
+            "launch": [
+                { "key": "game", "executable": "bin/game", "args": ["-n={{gw.server_name}}"] },
+                { "key": "create", "executable": "bin/game", "priority": 9,
+                  "args": ["--create", "saves/world.zip", "-n={{gw.server_name}}"],
+                  "first_start": { "creates": "saves/world.zip" } },
+            ],
+        });
+        change(&mut json);
+        gw_gamedef::Definition::from_json(&json.to_string()).unwrap()
+    };
+    let def = first(&|_| {});
+    let os = gw_gamedef::Os::Linux;
+    gw_gamedef::validate_definition(&def).unwrap();
+    let values = gw_gamedef::PlaceholderValues::default().with_server_name("one");
+    let commands = gw_gamedef::build_launch(&def, os, &values).unwrap();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(gw_gamedef::primary_step(&def, os).unwrap().key, "game");
+    assert!(gw_gamedef::secondary_steps(&def, os).is_empty());
+    let create = gw_gamedef::build_first_start(&def, os, &values)
+        .unwrap()
+        .unwrap();
+    assert_eq!(create.args, ["--create", "saves/world.zip", "-n=one"]);
+    assert_eq!(
+        def.launch[1].first_start.as_ref().unwrap().timeout_secs,
+        300
+    );
+
+    for (path, value) in [
+        (
+            "/launch/1/first_start/creates",
+            serde_json::json!("../world.zip"),
+        ),
+        (
+            "/launch/1/first_start/creates",
+            serde_json::json!("/srv/world.zip"),
+        ),
+        (
+            "/launch/1/first_start/creates",
+            serde_json::json!(".gameweaver/world.zip"),
+        ),
+        (
+            "/launch/1/first_start",
+            serde_json::json!({ "creates": "a", "timeout_secs": 0 }),
+        ),
+        (
+            "/launch/1/first_start",
+            serde_json::json!({ "creates": "a", "timeout_secs": 1801 }),
+        ),
+        (
+            "/backup",
+            serde_json::json!({ "quiesce": { "before": ["save"], "wait_secs": 1, "steps": ["create"] } }),
+        ),
+    ] {
+        let def = first(&|json| {
+            if path == "/backup" {
+                json["backup"] = value.clone();
+            } else {
+                *json.pointer_mut(path).unwrap() = value.clone();
+            }
+        });
+        assert!(
+            gw_gamedef::validate_definition(&def).is_err(),
+            "{path} {value}"
+        );
+    }
+    let marked = |field: &str, value: serde_json::Value| {
+        first(&move |json| json["launch"][1][field] = value.clone())
+    };
+    for def in [
+        marked("primary", true.into()),
+        marked("stop", serde_json::json!({ "method": "signal" })),
+        first(&|json| json["launch"][0]["first_start"] = serde_json::json!({ "creates": "b" })),
+    ] {
+        assert!(gw_gamedef::validate_definition(&def).is_err());
+    }
+}
+
+#[test]
+fn only_an_admin_changes_the_step_before_the_first_start() {
+    let with = |creates: &str| {
+        let json = serde_json::json!({
+            "schema_version": 1,
+            "launch": [{ "key": "create", "executable": "bin/game",
+                "first_start": { "creates": creates } }],
+        });
+        gw_gamedef::Definition::from_json(&json.to_string()).unwrap()
+    };
+    let (old, new) = (with("a.zip"), with("b.zip"));
+    let overlay = gw_gamedef::overlay_between(&old, &new).overlay;
+    assert_eq!(
+        gw_gamedef::resolve(&old, None, &overlay).to_definition(),
+        new
+    );
+    let reasons: Vec<String> = overlay
+        .admin_patches()
+        .iter()
+        .map(|patch| patch.reason.to_string())
+        .collect();
+    assert_eq!(reasons, ["new launch step `create`"]);
+}
+
+#[test]
 fn at_most_four_steps_apply_to_one_os() {
     let four = definition(json!([
         step("a", 1),

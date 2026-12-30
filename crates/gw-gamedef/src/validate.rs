@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use crate::formats;
 use crate::launch::primary_step;
 use crate::model::{
-    ContentType, Definition, Interpreter, ItemPatch, LaunchPatch, LaunchStep, MAX_STOP_BEFORE,
-    MAX_STOP_WAIT_SECS, OVERLAY_SCHEMA_VERSION, Os, PortRole, ProfileOverlay, QueryProtocol,
-    ReadinessCheck, Resource, ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION,
-    StepDefinition, StepStop, StopMethod, StopPatch, StopSignal, StopSpec,
+    ContentType, Definition, FirstStart, Interpreter, ItemPatch, LaunchPatch, LaunchStep,
+    MAX_STOP_BEFORE, MAX_STOP_WAIT_SECS, OVERLAY_SCHEMA_VERSION, Os, PortRole, ProfileOverlay,
+    QueryProtocol, ReadinessCheck, Resource, ResourceFile, ResourcePatch, ResourceType,
+    SCHEMA_VERSION, StepDefinition, StepStop, StopMethod, StopPatch, StopSignal, StopSpec,
 };
 use crate::placeholders::{Escape, Placeholder, Segment, Template};
 use crate::values::{
@@ -728,6 +728,7 @@ fn check_process_patch(c: &mut Collector, loc: &str, patch: &LaunchPatch) {
             env: BTreeMap::new(),
             options: Vec::new(),
             stop: None,
+            first_start: None,
         }
         .to_step(step.clone());
         check_launch_step(c, &format!("{loc}.program"), &step);
@@ -1021,9 +1022,14 @@ pub fn unfilled_patches(overlay: &ProfileOverlay) -> Vec<Issue> {
 fn check_step_counts(c: &mut Collector, def: &Definition) {
     for os in [Os::Linux, Os::Windows] {
         let applicable = def.launch.iter().filter(|s| s.os.is_none_or(|o| o == os));
-        let (steps, primaries) = applicable.fold((0_usize, 0_usize), |(n, p), s| {
-            (n + 1, p + usize::from(s.primary == Some(true)))
-        });
+        let (steps, primaries, first) =
+            applicable.fold((0_usize, 0_usize, 0_usize), |(n, p, f), s| {
+                (
+                    n + 1,
+                    p + usize::from(s.primary == Some(true)),
+                    f + usize::from(s.first_start.is_some()),
+                )
+            });
         let name = match os {
             Os::Linux => "linux",
             Os::Windows => "windows",
@@ -1035,6 +1041,13 @@ fn check_step_counts(c: &mut Collector, def: &Definition) {
                 format!(
                     "{steps} launch steps apply to {name}; at most {MAX_STEPS_PER_OS} run per server"
                 ),
+            );
+        }
+        if first > 1 {
+            c.push(
+                "launch",
+                IssueCode::TooManySteps,
+                format!("{first} steps run before the first start on {name}; at most one may"),
             );
         }
         if primaries > 1 {
@@ -1055,10 +1068,46 @@ fn is_woven_folder(path: &str) -> bool {
     first.eq_ignore_ascii_case(".gameweaver")
 }
 
+fn check_first_start(c: &mut Collector, loc: &str, step: &LaunchStep, first: &FirstStart) {
+    let at = format!("{loc}.first_start");
+    if let Some(path) = c.path(&format!("{at}.creates"), &first.creates) {
+        if path != first.creates {
+            c.push(
+                format!("{at}.creates"),
+                IssueCode::InvalidPath,
+                "use `/` between the parts",
+            );
+        } else if is_woven_folder(&path) {
+            c.push(
+                format!("{at}.creates"),
+                IssueCode::InvalidPath,
+                "that folder belongs to Woven",
+            );
+        }
+    }
+    if !(1..=FirstStart::MAX_TIMEOUT_SECS).contains(&first.timeout_secs) {
+        c.push(
+            format!("{at}.timeout_secs"),
+            IssueCode::InvalidValue,
+            format!("must be 1 to {} seconds", FirstStart::MAX_TIMEOUT_SECS),
+        );
+    }
+    if step.primary == Some(true) || step.stop.is_some() {
+        c.push(
+            at,
+            IssueCode::Conflict,
+            "a step that ends by itself is not the primary one and has no stop",
+        );
+    }
+}
+
 fn check_launch_step(c: &mut Collector, loc: &str, step: &LaunchStep) {
     c.key(&format!("{loc}.key"), &step.key);
     if let Some(stop) = &step.stop {
         check_step_stop(c, &format!("{loc}.stop"), stop);
+    }
+    if let Some(first) = &step.first_start {
+        check_first_start(c, loc, step, first);
     }
     if let Some(dir) = &step.working_dir {
         let loc = format!("{loc}.working_dir");

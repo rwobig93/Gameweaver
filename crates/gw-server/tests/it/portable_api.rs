@@ -59,6 +59,9 @@ fn default_definition() -> Value {
             "working_dir": "bin",
             "args": ["-port", "{{gw.game_port}}"],
             "options": [{ "key": "log", "args": ["-log"], "enabled": true }]
+        }, {
+            "key": "create", "executable": "bin/server", "args": ["--create", "world.zip"],
+            "first_start": { "creates": "world.zip", "timeout_secs": 60 }
         }],
         "stop": { "method": "rcon", "signal": "sigint", "command": "quit", "before": ["save"],
             "graceful_timeout_secs": 60 },

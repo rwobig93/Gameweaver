@@ -527,6 +527,30 @@ pub struct LaunchStep {
     /// that is not the primary one, which `stop` of the definition is for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<StepStop>,
+    /// The step is no part of the running server: it makes a file the game needs and ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_start: Option<FirstStart>,
+}
+
+/// When a step runs that prepares a server for its first start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FirstStart {
+    /// Relative path inside the install dir of the file the step makes. A start runs the step
+    /// while the file is missing, and the game only starts once it is there.
+    pub creates: String,
+    /// Seconds the step may take, up to [`FirstStart::MAX_TIMEOUT_SECS`].
+    #[serde(default = "FirstStart::default_timeout_secs")]
+    pub timeout_secs: u32,
+}
+
+impl FirstStart {
+    /// The most `timeout_secs` may be.
+    pub const MAX_TIMEOUT_SECS: u32 = 1800;
+
+    const fn default_timeout_secs() -> u32 {
+        300
+    }
 }
 
 /// An optional group of arguments declared by the definition.
@@ -1059,6 +1083,9 @@ pub struct StepDefinition {
     /// How this step is asked to stop, for a step that is not the primary one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<StepStop>,
+    /// The step makes a file the game needs, before the first start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_start: Option<FirstStart>,
 }
 
 impl StepDefinition {
@@ -1078,6 +1105,7 @@ impl StepDefinition {
             extra_args: _,
             primary: _,
             stop,
+            first_start,
         } = step.clone();
         Self {
             os,
@@ -1090,6 +1118,7 @@ impl StepDefinition {
             env,
             options,
             stop,
+            first_start,
         }
     }
 
@@ -1106,6 +1135,7 @@ impl StepDefinition {
             env,
             options,
             stop,
+            first_start,
         } = self.clone();
         LaunchStep {
             key: key.into(),
@@ -1121,6 +1151,7 @@ impl StepDefinition {
             extra_args: Vec::new(),
             primary: None,
             stop,
+            first_start,
         }
     }
 }

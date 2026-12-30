@@ -120,6 +120,15 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // A step that makes a file before the first start. An older host refuses the definition.
+    Feature {
+        used: Used::Definition(|definition| {
+            let mut steps = definition.launch.iter();
+            steps.any(|step| step.first_start.is_some())
+        }),
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
     // Save commands for the consoles of named steps.
     Feature {
         used: Used::Definition(|definition| {

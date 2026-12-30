@@ -115,28 +115,55 @@ pub fn build_launch(
     os: Os,
     values: &PlaceholderValues,
 ) -> Result<Vec<LaunchCommand>, LaunchError> {
-    validate_definition(def)?;
-    let values = &values.clone().with_defaults(&def.values);
-    let is_set = |value| values.get(value).is_some_and(|text| !text.is_empty());
-    if let Some(value) = def.required_values().find(|value| !is_set(*value)) {
-        return Err(LaunchError::ValueRequired(value));
-    }
+    let values = &checked_values(def, values)?;
     launch_order(def, os)
         .into_iter()
         .map(|step| build_step(step, values))
         .collect()
 }
 
-/// The launch steps that apply to `os`, in start order (ascending priority, ties in
-/// declaration order). Nothing is validated or rendered.
+/// The command of the step that runs before the first start on `os`, when there is one. Checks
+/// what [`build_launch`] checks.
+pub fn build_first_start(
+    def: &Definition,
+    os: Os,
+    values: &PlaceholderValues,
+) -> Result<Option<LaunchCommand>, LaunchError> {
+    let values = &checked_values(def, values)?;
+    first_start_step(def, os)
+        .map(|step| build_step(step, values))
+        .transpose()
+}
+
+fn checked_values(
+    def: &Definition,
+    values: &PlaceholderValues,
+) -> Result<PlaceholderValues, LaunchError> {
+    validate_definition(def)?;
+    let values = values.clone().with_defaults(&def.values);
+    let is_set = |value| values.get(value).is_some_and(|text| !text.is_empty());
+    if let Some(value) = def.required_values().find(|value| !is_set(*value)) {
+        return Err(LaunchError::ValueRequired(value));
+    }
+    Ok(values)
+}
+
+/// The launch steps of the running server that apply to `os`, in start order (ascending priority,
+/// ties in declaration order). Nothing is validated or rendered.
 pub fn launch_order(def: &Definition, os: Os) -> Vec<&LaunchStep> {
     let mut steps: Vec<&LaunchStep> = def
         .launch
         .iter()
-        .filter(|s| s.os.is_none_or(|o| o == os))
+        .filter(|s| s.os.is_none_or(|o| o == os) && s.first_start.is_none())
         .collect();
     steps.sort_by_key(|s| s.priority);
     steps
+}
+
+/// The step of `def` that runs on `os` before the first start.
+pub fn first_start_step(def: &Definition, os: Os) -> Option<&LaunchStep> {
+    let mut steps = def.launch.iter();
+    steps.find(|s| s.os.is_none_or(|o| o == os) && s.first_start.is_some())
 }
 
 /// Index of the primary step among `primary` flags in start order: the one marked primary,

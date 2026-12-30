@@ -173,7 +173,11 @@ impl BackupSpec {
         let mut out = spec.limits();
         let steps = spec.quiesce.iter().flat_map(|q| &q.steps);
         for key in steps {
-            if !def.launch.iter().any(|step| step.key == *key) {
+            if !def
+                .launch
+                .iter()
+                .any(|step| step.key == *key && step.first_start.is_none())
+            {
                 out.push((
                     "backup.quiesce.steps".to_owned(),
                     format!("no launch step has the key `{key}`"),

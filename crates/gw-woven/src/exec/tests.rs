@@ -1432,6 +1432,8 @@ mod start_profile {
         let result = run(&rig, restart).await;
         assert_eq!((result.outcome, result.data), (Outcome::Succeeded, held));
         assert_eq!((fake.starts(id), config().contains("-two")), (2, true));
+        // A start and a restart that somebody asked for may make the world of the game.
+        assert_eq!(fake.first_starts(id), 2);
 
         for entry in std::fs::read_dir(rig.dir.path()).unwrap() {
             let path = entry.unwrap().path();

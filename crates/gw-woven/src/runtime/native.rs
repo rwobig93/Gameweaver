@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use futures_util::future::{BoxFuture, join_all};
 use gw_common::fs_meta::FileOwner;
-use gw_gamedef::{Definition, Os};
+use gw_gamedef::{Definition, FirstStart, LaunchStep, Os};
 use gw_protocol::event::ConsoleLine;
 use gw_shim::protocol::{StopMode, generate_secret};
 use gw_shim::spec::{LaunchSpec, LogLimits, SPEC_VERSION, SpecStep};
@@ -31,6 +31,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::attach::{self, ATTACH_WAIT, Identity};
+use super::first_start::CreatedFile;
 use super::ipc_server::IpcHandle;
 use super::isolation::{
     GameOwnerHandBack, Instance, LINUX_STEAM_ROOT, ResourceLimits, STOP_MARGIN_SECS, ServerLaunch,
@@ -46,6 +47,9 @@ use super::state::{Observed, Phase, StepSlot};
 use super::{ActualState, AttachOutcome, Condition, Orphan, Runtime, RuntimeError};
 use crate::state::{RuntimeRecord, RuntimeRepo, ServerRecord, StateStore};
 use crate::steamcmd::{SteamLayout, client};
+
+/// How long the exit report of an ended step may take to arrive.
+const EXIT_REPORT_WAIT: Duration = Duration::from_secs(2);
 
 /// The OS side of running a server: launch, identity checks, stop and kill through the
 /// service manager, and the orphan sweep.
@@ -638,6 +642,126 @@ impl Inner {
         tracing::info!(server = %server_id, unit = ?record.unit_name, job = ?record.job_name, "re-attached to a running server");
     }
 
+    /// Makes the folders and files outside its own that the game finds as its user.
+    async fn prepare_home(
+        &self,
+        server_id: Uuid,
+        definition: &Definition,
+        set: &LaunchSet,
+    ) -> Result<(), RuntimeError> {
+        let config = &self.parts.config;
+        set.create_profile(&config.hand_back).map_err(failed)?;
+        if definition.steam_client && config.os == Os::Linux {
+            self.place_steam_client(server_id, definition, &set.plan.install_dir)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Runs the step that makes a file the game needs, when the file is missing, and waits until
+    /// it ends. A kill of the server ends it too.
+    async fn first_start(&self, server: &ServerRecord) -> Result<(), RuntimeError> {
+        let server_id = server_id(server)?;
+        let config = &self.parts.config;
+        let definition = launch::definition(server).map_err(failed)?;
+        let Some((step, first)) = first_start_of(&definition, config.os) else {
+            return Ok(());
+        };
+        // A server that runs, or may run, is for the start to judge.
+        let observed = &self.parts.observed;
+        let launched = observed.get(server_id).is_some_and(|(_, p)| p.is_alive());
+        if launched || self.record(server_id).await?.is_some() {
+            return Ok(());
+        }
+        let file = created_file(server, first)?;
+        if file.is_ready().map_err(RuntimeError::Failed)? {
+            return Ok(());
+        }
+        self.stop_leftover_steps(server_id, Some(launch::graceful_timeout(server)))
+            .await?;
+        let values = self
+            .parts
+            .values
+            .values(server, &definition)
+            .await
+            .map_err(|e| failed(launch::LaunchPlanError::Values(e)))?;
+        let hint = |error| failed(unpushed_hint(error, values.pushed));
+        let (interpreters, os) = (&config.interpreters, config.os);
+        let set = build_set(server, &definition, &values, interpreters, os).map_err(hint)?;
+        let process = launch::build_first_start(server, &definition, &values, interpreters, os)
+            .map_err(hint)?
+            .ok_or_else(|| RuntimeError::Failed("the first step is gone".to_owned()))?;
+        self.prepare_home(server_id, &definition, &set).await?;
+        file.begin(&config.hand_back)
+            .map_err(RuntimeError::Failed)?;
+
+        let launch_id = Uuid::new_v4();
+        tracing::info!(server = %server_id, step = %step.key, creates = %first.creates, "running the step before the first start");
+        let limit = Duration::from_secs(u64::from(first.timeout_secs));
+        let ran = match self.launch_step(&set, &process, server_id, launch_id).await {
+            Ok((channel, record)) => {
+                let ran = self.first_start_ended(channel, &record, limit).await;
+                self.finish_one(channel, &record).await;
+                observed.forget(channel, launch_id);
+                ran
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        observed.set_steps(server_id, Vec::new());
+        let Err(reason) = ran.and_then(|()| file.finish()) else {
+            return Ok(());
+        };
+        if let Err(error) = file.set_aside() {
+            tracing::warn!(%error, server = %server_id, "cannot set the file of a failed first step aside");
+        }
+        Err(RuntimeError::Failed(format!(
+            "first_start_failed: launch step `{}`: {reason}",
+            step.key
+        )))
+    }
+
+    /// Waits at most `limit` for the step observed under `channel` to end well.
+    async fn first_start_ended(
+        &self,
+        channel: Uuid,
+        record: &RuntimeRecord,
+        limit: Duration,
+    ) -> Result<(), String> {
+        if !self.wait_ended(channel, record, limit).await {
+            self.begin_step_stop(channel, record);
+            let ended = self.kill_now(channel, record).await;
+            let left = if ended {
+                ""
+            } else {
+                " and runs on after a kill"
+            };
+            return Err(format!("it did not end within {} s{left}", limit.as_secs()));
+        }
+        // The process can be gone before its shim's report is here.
+        let until = Instant::now() + EXIT_REPORT_WAIT;
+        while self.step_alive(channel) && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        match self.parts.observed.get(channel) {
+            Some((
+                _,
+                Phase::Ended {
+                    exit_code: Some(0),
+                    crashed: true,
+                },
+            )) => Ok(()),
+            Some((_, Phase::Ended { crashed: false, .. })) => Err("it was stopped".to_owned()),
+            Some((
+                _,
+                Phase::Ended {
+                    exit_code: Some(code),
+                    ..
+                },
+            )) => Err(format!("it ended with exit code {code}")),
+            _ => Err("it ended without an exit code".to_owned()),
+        }
+    }
+
     /// Brings the Steam client library in the home folder of the game up to date.
     async fn place_steam_client(
         &self,
@@ -692,6 +816,16 @@ impl Inner {
             .await?;
         let config = &self.parts.config;
         let definition = launch::definition(server).map_err(failed)?;
+        if let Some((step, first)) = first_start_of(&definition, config.os)
+            && !created_file(server, first)?
+                .is_ready()
+                .map_err(RuntimeError::Failed)?
+        {
+            return Err(RuntimeError::Failed(format!(
+                "first_start_needed: `{}` is missing; Woven runs launch step `{}`, which makes it, only when somebody starts the server",
+                first.creates, step.key
+            )));
+        }
         let values = self
             .parts
             .values
@@ -720,11 +854,7 @@ impl Inner {
         if let Err(conflict) = conflict {
             return Err(RuntimeError::Failed(conflict.to_string()));
         }
-        set.create_profile(&config.hand_back).map_err(failed)?;
-        if definition.steam_client && config.os == Os::Linux {
-            self.place_steam_client(server_id, &definition, &plan.install_dir)
-                .await?;
-        }
+        self.prepare_home(server_id, &definition, &set).await?;
         let launch_id = Uuid::new_v4();
         let observed = &self.parts.observed;
         observed.set_steps(server_id, Vec::new());
@@ -1334,6 +1464,13 @@ impl Inner {
 }
 
 impl Runtime for NativeRuntime {
+    fn first_start<'a>(
+        &'a self,
+        server: &'a ServerRecord,
+    ) -> BoxFuture<'a, Result<(), RuntimeError>> {
+        Box::pin(self.inner.first_start(server))
+    }
+
     fn attach_all(&self) -> BoxFuture<'_, Result<Vec<AttachOutcome>, RuntimeError>> {
         Box::pin(async move {
             let repo = &self.inner.parts.state.runtime;
@@ -1408,6 +1545,16 @@ impl Runtime for NativeRuntime {
 fn server_id(server: &ServerRecord) -> Result<Uuid, RuntimeError> {
     Uuid::parse_str(&server.server_id)
         .map_err(|_| RuntimeError::Failed("malformed server id".to_owned()))
+}
+
+/// The step of `definition` that runs on `os` before the first start, and what it makes.
+fn first_start_of(definition: &Definition, os: Os) -> Option<(&LaunchStep, &FirstStart)> {
+    let step = gw_gamedef::first_start_step(definition, os)?;
+    Some((step, step.first_start.as_ref()?))
+}
+
+fn created_file(server: &ServerRecord, first: &FirstStart) -> Result<CreatedFile, RuntimeError> {
+    CreatedFile::open(server.install_dir.as_ref(), &first.creates).map_err(RuntimeError::Failed)
 }
 
 /// The keys of `server`'s launch steps for `os` in start order and the primary's position,

@@ -24,6 +24,7 @@ use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
 use gw_gamedef::{
     ContentType, Definition, Interpreter, LaunchPatch, LaunchStep, Os, ProfileOverlay,
     ProgramPatch, Resource, ResourceFile, ResourcePatch, ResourceType, StepDefinition, Template,
+    launch_order,
 };
 use gw_protocol::command::CommandKind;
 use gw_protocol::discovery::{
@@ -493,6 +494,7 @@ pub fn apply(
             extra_args: Vec::new(),
             primary: None,
             stop: None,
+            first_start: None,
         });
     }
     if let Some(choice) = &choices.program {
@@ -648,9 +650,7 @@ pub fn launch_missing_for(default: &Definition, windows: bool, linux: bool) -> V
         (Os::Linux, linux, "linux"),
     ]
     .into_iter()
-    .filter(|(os, supported, _)| {
-        *supported && !default.launch.iter().any(|s| s.os.is_none_or(|o| o == *os))
-    })
+    .filter(|(os, supported, _)| *supported && launch_order(default, *os).is_empty())
     .map(|(_, _, name)| name)
     .collect()
 }

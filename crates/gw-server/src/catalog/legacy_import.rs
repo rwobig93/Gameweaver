@@ -620,6 +620,7 @@ impl LegacyConverter {
                 extra_args: Vec::new(),
                 primary: None,
                 stop: None,
+                first_start: None,
             });
         }
         steps

@@ -160,6 +160,17 @@ A single-step server is unchanged: same unit, job, records, spec (no `step` fiel
 5. `ServerHost::launch` stores the record before the shim can dial and removes it when the start fails. The launch is observed as `Starting`. Steps start in order under one launch id; after each step but the last Woven waits for its shim to dial (up to the attach wait), then `step_start_gap` (2 s), and checks it still runs. A step that ended fails the start with `step_failed: launch step <key> ended during the start`; the steps already started are stopped in reverse order
 6. A monitor task waits for readiness of the primary step only: any check passing (port listening in the host socket table, query answering, a console line matching the pattern) makes it `Running`. Checks that cannot be evaluated (a port without a number) are logged and skipped; no evaluable check means ready at once. After the stall timeout the server is reported `stalled` and keeps running. While ready, the query probe runs every 10 s; 3 failures in a row report `unresponsive`, never a kill
 
+### Step before the first start
+
+A step with [`first_start`](game-definitions.md#step-before-the-first-start) runs from `Runtime::first_start`, which the handlers of `server_start` and `server_restart` call before `Runtime::start`. The reconciler calls only `start`, which answers `first_start_needed` while the file is missing.
+
+1. Nothing happens when a launch of the server is on record or the file is there. A folder or link at its path is refused
+2. `runtime/first_start.rs` makes the folder of the file and the marker `.gameweaver/first-start`
+3. The step starts as instance `<id>-s3`, an index no other step can have, and Woven waits up to `timeout_secs`, then kills it. A kill of the server ends it too. Its log is `<key>:console`
+4. Exit code 0 and a file with content remove the marker. Anything else fails the start with `first_start_failed` and renames what is there to `<file>.unfinished`
+
+The marker also covers a run whose end Woven did not see: the attach at boot stops the step, and the next start command sets its file aside and runs the step again.
+
 ### Stop and kill
 
 - Stop: nothing to do when no launch runs (a crashed server settles as stopped). Otherwise the RCON stop commands when there is a client, then the shim's graceful stop over IPC, or `systemctl stop` when the shim is not connected (Linux; Windows has no equivalent and goes to the kill). Woven waits the graceful timeout plus 15 s, then kills: the shim's kill, then after 5 s `systemctl kill` or the job's `TerminateJobObject`. The record is cleared when the launch is gone

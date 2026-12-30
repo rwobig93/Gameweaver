@@ -612,3 +612,116 @@ async fn a_step_left_without_its_primary_is_stopped_on_attach() {
     assert!(rig.host.calls().iter().all(|c| !c.ends_with(":proxy")));
     assert!(rig.step_records().await.is_empty());
 }
+
+/// A server with a step that makes its world, and the end of that step: what it leaves at the
+/// path, its exit code, and whether Woven asked for the end.
+async fn first_start(
+    rig: &Rig,
+    server: &ServerRecord,
+    leaves: Option<&str>,
+    end: (ExitReason, Option<i32>),
+) -> Result<(), RuntimeError> {
+    let created = channel("create");
+    let before = rig.launched().len();
+    let ending = async {
+        rig.wait_until("the step to start", || async {
+            rig.launched().len() > before && rig.runtime.inner.parts.observed.get(created).is_some()
+        })
+        .await;
+        if let Some(text) = leaves {
+            std::fs::write(world(server), text).unwrap();
+        }
+        rig.host.set(&created.to_string(), Identity::Gone);
+        let report = exit(end.0, end.1);
+        rig.supervisor
+            .deliver(created, ShimEvent::Exited(report))
+            .await;
+    };
+    let (ran, ()) = tokio::join!(rig.runtime.first_start(server), ending);
+    ran
+}
+
+fn world(server: &ServerRecord) -> PathBuf {
+    Path::new(&server.install_dir).join("saves/world.zip")
+}
+
+async fn server_with_world(rig: &Rig) -> ServerRecord {
+    rig.server(serde_json::json!([
+        {"key": "game", "executable": "bin/game", "args": ["--start", "saves/world.zip"]},
+        {"key": "create", "executable": "bin/game", "args": ["--create", "saves/world.zip"],
+         "priority": 9, "first_start": {"creates": "saves/world.zip", "timeout_secs": 1}},
+    ]))
+    .await
+}
+
+#[tokio::test]
+async fn the_step_before_the_first_start_runs_once_and_only_for_a_person() {
+    let rig = Rig::new().await;
+    let server = server_with_world(&rig).await;
+    // What restarts a server by itself never makes a new world.
+    let refused = rig.runtime.start(&server).await.unwrap_err().to_string();
+    assert!(refused.contains("first_start_needed"), "{refused}");
+    assert!(rig.launched().is_empty());
+
+    let done = (ExitReason::Exited, Some(0));
+    first_start(&rig, &server, Some("world"), done)
+        .await
+        .unwrap();
+    let spec = rig.host.specs.lock().unwrap()[0].clone();
+    assert_eq!(spec.args, ["--create", "saves/world.zip"]);
+    assert_eq!(spec.step.unwrap().index, 3);
+    assert!(rig.step_records().await.is_empty());
+    assert_eq!(
+        rig.runtime.status(&server).await.unwrap(),
+        ActualState::Stopped
+    );
+
+    rig.runtime.start(&server).await.unwrap();
+    // The game is the primary step although the other one comes last.
+    assert_eq!(rig.launched(), ["create", "game"]);
+    rig.runtime.first_start(&server).await.unwrap();
+    rig.runtime.kill(&server).await.unwrap();
+    rig.runtime.first_start(&server).await.unwrap();
+    assert_eq!(rig.launched(), ["create", "game"]);
+}
+
+#[tokio::test]
+async fn a_failed_step_before_the_first_start_stops_the_start_and_leaves_no_half_world() {
+    let rig = Rig::new().await;
+    let server = server_with_world(&rig).await;
+    for (leaves, end, reason) in [
+        (Some("half"), (ExitReason::Exited, Some(3)), "exit code 3"),
+        (
+            Some("half"),
+            (ExitReason::Killed, Some(0)),
+            "it was stopped",
+        ),
+        (None, (ExitReason::Exited, Some(0)), "did not create"),
+        (Some(""), (ExitReason::Exited, Some(0)), "is empty"),
+        (
+            None,
+            (ExitReason::SpawnFailed, None),
+            "without an exit code",
+        ),
+    ] {
+        let failed = first_start(&rig, &server, leaves, end).await.unwrap_err();
+        let text = failed.to_string();
+        assert!(
+            text.contains("first_start_failed") && text.contains(reason),
+            "{text}"
+        );
+        assert!(!world(&server).exists(), "{reason}");
+        assert!(rig.runtime.start(&server).await.is_err());
+        assert!(rig.step_records().await.is_empty());
+    }
+    // One that never ends is killed.
+    let text = rig
+        .runtime
+        .first_start(&server)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("did not end within 1 s"), "{text}");
+    assert!(rig.step_records().await.is_empty());
+    assert!(rig.runtime.inner.parts.observed.steps(id()).is_empty());
+}

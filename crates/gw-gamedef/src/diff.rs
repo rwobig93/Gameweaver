@@ -404,7 +404,11 @@ fn step_patch(old: &LaunchStep, new: &LaunchStep) -> Option<LaunchPatch> {
         }
         options
     };
-    if old.os != new.os || old.priority != new.priority || declared(old) != declared(new) {
+    if old.os != new.os
+        || old.priority != new.priority
+        || old.first_start != new.first_start
+        || declared(old) != declared(new)
+    {
         return Some(defined_step(new));
     }
     let mut env: BTreeMap<_, _> = new

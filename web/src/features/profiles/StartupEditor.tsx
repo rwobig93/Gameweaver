@@ -150,6 +150,9 @@ export function StartupEditor({ steps, onChange, readOnly = false }: StartupEdit
 										{step.executable}
 									</Text>{" "}
 									<Badge>{step.os ?? "any OS"}</Badge>
+									{step.first_start ? (
+										<Text tone="muted">Runs before the first start, while {step.first_start.creates} is missing</Text>
+									) : null}
 								</>
 							),
 							actions: readOnly ? null : (

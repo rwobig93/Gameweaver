@@ -37,6 +37,7 @@ struct Inner {
     failing_stops: HashSet<Uuid>,
     orphans: Vec<Orphan>,
     calls: Vec<Call>,
+    first_starts: Vec<Uuid>,
     conditions: HashMap<Uuid, Condition>,
     degraded: HashMap<Uuid, Vec<String>>,
     tails: HashMap<Uuid, Vec<ConsoleLine>>,
@@ -159,6 +160,16 @@ impl FakeRuntime {
         self.inner.lock().unwrap().calls.clone()
     }
 
+    /// How many times `first_start` was called for `server`.
+    pub fn first_starts(&self, server: Uuid) -> usize {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .first_starts
+            .iter()
+            .filter(|id| **id == server)
+            .count()
+    }
+
     /// How many times `start` was called for `server`.
     pub fn starts(&self, server: Uuid) -> usize {
         self.calls()
@@ -181,6 +192,14 @@ impl Runtime for FakeRuntime {
         outcomes.sort_by_key(AttachOutcome::server_id);
         outcomes.append(&mut inner.gone);
         Box::pin(std::future::ready(Ok(outcomes)))
+    }
+
+    fn first_start<'a>(
+        &'a self,
+        server: &'a ServerRecord,
+    ) -> BoxFuture<'a, Result<(), RuntimeError>> {
+        self.inner.lock().unwrap().first_starts.push(id_of(server));
+        Box::pin(std::future::ready(Ok(())))
     }
 
     fn start<'a>(&'a self, server: &'a ServerRecord) -> BoxFuture<'a, Result<(), RuntimeError>> {

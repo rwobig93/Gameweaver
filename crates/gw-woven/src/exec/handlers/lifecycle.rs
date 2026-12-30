@@ -101,6 +101,7 @@ async fn start(
     let id = Uuid::parse_str(&server.server_id)
         .map_err(|e| CommandError::new(codes::UNKNOWN_SERVER, e.to_string()))?;
     let server = self::server(state, id).await?;
+    runtime.first_start(&server).await.map_err(runtime_error)?;
     runtime.start(&server).await.map_err(runtime_error)?;
     Ok(answer)
 }

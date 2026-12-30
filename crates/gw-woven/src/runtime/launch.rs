@@ -15,8 +15,9 @@ use futures_util::future::BoxFuture;
 use gw_common::fs_meta::EntryKind;
 use gw_common::paths::{Confined, FsError};
 use gw_gamedef::{
-    Definition, Interpreter, Os, PlaceholderValues, PortRole, Program, QueryProtocol, QuerySpec,
-    ReadinessCheck, StopMethod, StopSignal, StopSpec, build_launch, primary_index,
+    Definition, Interpreter, LaunchCommand, Os, PlaceholderValues, PortRole, Program,
+    QueryProtocol, QuerySpec, ReadinessCheck, StopMethod, StopSignal, StopSpec, build_launch,
+    primary_index,
 };
 use gw_shim::spec::{
     StopMethod as ShimStopMethod, StopSignal as ShimStopSignal, StopSpec as ShimStopSpec,
@@ -452,6 +453,12 @@ pub fn build_set(
     let graceful_timeout_secs = definition.stop.graceful_timeout_secs;
     let mut steps = Vec::with_capacity(commands.len());
     let mut next_index = 1_u8;
+    let kit = StepKit {
+        install_dir: &install_dir,
+        interpreters,
+        os,
+        profile: profile.as_ref(),
+    };
     for (position, command) in commands.into_iter().enumerate() {
         let index = if position == primary {
             None
@@ -460,35 +467,14 @@ pub fn build_set(
             next_index += 1;
             Some(index)
         };
-        let program = match command.program {
-            Program::InstallDir(_) => command
-                .program
-                .install_path(&install_dir)
-                .ok_or(LaunchPlanError::InstallDir)?,
-            Program::Interpreter(interpreter) => interpreters.path(interpreter)?.to_path_buf(),
-        };
-        let (mut env, inherit_env) = base_env(&install_dir, os);
-        env.extend(profile.iter().flat_map(|p| p.env.clone()));
-        env.extend(command.env);
-        let key = command.key;
-        steps.push(StepProcess {
-            key: key.clone(),
-            index,
-            program,
-            working_dir: command.working_dir,
-            args: command.args,
-            env,
-            inherit_env,
-            stop: shim_stop(
-                &definition
-                    .launch
-                    .iter()
-                    .find(|step| step.key == key)
-                    .and_then(|step| step.stop.clone())
-                    .unwrap_or_default()
-                    .with_timeout(graceful_timeout_secs),
-            ),
-        });
+        let stop = definition
+            .launch
+            .iter()
+            .find(|step| step.key == command.key)
+            .and_then(|step| step.stop.clone())
+            .unwrap_or_default()
+            .with_timeout(graceful_timeout_secs);
+        steps.push(kit.process(command, index, &stop)?);
     }
     let plan = primary_plan(definition, values, &install_dir, &steps[primary])?;
     steps[primary].stop = plan.stop.clone();
@@ -498,6 +484,76 @@ pub fn build_set(
         plan,
         profile_folders: profile.map_or_default(|p| p.folders),
     })
+}
+
+/// The step that runs before the first start of `server` on `os`, when its definition has one. It
+/// gets the values, the profile folder and the environment of the other steps.
+pub fn build_first_start(
+    server: &ServerRecord,
+    definition: &Definition,
+    values: &LaunchValues,
+    interpreters: &Interpreters,
+    os: Os,
+) -> Result<Option<StepProcess>, LaunchPlanError> {
+    let install_dir = PathBuf::from(&server.install_dir);
+    let placeholders = values
+        .placeholders
+        .clone()
+        .with_install_dir(server.install_dir.clone());
+    let Some(command) = gw_gamedef::build_first_start(definition, os, &placeholders)? else {
+        return Ok(None);
+    };
+    let folder = definition.profile_folder.as_ref();
+    let profile = folder
+        .and_then(|f| f.for_os(os))
+        .map(|folder| UserProfile::new(&server.install_dir, folder, os));
+    let kit = StepKit {
+        install_dir: &install_dir,
+        interpreters,
+        os,
+        profile: profile.as_ref(),
+    };
+    let stop = StopSpec::default();
+    // The definition counts this step among those of its system, so the last index is free.
+    kit.process(command, Some(MAX_EXTRA_STEPS), &stop).map(Some)
+}
+
+/// What every step of a server has in common.
+struct StepKit<'a> {
+    install_dir: &'a Path,
+    interpreters: &'a Interpreters,
+    os: Os,
+    profile: Option<&'a UserProfile>,
+}
+
+impl StepKit<'_> {
+    fn process(
+        &self,
+        command: LaunchCommand,
+        index: Option<u8>,
+        stop: &StopSpec,
+    ) -> Result<StepProcess, LaunchPlanError> {
+        let program = match command.program {
+            Program::InstallDir(_) => command
+                .program
+                .install_path(self.install_dir)
+                .ok_or(LaunchPlanError::InstallDir)?,
+            Program::Interpreter(interpreter) => self.interpreters.path(interpreter)?.to_path_buf(),
+        };
+        let (mut env, inherit_env) = base_env(self.install_dir, self.os);
+        env.extend(self.profile.iter().flat_map(|p| p.env.clone()));
+        env.extend(command.env);
+        Ok(StepProcess {
+            key: command.key,
+            index,
+            program,
+            working_dir: command.working_dir,
+            args: command.args,
+            env,
+            inherit_env,
+            stop: shim_stop(stop),
+        })
+    }
 }
 
 /// What the shim does for `stop`. It has no RCON: that stop is Woven's, and the shim signals the

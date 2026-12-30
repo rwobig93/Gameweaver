@@ -28,8 +28,8 @@ use gw_db::repo::profiles::{
 use gw_db::{Db, DbError, Tx, new_id};
 use gw_gamedef::backup::BackupSpec;
 use gw_gamedef::{
-    Definition, Difference, Issue, Kept, LaunchStep, Os, ProfileOverlay, overlay_between,
-    primary_step,
+    Definition, Difference, Issue, Kept, LaunchStep, Os, ProfileOverlay, first_start_step,
+    overlay_between, primary_step,
 };
 
 use super::collection::{Catalog, CatalogGame};
@@ -287,8 +287,8 @@ fn changed_folders(
 }
 
 /// What differs between two definitions, the older one with the present names, so that servers may
-/// no longer find or read the files they have: the folder a launch step starts in, and the Steam
-/// branch. A step that only one of them has moves nothing, unless it is the game itself.
+/// no longer find or read the files they have: the folder a launch step starts in, the file that is
+/// made before the first start, and the Steam branch. A step that only one of them has moves nothing, unless it is the game itself.
 pub(super) fn changed_ground(old: &Definition, next: &Definition) -> Vec<String> {
     let mut changed = Vec::new();
     for (name, os) in [("Windows", Os::Windows), ("Linux", Os::Linux)] {
@@ -308,6 +308,22 @@ pub(super) fn changed_ground(old: &Definition, next: &Definition) -> Vec<String>
             && was.key != is.key
         {
             pairs.push((was.clone(), is.clone()));
+        }
+        // A server whose world has another name would get a new one next to it.
+        let makes = |d| {
+            Some(
+                first_start_step(d, os)?
+                    .first_start
+                    .as_ref()?
+                    .creates
+                    .as_str(),
+            )
+        };
+        if let Some(is) = makes(next).filter(|is| makes(old) != Some(*is)) {
+            let was = makes(old).unwrap_or("none");
+            changed.push(format!(
+                "file made before the first start on {name}: {was} is now {is}"
+            ));
         }
         for (was, is) in pairs {
             let shown = |step: &LaunchStep| match &step.working_dir {

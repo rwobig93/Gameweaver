@@ -68,7 +68,7 @@ pub fn binary_target(definition: &Definition, os: Os) -> Result<String, ApiError
     let mut targets: Vec<&str> = definition
         .launch
         .iter()
-        .filter(|step| step.os.is_none_or(|only| only == os))
+        .filter(|step| step.os.is_none_or(|only| only == os) && step.first_start.is_none())
         .map(|step| step.executable.as_str())
         .collect();
     targets.sort_unstable();

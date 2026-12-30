@@ -277,6 +277,25 @@ A launch step has a `key`, an optional `os`, an `executable` (a relative path in
 - Relative paths in `args` and in the settings of the game start at this folder. Resources stay relative to the install dir. When a change moves saves, change the paths of the resources with it. An entry that changes the folder raises `paths_revision`, and the catalog update waits until somebody accepts it
 - It counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0
 
+### Step before the first start
+
+Some games need a file that a separate command makes, such as the save of Factorio. A step with `first_start` is that command:
+
+```json
+"launch": [
+  { "key": "create", "executable": "bin/x64/factorio", "args": ["--create", "saves/world.zip"],
+    "first_start": { "creates": "saves/world.zip", "timeout_secs": 300 } },
+  { "key": "game", "executable": "bin/x64/factorio", "args": ["--start-server", "saves/world.zip"] }
+]
+```
+
+- It is no part of the running server: `launch_order`, the primary step, backups and the single-binary install do not see it (`first_start_step`, `build_first_start`). It counts among the 4 steps of a system, of which at most one may have `first_start`
+- It runs with a start or restart command while `creates` is missing, as the game account under its own shim, with the values, environment and folders of the other steps. The game starts when the step ended with exit code 0 and the file is there and not empty. See [Woven: Step before the first start](woven-runtime.md#step-before-the-first-start)
+- A restart after a crash or of the host never runs it. It fails with `first_start_needed`, so a lost world is not replaced by a new one unless somebody asks for a start
+- Refused: `creates` outside the install dir or in `.gameweaver`, `timeout_secs` outside 1 to 1800 (300 without one), and `primary: true` or `stop` on the step
+- It starts a program, so the admin rules for steps hold in full: a shared profile or a server adds, changes or removes such a step only through `define` or `remove`. Everybody who may start the server runs it
+- It counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0. An entry that adds `first_start` or names another file raises `paths_revision`, and the catalog update waits until somebody accepts it: a server whose world has another name would get a new world next to it
+
 ### .NET rules
 
 A `dotnet` step runs one `.dll` of the install dir. The definition chooses that file and which installed .NET version runs it, and nothing else that loads code:
@@ -593,7 +612,7 @@ An entry sets the definition, the systems, the Steam ids and the version check. 
 | --- | --- | --- |
 | `new_issues` | A server would get an issue it does not have | Change the profile that causes it |
 | `missing_ports` | The host has no free port for a new role, or another server holds the port of a role for a protocol the role speaks from now on | Assign one, or widen the port range |
-| `paths_changed` | Files the server already has would be looked for elsewhere (another path of a backed up resource, `archive_folder`, `profile_folder` or `working_dir` of a step), or `steam_branch` changes | Move the files if needed, then accept the update |
+| `paths_changed` | Files the server already has would be looked for elsewhere (another path of a backed up resource, `archive_folder`, `profile_folder` or `working_dir` of a step), the file of `first_start` is new or another, or `steam_branch` changes | Move the files if needed, then accept the update |
 | `refused` | A rule refuses the entry | See the details |
 
 `GET /api/v1/catalog/updates` (`game.manage`) lists them. `POST /api/v1/games/{id}/catalog-update` with the `digest` accepts `paths_changed` only; anything else answers 409 `catalog_update_held`. Admins get one notice per version and reason.
@@ -665,7 +684,7 @@ An entry is the same document as a built-in game. Unknown fields are refused.
 | `eula` | Optional `url` and `placeholder` (`eula_accepted`). The game then needs an acceptance for each server, whether or not the definition uses the placeholder ([License](#license)) |
 | `version_check` | Optional, manual games only: `allowed_download_hosts`, `auto_fetch` (default false) and `config` |
 | `tested` | List of `{game_version, os, date}` (`os` is `windows` or `linux`, `date` is `YYYY-MM-DD`). Empty means untested |
-| `paths_revision` | Number, default 0; raised when save or backup paths, `archive_folder`, `profile_folder`, the `working_dir` of a step or `steam_branch` change |
+| `paths_revision` | Number, default 0; raised when save or backup paths, `archive_folder`, `profile_folder`, the `working_dir` of a step, the file of `first_start` or `steam_branch` change |
 | `changes` | `renamed` and `removed` records, see [Changes to an entry](#changes-to-an-entry) |
 | `definition` | The [definition](#schema) of the default profile |
 
@@ -782,6 +801,7 @@ A finding is printed as `file: message` without control or format characters. Th
 - The save or backup paths: `save_data`, `save_path_root`, `backup_path` and included resources, plus `exclude_globs`
 - `archive_folder` or `profile_folder`
 - The `working_dir` of a step that both versions have, or of the primary step. A new helper step with a folder of its own is no change
+- The file that `first_start` makes, when it is new or another
 - `steam_branch`. Leaving it out and naming `public` is the same
 
 It also refuses another `content` for a configuration file that both versions have at the same path, whatever resource names it, such as INI that becomes JSON. A start edits the file that is on the host and keeps its other settings, so it could not read the old format: the start would fail with `profile_not_applied` and the server would stay on its previous profile. No `paths_revision` allows that. Use another path, or `"load_existing": false`, which writes the whole file at every start and drops everything else in it.

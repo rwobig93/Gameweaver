@@ -684,8 +684,8 @@ impl Comparison<'_> {
                 || !changed_ground(&renamed, &new).is_empty())
         {
             problems.push(
-                "the save or backup paths, the folder a step starts in or the Steam branch \
-                 change; raise paths_revision to confirm"
+                "the save or backup paths, the folder a step starts in, the file made before the \
+                 first start or the Steam branch change; raise paths_revision to confirm"
                     .to_owned(),
             );
         }

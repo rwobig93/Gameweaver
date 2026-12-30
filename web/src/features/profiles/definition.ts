@@ -61,6 +61,8 @@ export interface LaunchStep {
 	extra_args?: string[];
 	/** How a step that is not the primary one is asked to stop. */
 	stop?: Record<string, unknown>;
+	/** The step makes a file before the first start and is no part of the running server. */
+	first_start?: { creates: string; timeout_secs?: number };
 }
 
 export interface Definition {

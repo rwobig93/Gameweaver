@@ -34,6 +34,9 @@ use crate::woven::commands::{CommandActor, CommandService, NewCommand};
 pub const CONSOLE_KEY: &str = "console";
 /// Directory of the shim's console log files, relative to the server directory.
 const CONSOLE_DIR: &str = ".gameweaver";
+/// The step before the first start has the last index a host knows, which no other step gets: it
+/// counts among the steps of its system.
+const FIRST_START_INDEX: u8 = 3;
 /// Name of the active console log file.
 const CONSOLE_FILE: &str = "console.log";
 /// How long one `log_fetch` may take before the request gives up.
@@ -117,8 +120,10 @@ impl LogCatalog {
                 _ => {}
             }
         }
-        catalog.steps = gw_gamedef::secondary_steps(&resolved.to_definition(), os)
+        let definition = resolved.to_definition();
+        catalog.steps = gw_gamedef::secondary_steps(&definition, os)
             .into_iter()
+            .chain(gw_gamedef::first_start_step(&definition, os).map(|s| (s, FIRST_START_INDEX)))
             .map(|(step, index)| (step.key.clone(), format!("{CONSOLE_DIR}/s{index}")))
             .collect();
         catalog
@@ -621,6 +626,28 @@ mod tests {
             roots: vec![("logs".into(), "logs".into())],
             steps: vec![("db".into(), ".gameweaver/s1".into())],
         }
+    }
+
+    #[test]
+    fn the_step_before_the_first_start_has_a_log_of_its_own() {
+        let definition = serde_json::json!({
+            "schema_version": 1,
+            "launch": [
+                { "key": "create", "executable": "bin/game", "first_start": { "creates": "a.zip" } },
+                { "key": "db", "executable": "bin/db" },
+                { "key": "game", "executable": "bin/game" },
+            ],
+        });
+        let definition = gw_gamedef::Definition::from_json(&definition.to_string()).unwrap();
+        let none = gw_gamedef::ProfileOverlay::default();
+        let catalog = LogCatalog::of(&gw_gamedef::resolve(&definition, None, &none), Os::Linux);
+        let path = |key: &str| catalog.path_of(key).unwrap();
+        assert_eq!(path("create:console"), ".gameweaver/s3/console.log");
+        assert_eq!(path("db:console"), ".gameweaver/s1/console.log");
+        assert_eq!(
+            usize::from(FIRST_START_INDEX) + 1,
+            gw_gamedef::validate::MAX_STEPS_PER_OS
+        );
     }
 
     #[test]

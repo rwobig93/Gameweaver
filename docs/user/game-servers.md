@@ -33,6 +33,13 @@ A stop sends the game its stop command and waits before it forces the game to cl
 
 ![Page of a running game server with its details and ports](../images/screenshots/overview-server.png)
 
+### First start of a game that needs a save
+
+Some games start only from a save that they make with a command of their own, for example Factorio. Gameweaver runs that command when you start the server and the save is missing. The first start takes longer then. To use a save you have, upload it to the place and name the game expects before the first start
+
+- When the command fails, the start fails with the reason. Its log is in the **Logs** tab
+- When the save is gone later, a restart after a crash stops with an error instead of making a new world. **Start** makes a new one, so restore a backup first when you want the old world back
+
 ### Accept the license of a game
 
 Some games have a license agreement, Steam games too. The create wizard asks for it, and Gameweaver never accepts it for you
