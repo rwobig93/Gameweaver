@@ -217,7 +217,7 @@ Some games start or show up in the server list only with a token that the user g
 
 - A shared profile or the override of a server sets them: `"variables": { "map": "Ragnarok" }`. Every editor of the profile may, because the game author decides where the value goes
 - `"required": true` instead of a `default` is for a value only the user knows, such as the address of the host or a player id. The create wizard asks for it, and `POST /api/v1/servers` takes it in `variables` and answers 400 without it, unless the shared profile sets it. A server that exists when the entry starts to need it keeps running; its next start, restart, install or update answers 409 `value_required` until somebody sets it in the configuration. A catalog entry needs `label` and `help` for it, because every creator reads them
-- `"optional": true` instead of a `default` is for a value that may stay empty, such as a workshop collection. It works only in launch options with `omit_when_empty`: while it is empty, the server takes the whole option out of the definition before a host gets it, so any Woven will do. Anywhere else it is refused, because an empty value there would be written. A server sets `""` to do without the value of its shared profile
+- `"optional": true` instead of a `default` is for a value that may stay empty, such as a workshop collection. It works only in launch options with `omit_when_empty`: while it is empty, the server takes the whole option out of the definition before a host gets it, so any Woven will do as long as the option holds no password or limit too. Anywhere else it is refused, because an empty value there would be written. A server sets `""` to do without the value of its shared profile
 - Named values are shown as typed. A value that is no secret belongs here, not into `game_token`, which is sealed and never shown again
 - `url` is the official page about the value, with the rules of [`values`](#values-the-game-needs)
 - A value has up to 64 letters, digits, single spaces, `_`, `-` and `.`, no `..`, and starts and ends with a letter or digit. No context gives such text a meaning, so it needs no escaping. Values are not secret
@@ -230,7 +230,7 @@ Some games start or show up in the server list only with a token that the user g
 
 ## Settings left out while empty
 
-`"omit_when_empty": true` on a config item or a launch option leaves it out while a password or limit in it is unset or empty. Without the mark an empty password renders as empty text, for example `-password ""`.
+`"omit_when_empty": true` on a config item or a launch option leaves it out while a password or limit in it is unset or empty. On a launch option it does the same for an [optional variable](#values-the-user-chooses). Without the mark an empty password renders as empty text, for example `-password ""`.
 
 ```json
 { "path": "/userGroups/1", "value": "{\"name\":\"Admin\",\"password\":\"{{gw.admin_password}}\"}", "omit_when_empty": true }
@@ -240,10 +240,10 @@ Some games start or show up in the server list only with a token that the user g
 - Items work in INI, JSON and raw files. When the file stays (`load_existing`), the item is taken out of it: an INI key with all its lines, an INI tuple sub-key, or a JSON member. Of an INI key that repeats, only the marked lines go
 - A raw file takes the mark on `line:N` items only, and only when it is written whole (`load_existing: false`): in a file that stays, nobody could tell which line belongs to the item. The lines below move up, so `GSLT {{gw.game_token}}` on line 7 leaves no gap. Any other use is refused
 - A JSON array element needs an earlier item that sets the whole array. In an array that stays from one apply to the next, the same index would take out another element each time
-- The value must hold a password, `game_token`, `max_players`, `memory_min` or `memory_max`. Everything else is always there
+- The value must hold a password, `game_token`, `max_players`, `memory_min` or `memory_max`, or in a launch option a variable. Everything else is always there
 - A limit that is only used in such places may stay unset when a server is created
 - Profiles cannot set the mark. An item whose value a profile changes keeps it while the new value holds such a value too. A fixed value is always written
-- The server marks such items with `remove` in `config_apply`, only for a Woven that announces `config_remove`. Other hosts get 409 `woven_too_old` while a value is empty. An entry with the mark needs Woven 0.3.0
+- The server marks such items with `remove` in `config_apply`, only for a Woven that announces `config_remove`. Other hosts get 409 `woven_too_old` while a value is empty. An entry whose marked items or options hold such a password or limit needs Woven 0.3.0. One that marks only options with an optional variable works with any Woven, because the server settles them
 
 ## Launch rules
 
