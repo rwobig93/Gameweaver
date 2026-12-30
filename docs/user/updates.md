@@ -30,6 +30,10 @@ A server that uses one keeps running after the update, but it does not start aga
 1. Remove the variable from the profile that sets it: the default profile of the game, the shared profile or the server's own changes
 2. If the game needs another .NET, set `dotnet` under `[runtime.interpreters]` in the `woven.toml` of the host, see [install Woven](install-woven.md)
 
+## Version 0.3.0 and shared catalogs
+
+When other Gameweaver servers [follow your catalog](games.md#follow-an-upstream-catalog), update them first. Version 0.2.0 refuses every game that has a license agreement; it keeps what it has of such a game.
+
 ## Update the server from the web UI
 
 You need the `system.update` permission. Admins have it.

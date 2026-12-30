@@ -158,6 +158,8 @@ The import adds new games and updates the ones it finds here, by the Steam app I
 
 When the upstream moves the saves or other files of a game that has servers here, its new default profile is held back and admins are notified. It is taken once the game has no servers. To use it anyway, unlink the game and import it from a file
 
+An upstream with a newer version of Gameweaver can send games that yours refuses. Games with a license need version 0.3.0. Update the followers first
+
 A private upstream host must be in **Allowed private hosts**
 
 ## API
