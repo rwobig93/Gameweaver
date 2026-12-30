@@ -864,8 +864,10 @@ async fn a_start_on_an_older_woven_is_not_announced() {
         let mut host = Host::connect(world, "0.2.0", false).await;
         let server = insert_server(&db, &host.id, &plain(), None).await;
         host.act(world, &server, "start").await;
-        let (desired, _) = host.heard(|desired, _| desired.is_some()).await;
-        assert!(desired.running && settled(Some(&desired)), "{desired:?}");
+        let (desired, _) = host
+            .heard(|desired, _| desired.is_some_and(|d| d.running))
+            .await;
+        assert!(settled(Some(&desired)), "{desired:?}");
         host.close(world).await;
     })
     .await;
