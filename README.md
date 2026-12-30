@@ -37,6 +37,10 @@ You need a machine for the Gameweaver server and a Windows or Linux machine for 
 
 Put a [reverse proxy](docs/user/reverse-proxy.md) with HTTPS in front of the server before anyone else uses it.
 
+## Game catalog
+
+The [game catalog](docs/user/catalog.md) is a public collection of ready-made game server settings, on [GitHub](https://github.com/rwobig93/Gameweaver-Catalog) and [GitLab](https://gitlab.wobig.tech/applications/gameweaver-catalog). It has not been published yet, and its entries have not been tested on real servers: [what Untested means and how to test one](docs/user/catalog.md#what-untested-means)
+
 ## Supported platforms
 
 | Platform | Support |

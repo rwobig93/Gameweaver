@@ -97,6 +97,19 @@ Offline signing of the release manifest is the stronger option and is in the bac
 
 Manifests do not expire, so an attacker who can intercept the update fetch could withhold newer releases (a freeze attack). TLS to the release host with system roots and the latest-known release date shown in the UI mitigate it. The owner accepted this for a home self-hosted app
 
+## Game catalog keys
+
+The [game catalog](game-definitions.md#catalog-sync) has two minisign 2 (SLH-DSA) keys of its own. A release key signs no catalog and a catalog key signs no release
+
+| Slot | Key ID | Public key | Secret half |
+| --- | --- | --- | --- |
+| Current | `C214C934C3FEDC6F` | `keys/catalog-signing.pub` | The owner's, and in the CI of the catalog project only |
+| Next | `E780EB4187C6DF6E` | `keys/catalog-signing-next.pub` | The owner's; never in CI |
+
+- The server embeds both public halves (`crates/gw-server/src/catalog/repo_sync/keys.rs`). Woven and the update helper do not use them
+- The CI variables, the signing job and the rotation steps are in the catalog project's [pipeline page](https://gitlab.wobig.tech/applications/gameweaver-catalog/-/blob/main/docs/pipeline.md). A new next key also goes into `keys/catalog-signing-next.pub` here
+- A server that accepted a catalog signed with the next key refuses the current one from then on. There is no revocation statement: after a compromise, rotate and publish with the next key at once. A server that has not seen such a publish still accepts the old key until it runs a release without it
+
 ## Tests
 
 | Where | Covers |

@@ -90,12 +90,12 @@ The config file holds what the server needs before it can start: addresses, the 
 | `catalog.public_export` | `false` | Let anyone without an account read the catalog `changes` and `export` routes; only an Admin can change it; see [sharing catalogs](games.md#sharing-catalogs) |
 | `catalog.upstream_url` | empty | Base URL (https) of an upstream catalog imported once a day; only an Admin can change it; see [sharing catalogs](games.md#follow-an-upstream-catalog) |
 | `catalog.upstream_minisign_pubkey` | empty | Minisign public key (Ed25519 or SLH-DSA) the upstream bundles must be signed with; only an Admin can change it |
-| `catalog.source` | `github` | Where the [game catalog](games.md#the-game-catalog) comes from: `github` or `gitlab` (the public catalog; each stands in for the other), `custom` or `off`; only an Admin can change it |
-| `catalog.custom_url` | empty | Address (https) of a GitHub or GitLab repository, or of a `.tar.gz` archive, for the `custom` source; only an Admin can change it; see [use your own catalog](games.md#use-your-own-catalog) |
+| `catalog.source` | `github` | Where the [game catalog](catalog.md#choose-where-the-catalog-comes-from) comes from: `github` or `gitlab` (the public catalog; each stands in for the other), `custom` or `off`; only an Admin can change it |
+| `catalog.custom_url` | empty | Address (https) of a GitHub or GitLab repository, or of a `.tar.gz` archive, for the `custom` source; only an Admin can change it; see [use your own catalog](catalog.md#use-your-own-catalog) |
 | `catalog.custom_branch` | `stable` | Branch of the custom repository; only an Admin can change it |
 | `catalog.custom_minisign_pubkey` | empty | Minisign public key the custom catalog must be signed with; only an Admin can change it |
 | `catalog.custom_unsigned_url` | empty | Repeat the address of the custom source here to use it without a signature; whoever controls it then decides what your hosts run; only an Admin can change it |
-| `catalog.overwrite_edited` | `false` | Let the catalog also take over games whose default profile was edited here; the edits move to a shared profile; only an Admin can change it |
+| `catalog.overwrite_edited` | `false` | Let the catalog also take over games whose default profile was edited here; the edits move to a shared profile; only an Admin can change it; see [take over edited games](catalog.md#take-over-edited-games) |
 | `catalog.max_import_bytes` | `16777216` | Largest catalog import bundle in bytes after decompression, 1 KiB to 256 MiB |
 | `ui.allowed_image_hosts` | the Steam CDN hosts | Hosts the server may fetch the game images from that admins link to (`https` only, up to 32 entries); browsers load the server's own copy; see [images](games.md#images) |
 | `currency.enabled` | `false` | Charge a cost per game when a server is created on a host the creator does not own; see [currency](currency.md) |

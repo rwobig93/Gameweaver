@@ -56,7 +56,7 @@ The default profile is marked **From the catalog** and offers these ways to chan
 - **Make a shared profile**: change it there and pick it on each server
 - **Unlink on the game page**: the default profile can be edited again, and the game gets no more catalog updates
 
-To link or unlink, open the game and use **Link to the catalog** or **Unlink from the catalog** (needs `game.manage`). Linking shows what will change before you confirm. When you link a game, what you changed in its default profile moves to a new shared profile named **Local changes**, which every server without a shared profile gets. Games that nobody edited are linked by themselves. A game you unlinked stays unlinked. The preview lists what cannot move, such as changed ports. Servers get the ports the catalog adds, if their host has free ones; the preview names the servers that need you to assign them
+See [link and unlink a game](catalog.md#link-and-unlink-a-game), and [an example of the three layers](catalog.md#where-your-settings-come-from)
 
 ## Warnings
 

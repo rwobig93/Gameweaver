@@ -16,6 +16,7 @@ Audience: people who install and run Gameweaver.
 - Create the first admin and sign in - [getting-started](getting-started.md)
 - Find your way around the interface - [getting-around](getting-around.md)
 - Create your first game server - [first-game-server](first-game-server.md)
+- Find your game and its ready-made settings - [catalog](catalog.md)
 - Choose a theme and motion setting - [themes](themes.md)
 
 ## Use
@@ -66,7 +67,8 @@ Audience: people who install and run Gameweaver.
 | Gameweaver server | The web interface and API that you install once. It is written "the Gameweaver server" when it needs to be told apart from a game server |
 | Host | A machine that runs Woven and your game servers. See [hosts](hosts.md) |
 | Woven | The service (`gw-woven`) on each host that installs, runs, backs up and monitors the game servers of that host. It connects to the Gameweaver server |
-| Game | An entry in the catalog that says how to install and run one kind of game server. See [games](games.md) |
+| Game | An entry in your list of games that says how to install and run one kind of game server. See [games](games.md) |
+| Game catalog | The public collection of ready-made game settings that Gameweaver reads. See [catalog](catalog.md) |
 | Server | A game server: one installed and configured instance of a game on a host. See [game-servers](game-servers.md) |
 | Profile | A named set of configuration values for a game. A server layers the game default, an optional shared profile and its own override. See [profiles](profiles.md) |
 | Activity | A queued or running job on a host, such as an install, an update or a backup, with its progress. See [activity](activity.md) |

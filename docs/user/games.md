@@ -41,7 +41,7 @@ A manual game gets its files on its page. See [manual games](manual-games.md)
 2. Search, or filter by operating system
 3. Choose **Add**. **Already added** marks the games you have
 
-The game follows its catalog entry. **Untested** means nobody has run a server with that entry yet, so some of its settings may be wrong. A game with a license shows a link to it; you accept it when you create a server
+The game follows its catalog entry. **Untested** means [nobody has recorded a test of it](catalog.md#what-untested-means). A game with a license shows a link to it; you accept it when you create a server
 
 ## Import a game
 
@@ -56,7 +56,7 @@ The game follows its catalog entry. **Untested** means nobody has run a server w
 1. Open the game
 2. Choose **Edit game**, change what you need and choose **Save**
 
-The **Game catalog** section says whether the game follows the catalog, with [link and unlink](profiles.md#games-that-follow-the-catalog)
+The **Game catalog** section says whether the game follows the catalog, with [link and unlink](catalog.md#link-and-unlink-a-game)
 
 The page also has **Profiles of this game**, **Export game**, and **Cost of one server** when [currency](currency.md) is on
 
@@ -140,28 +140,7 @@ Steam games with a server are checked every 15 minutes, and owners are notified 
 
 ## The game catalog
 
-Gameweaver gets its game definitions from the public game catalog once a day. Every copy is signed, and a copy that was changed on the way is not used. A Gameweaver without internet access uses the definitions of its own release
-
-- Games that nobody edited follow the catalog by themselves. For the others, see [games that follow the catalog](profiles.md#games-that-follow-the-catalog)
-- A running server is never restarted. A change reaches it at its next start, or with **Update** on a host with an older Woven
-- An update that would leave a server unable to start, or without a port it needs, is not applied. The game keeps what it has and admins are told once
-- To get the catalog now, open **Admin > Jobs** and choose **Run now** on **Game catalog sync**. **Sync now** in **Admin > Settings** does the same and needs the permission to manage jobs
-- To stop it, set **Game catalog source** to **Off** in **Admin > Settings**. Games keep the definitions they have
-
-The **Game catalog** section of **Admin > Settings** shows where the catalog comes from, when it was last checked, the commit in use, errors and skipped games. **Nothing published yet** is normal: the games of your release are used
-
-### Accept changed paths
-
-An update that moves files, such as saves or configuration files, waits for you, because Gameweaver does not move the files on the host. The **Games** page and the page of the game list what waits, with the reason and the servers. Move the files, then choose **Accept the update**. Other reasons clear by themselves once their cause is gone
-
-### Use your own catalog
-
-1. In **Admin > Settings**, set **Game catalog source** to **Custom**
-2. Set **Custom catalog address** to the `https` address of a GitHub or GitLab repository, or of a `.tar.gz` archive, and **Custom catalog branch** for a repository
-3. Set **Custom catalog public key** to the minisign key it is signed with
-4. Choose **Save changes**
-
-Whoever controls the catalog decides what your hosts run. For a catalog without a signature, leave the key empty, choose **Use without a signature**, confirm and save. Changing the address asks again. A private host must be in **Allowed private hosts**
+Gameweaver gets game definitions from the signed public [game catalog](catalog.md). The catalog has not been published yet, so the definitions of your release are used. See the catalog page for [updates](catalog.md#updates), [offline use](catalog.md#use-gameweaver-without-internet-access) and [your own catalog](catalog.md#use-your-own-catalog)
 
 ## Sharing catalogs
 

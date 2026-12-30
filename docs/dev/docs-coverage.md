@@ -41,7 +41,7 @@ Cells that say `none` point at a numbered gap below. Command-line installs have 
 | Host sharing, visibility and limits | [Sharing and limits](../user/hosts.md#sharing-and-limits) | none (gap 1) |
 | Woven install and update | [Install with a downloaded script](../user/install-woven.md#install-with-a-downloaded-script), [Woven updates for hosts](../user/updates.md#woven-updates-for-hosts) | none (gap 1) |
 | Activities and Steam Guard codes | [States](../user/activity.md#states), [Enter a Steam Guard code](../user/steam.md#enter-a-steam-guard-code) | none (gap 1) |
-| Game catalog and Steam sync | [Find a game](../user/games.md#find-a-game), [The game catalog](../user/games.md#the-game-catalog), [Steam sync](../user/games.md#steam-sync) | ![Games page](../images/screenshots/admin-games.png) |
+| Game catalog and Steam sync | [Find a game](../user/games.md#find-a-game), [Game catalog](../user/catalog.md), [Steam sync](../user/games.md#steam-sync) | ![Games page](../images/screenshots/admin-games.png) |
 | Game detail and versions | [Manage versions](../user/manual-games.md#manage-versions) | ![Version files dialog](../images/screenshots/admin-version-files.png) |
 | Manual games and URL version checks | [Check a URL for new versions](../user/manual-games.md#check-a-url-for-new-versions) | ![Version files dialog](../images/screenshots/admin-version-files.png) |
 | Profiles and effective configuration | [Change settings](../user/profiles.md#change-settings) | ![Profile editor](../images/screenshots/admin-profile.png) |
@@ -81,4 +81,3 @@ Cells that say `none` point at a numbered gap below. Command-line installs have 
 | 1 | Screenshots for the features marked `none`: the generator in `web/e2e/docs-screenshots.spec.ts` covers the main screens only ([gallery](../screenshots.md)) | Add the screens to the generator and the gallery, then link them from the guides |
 | 2 | No screen of the web app links to the user guide: `EmptyState` supports `docsHref`, but no page passes it, and the proxy hint in the admin settings banners names `docs/user/reverse-proxy.md` in plain text | Pass `docsHref` from the empty states of the list pages once the docs are published at a stable address; the link check already validates any `docs/...` page named in `web/src` |
 | 3 | The Minecraft walkthrough in [first-game-server](../user/first-game-server.md#walkthrough-a-minecraft-java-server) has not been followed from scratch by a reviewer | A human runs the walkthrough on a clean install and notes the result in the merge request |
-| 4 | Adding a built-in game, such as Minecraft, has no web UI; the guide uses the API | Document the web steps when the UI exists |

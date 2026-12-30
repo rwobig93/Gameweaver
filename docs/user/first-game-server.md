@@ -8,7 +8,7 @@ The create wizard takes you from a game to an installed server in five steps
 
 - A host that is online and runs the game's operating system. See [hosts](hosts.md)
 - The `server.create` permission on that host. See [permissions](permissions.md)
-- A game in the catalog. See [games](games.md)
+- Your game on the **Games** page. If it is missing, [add it from the game catalog or by hand](catalog.md#from-a-game-to-a-running-server)
 
 ## Create the server
 
@@ -31,7 +31,7 @@ The wizard keeps your choices if you refresh the page, but not passwords. Enter 
 Minecraft is a [manual game](manual-games.md) that Gameweaver ships but does not add until you ask
 
 1. [Install Java](manual-games.md#install-java) on the host
-2. [Add Minecraft Java](manual-games.md#example-minecraft-java-edition) to the catalog
+2. [Add Minecraft Java](manual-games.md#example-minecraft-java-edition) from the game catalog
 3. Fetch the server file: open **Admin > Jobs** and choose **Run now** on **Manual game version check**
 4. Open **Games**, **Minecraft Java Edition**, **Manage version files**. One file shows **Current**
 5. Create the server with the wizard. Set the player limit and memory

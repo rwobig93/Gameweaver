@@ -52,7 +52,7 @@ Both commands download the install script of your server's version and check it 
 | **GitHub** | GitHub. The script uses GitLab when GitHub gives no usable answer |
 | **GitLab** | GitLab only |
 
-Releases carry the install script from the first release that includes it. Older releases have none, and a development build of the server offers no release command. For a short time after a new release, the GitHub download can be missing; choose **GitLab** then.
+No published release carries the install script yet, so this tab works from the first release that includes it. Older releases have none, and a development build of the server offers no release command. For a short time after a new release, the GitHub download can be missing; choose **GitLab** then.
 
 ### When there is no command
 
