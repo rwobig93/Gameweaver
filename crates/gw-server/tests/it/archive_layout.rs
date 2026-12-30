@@ -134,6 +134,66 @@ async fn another_folder_of_the_archive_waits_for_somebody_and_then_for_an_update
     .await;
 }
 
+/// The game finds its settings and saves elsewhere, but its program files stay: no update.
+async fn another_profile_folder(version: &'static str, whole: bool) {
+    with_each_backend(|db, _| {
+        Box::pin(async move {
+            let source = linked(&db).await;
+            let world = &source.world;
+            let mut host = Host::connect(world, version, whole).await;
+            let server = insert_server(&db, &host.id, &plain(), None).await;
+            host.start(world, &server).await;
+            if whole {
+                wait_until_current(world, &server).await;
+            }
+
+            let name = "home";
+            let folder = json!({ "linux": name, "windows": name });
+            source.publish(
+                "github",
+                &changed(2, |entry| {
+                    entry["definition"]["profile_folder"] = folder;
+                }),
+            );
+            let report = source.run().await;
+            assert_eq!(report.applied.held.len(), 1, "{report}");
+            let held = &report.applied.held[0];
+            assert_eq!(held.reason, HeldReason::PathsChanged);
+            assert!(held.details[0].problems[0].contains(name), "{held:?}");
+            let accept = json!({ "digest": held.digest });
+            let (status, body) = admin(world)(Method::POST, UPDATE, Some(accept)).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
+            let config = effective(world, &server).await;
+            assert_eq!(config["applies_at_start"], whole, "{config}");
+            assert_eq!(config["update_needed"], !whole, "{config}");
+            let (before, start) = host.start(world, &server).await;
+            assert_eq!(before, [], "nothing goes ahead of the start");
+            if whole {
+                let profile = profile_in(&start).expect("the whole profile");
+                assert_eq!(profile.definition["profile_folder"]["linux"], name);
+                wait_until_current(world, &server).await;
+            } else {
+                // It would not know the folder, so it keeps its older profile.
+                assert!(profile_in(&start).is_none());
+                assert_eq!(refused(world, &server, "update").await, "woven_too_old");
+            }
+            host.close(world).await;
+        })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_profile_folder_waits_for_somebody_and_comes_with_the_next_start() {
+    another_profile_folder("0.3.0", true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_profile_folder_is_not_sent_to_an_older_woven() {
+    another_profile_folder("0.2.0", false).await;
+}
+
 async fn file(db: &Db, version: &str, os: &str, format: &str) {
     let id = gw_db::new_id();
     let row = GameFileRow {
