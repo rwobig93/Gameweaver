@@ -189,6 +189,12 @@ pub fn overlay_between(base: &Definition, target: &Definition) -> Kept {
             "the Steam branch of the game applies",
         ));
     }
+    if base.steam_client != target.steam_client {
+        lost.push(Difference::new(
+            "steam_client",
+            "the setting of the game about the Steam client library applies",
+        ));
+    }
     if base.values != target.values {
         lost.push(Difference::new("values", "the values the game needs apply"));
     }

@@ -325,6 +325,8 @@ pub struct Resolved {
     pub profile_folder: Option<PerSystem>,
     /// Steam branch of the server files; never overridden.
     pub steam_branch: Option<PerSystem>,
+    /// Whether Woven keeps the Steam client library in the home folder of the game.
+    pub steam_client: bool,
     /// What the game needs of the values of a server (game default only).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<Placeholder, ValueSpec>,
@@ -366,6 +368,7 @@ impl Resolved {
             profile_folder: self.profile_folder.clone(),
             // The install names it, so hosts of every version take the definition.
             steam_branch: None,
+            steam_client: self.steam_client,
             values: self.values.clone(),
             variables: BTreeMap::new(),
         }
@@ -422,6 +425,7 @@ pub fn resolve(
         archive_folder: game_default.archive_folder.clone(),
         profile_folder: game_default.profile_folder.clone(),
         steam_branch: game_default.steam_branch.clone(),
+        steam_client: game_default.steam_client,
         values: game_default.values.clone(),
         variables: game_default
             .variables

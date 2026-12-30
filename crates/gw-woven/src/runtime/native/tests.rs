@@ -199,6 +199,7 @@ impl Rig {
         config.shim_kill_wait = Duration::from_millis(100);
         config.kill_wait = Duration::from_secs(2);
         config.hand_back = GameOwnerHandBack::default();
+        config.steam_client = dir.path().join("client");
         config.attach_wait = Duration::from_millis(50);
         let parts = NativeParts::new(
             state.clone(),
@@ -388,6 +389,33 @@ async fn the_profile_of_the_game_is_made_before_a_start_and_never_through_a_link
         .unwrap();
     rig.runtime.start(&server).await.unwrap();
     assert!(install.join(folder).is_dir());
+}
+
+#[tokio::test]
+async fn the_steam_client_library_goes_to_the_home_folder_the_game_gets() {
+    let rig = Rig::new().await;
+    let library = b"\x7fELF\x02library";
+    let published = rig.dir.path().join("client/linux64");
+    std::fs::create_dir_all(&published).unwrap();
+    std::fs::write(published.join("steamclient.so"), library).unwrap();
+    let definition = serde_json::json!({
+        "steam_client": true,
+        "profile_folder": { "windows": "home", "linux": "home" }
+    });
+    let server = rig.server(definition, "stopped").await;
+    rig.runtime.start(&server).await.unwrap();
+    // `profile_folder` is the `HOME` of the game.
+    let copy = ".steam/sdk64/steamclient.so";
+    let home = PathBuf::from(&server.install_dir).join("home");
+    assert_eq!(std::fs::read(home.join(copy)).unwrap(), library);
+    assert!(!PathBuf::from(&server.install_dir).join(".steam").exists());
+
+    // Without the setting nothing is placed.
+    let rig = Rig::new().await;
+    std::fs::create_dir_all(rig.dir.path().join("client/linux64")).unwrap();
+    let server = rig.server(serde_json::json!({}), "stopped").await;
+    rig.runtime.start(&server).await.unwrap();
+    assert!(!PathBuf::from(&server.install_dir).join(".steam").exists());
 }
 
 #[tokio::test]

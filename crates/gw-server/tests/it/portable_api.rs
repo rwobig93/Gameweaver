@@ -66,6 +66,7 @@ fn default_definition() -> Value {
         "archive_folder": { "linux": "*/Linux" },
         "profile_folder": { "windows": "profile", "linux": "profile" },
         "steam_branch": { "linux": "linux_test" },
+        "steam_client": true,
         "values": { "password": { "required": true, "generate": true } },
         "variables": { "mode": { "label": "Mode", "default": "pve" } },
         "ports": { "ports": [{ "role": "game", "protocol": "udp" }] }

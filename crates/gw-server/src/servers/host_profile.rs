@@ -200,6 +200,9 @@ pub fn definition_hash(resolved: &Resolved) -> String {
     if let Some(folder) = &resolved.profile_folder {
         parts.push(json!(["profile_folder", folder]));
     }
+    if resolved.steam_client {
+        parts.push(json!("steam_client"));
+    }
     hex(&Sha256::digest(Value::Array(parts).to_string()))
 }
 

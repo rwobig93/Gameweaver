@@ -5,7 +5,8 @@
 //! (unpacking the archive Woven verified), runs `steamcmd.sh +runscript <file>` from the home
 //! with `HOME` set to it, relays Woven's bytes to `SteamCMD`'s stdin and sends its output back
 //! as [`SteamFrame`]s. When Woven closes the connection the run is killed. After `SteamCMD`
-//! ends, files it created in the install directory get group read and write, so the game
+//! ends, the Steam client libraries that came with it are published for Woven
+//! ([`super::client`]) and files it created in the install directory get group read and write, so the game
 //! account can use them through the shared group, then the exit status is sent.
 //!
 //! The program, its arguments and its environment are fixed here; Woven only names a home
@@ -212,6 +213,17 @@ async fn run(
         return Err(closed);
     }
     let status = status.map_err(|e| RunError::Failed(format!("wait for SteamCMD: {e}")))?;
+    if status.success() {
+        let (root, name) = (root.to_path_buf(), request.home.clone());
+        let published = move || super::client::publish(&root, &name);
+        if let Ok(Err(error)) = tokio::task::spawn_blocking(published).await {
+            let message =
+                format!("\nGameweaver: could not publish the Steam client library: {error}\n");
+            let _ = writer
+                .write_all(&SteamFrame::Output(message.into_bytes()).encode())
+                .await;
+        }
+    }
     if let Some(dir) = &request.install_dir {
         let dir = dir.clone();
         if let Ok(Err(error)) = tokio::task::spawn_blocking(move || hand_over(&dir)).await {

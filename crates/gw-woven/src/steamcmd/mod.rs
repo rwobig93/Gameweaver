@@ -17,6 +17,7 @@
 //! The server goes to `stopped`, or back to `not_installed` when a first install failed.
 
 pub mod bootstrap;
+pub mod client;
 pub mod errors;
 pub mod layout;
 pub mod manifest;

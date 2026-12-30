@@ -103,6 +103,10 @@ pub struct Definition {
     /// sees it in its definition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steam_branch: Option<PerSystem>,
+    /// The game loads the Steam client library from the home folder of its user on Linux, so
+    /// Woven keeps a copy there. Only for Steam games.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub steam_client: bool,
     /// What the game needs of the values of a server, by placeholder name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<Placeholder, ValueSpec>,
@@ -216,6 +220,7 @@ impl Definition {
             archive_folder: None,
             profile_folder: None,
             steam_branch: None,
+            steam_client: false,
             values: BTreeMap::new(),
             variables: BTreeMap::new(),
         }

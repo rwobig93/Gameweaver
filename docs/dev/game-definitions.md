@@ -34,6 +34,7 @@ A definition has:
 - `archive_folder` - optional folder of the server files inside an archive, see [Folder inside the archive](#folder-inside-the-archive). Overlays cannot change it.
 - `profile_folder` - optional folder for the user profile of the game, see [User profile of the game](#user-profile-of-the-game). Overlays cannot change it.
 - `steam_branch` - optional Steam branch per operating system, see [Steam branch](#steam-branch). Overlays cannot change it.
+- `steam_client` - optional; the game looks for the Steam client library in the home folder of its user on Linux, see [Steam client library](#steam-client-library). Overlays cannot change it.
 - `values` - optional map of the values the game cannot start without, see [Values the game needs](#values-the-game-needs). Overlays cannot change it.
 - `backup` - optional backup spec (`BackupSpec`, `src/backup.rs`): `include` lists resource keys (at most 64; empty means every save, backup-path and config resource), `exclude_globs` lists paths to leave out (at most 64 patterns of 256 bytes; `*` and `?` stay in one segment, `**` spans segments) and `quiesce` holds console commands sent `before` and `after` the archive (at most 16 of 1024 bytes each, `wait_secs` at most 300, `via` is `console` or `rcon`; `steps` names the launch steps whose consoles get them, see [Stop of a step](#stop-of-a-step)).
 
@@ -54,7 +55,7 @@ Overlays (`ProfileOverlay`) can:
 - Override `readiness.stall_timeout_secs` and replace `readiness.checks`.
 - Replace the paths of a resource, the program, arguments and environment of a step, `stop`, `query` and `backup`, and add or remove launch steps.
 
-Overlays cannot change ports, `requires`, `mods`, `archive_folder`, `profile_folder`, `steam_branch` or `values`. Of `variables` they set the value, not the declaration. Resolution never fails: a patch that points at something a lower layer no longer has is skipped and reported in `Resolved::warnings`, so editing a game default cannot stop servers from starting. The profile page and the configuration tab of a server list these warnings.
+Overlays cannot change ports, `requires`, `mods`, `archive_folder`, `profile_folder`, `steam_branch`, `steam_client` or `values`. Of `variables` they set the value, not the declaration. Resolution never fails: a patch that points at something a lower layer no longer has is skipped and reported in `Resolved::warnings`, so editing a game default cannot stop servers from starting. The profile page and the configuration tab of a server list these warnings.
 
 ### Who may write a patch
 
@@ -305,6 +306,17 @@ Woven checks before an install that the configured `dotnet` exists (`dotnet_miss
 - Windows answers a game that asks for a folder (`SHGetKnownFolderPath`) from the environment for `AppData\Local`, `AppData\Roaming` and `Documents` only. `AppData\LocalLow` and the profile itself stay those of the account. Java takes `user.home` from there, so a Java game needs an option of its own for its folder. Try a game before you rely on the folder
 - Declare the saves as resources below the folder. Nothing moves files that are elsewhere: an entry that sets or changes the folder raises `paths_revision`, and the catalog update waits until somebody accepts it
 - It counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0
+
+## Steam client library
+
+`"steam_client": true` is for Steam games whose Linux server does not ship `steamclient.so` and loads it from `~/.steam/sdk64/steamclient.so` (or `sdk32`). Woven keeps a copy of both libraries (about 110 MB together) in the home folder that the game gets: the install dir, or `profile_folder.linux`.
+
+- The copies come from the SteamCMD of the host. After each successful SteamCMD run its task puts them into `/var/lib/gameweaver-steam/client`, which Woven can read (`crates/gw-woven/src/steamcmd/client.rs`); Woven compares them before each start and writes what changed. So they are as new as the last SteamCMD run on the host, whichever game it was for
+- They are files of their own, never links. The game account cannot reach the SteamCMD folder, and an install removes every link. A link in place of `.steam` or a folder below it refuses the start
+- When no Steam game was installed or updated since the host got a Woven with this feature, there is nothing to copy yet: the start goes on, and Woven logs a warning. A copy that is already there stays
+- It is for Steam games. A catalog entry of a manual game with it is refused. Set it only for a game that needs it, because the library in the home folder may win over one the game ships
+- It changes nothing on Windows, where a game that needs `steamclient64.dll` finds it next to its program or through the registry of its user. Woven does not write to the registry of the game account, so such a game needs the files in its own folder
+- It counts for `definition_hash` and needs Woven 0.3.0
 
 ## Steam branch
 

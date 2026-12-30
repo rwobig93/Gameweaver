@@ -141,6 +141,12 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: BASE_WOVEN_VERSION,
     },
+    // The Steam client library in the home folder of the game.
+    Feature {
+        used: Used::Definition(|definition| definition.steam_client),
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
     // A step that starts in a folder of its own.
     Feature {
         used: Used::Definition(|definition| {
@@ -774,6 +780,9 @@ impl Entry {
             }
             if definition.steam_branch.is_some() && self.source() == GameSource::Manual {
                 problems.push("definition: steam_branch: only for Steam games".to_owned());
+            }
+            if definition.steam_client && self.source() == GameSource::Manual {
+                problems.push("definition: steam_client: only for Steam games".to_owned());
             }
             let token = definition.values.get(&Placeholder::GameToken);
             if definition.uses(Placeholder::GameToken)

@@ -4,9 +4,10 @@
 //! | --- | --- | --- |
 //! | One home per Steam login (`anonymous` or the account id), `SteamCMD` installed in it | `/var/lib/gameweaver-steam/<login>`, 0700, `gameweaver-steam` | `<Woven>\steam\<login>`, `gameweaver-steam` modify |
 //! | Runscripts | `/var/lib/gameweaver-steam/runscripts`, Woven's, group `gameweaver-steam`, 2750 | `<Woven>\state\steam-runscripts`, `gameweaver-steam` read |
+//! | Copies of the Steam client library for games | `/var/lib/gameweaver-steam/client`, 0755, `gameweaver-steam` | - |
 //! | The downloaded `SteamCMD` archive | `/var/lib/gameweaver-steam/steamcmd`, Woven's, group `gameweaver-steam`, 2750 | `<Woven>\state\steamcmd` |
 //!
-//! The game account has no access to any of them. Each login keeps its own `SteamCMD` copy,
+//! The game account has no access to any of them; the unit of a game hides the whole folder. Each login keeps its own `SteamCMD` copy,
 //! because `SteamCMD` stores its sentry files and cached logins next to its binary.
 
 use std::collections::BTreeMap;
@@ -50,6 +51,9 @@ impl SteamLayout {
     /// The program in a home that runs `SteamCMD`.
     #[cfg(windows)]
     pub const PROGRAM: &'static str = "steamcmd.exe";
+
+    /// Folder next to the homes with the Steam client libraries of the last run ([`super::client`]).
+    pub const CLIENT: &'static str = "client";
 
     /// The packaged layout of this host.
     #[cfg(unix)]

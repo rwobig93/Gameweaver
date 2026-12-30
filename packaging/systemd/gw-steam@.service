@@ -9,6 +9,7 @@
 # Layout (owned by the package, see docs/dev/adr/0002):
 #   /var/lib/gameweaver-steam             gameweaver-steam, 0711
 #   /var/lib/gameweaver-steam/<login>     gameweaver-steam, 0700 (created here, SteamCMD inside)
+#   /var/lib/gameweaver-steam/client      gameweaver-steam, 0755 (created here, steamclient.so)
 #   /var/lib/gameweaver-steam/runscripts  gameweaver-woven:gameweaver-steam, 2750
 #   /var/lib/gameweaver-steam/steamcmd    gameweaver-woven:gameweaver-steam, 2750
 #

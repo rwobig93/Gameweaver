@@ -15,12 +15,13 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::{BoxFuture, join_all};
 use gw_common::fs_meta::FileOwner;
-use gw_gamedef::Os;
+use gw_gamedef::{Definition, Os};
 use gw_protocol::event::ConsoleLine;
 use gw_shim::protocol::{StopMode, generate_secret};
 use gw_shim::spec::{LaunchSpec, LogLimits, SPEC_VERSION, SpecStep};
@@ -32,7 +33,7 @@ use uuid::Uuid;
 use super::attach::{self, ATTACH_WAIT, Identity};
 use super::ipc_server::IpcHandle;
 use super::isolation::{
-    GameOwnerHandBack, Instance, ResourceLimits, STOP_MARGIN_SECS, ServerLaunch,
+    GameOwnerHandBack, Instance, LINUX_STEAM_ROOT, ResourceLimits, STOP_MARGIN_SECS, ServerLaunch,
 };
 use super::launch::{
     self, Interpreters, LaunchPlan, LaunchSet, LaunchValueSource, RecordValues, StepProcess,
@@ -44,6 +45,7 @@ use super::readiness::{PortProbe, ReadinessWatch, SocketTable};
 use super::state::{Observed, Phase, StepSlot};
 use super::{ActualState, AttachOutcome, Condition, Orphan, Runtime, RuntimeError};
 use crate::state::{RuntimeRecord, RuntimeRepo, ServerRecord, StateStore};
+use crate::steamcmd::{SteamLayout, client};
 
 /// The OS side of running a server: launch, identity checks, stop and kill through the
 /// service manager, and the orphan sweep.
@@ -143,6 +145,8 @@ pub struct NativeConfig {
     pub bind_check: bool,
     /// Gives folders Woven creates for a game to the account the game runs as.
     pub hand_back: GameOwnerHandBack,
+    /// Where the Steam client libraries of the host are.
+    pub steam_client: PathBuf,
     /// Pause after a launch step attached before the next step of a server starts.
     pub step_start_gap: Duration,
 }
@@ -162,6 +166,7 @@ impl NativeConfig {
             health_interval: Duration::from_secs(10),
             unresponsive_after: 3,
             hand_back: GameOwnerHandBack::detect(),
+            steam_client: Path::new(LINUX_STEAM_ROOT).join(SteamLayout::CLIENT),
             bind_check: true,
             step_start_gap: Duration::from_secs(2),
         }
@@ -633,6 +638,34 @@ impl Inner {
         tracing::info!(server = %server_id, unit = ?record.unit_name, job = ?record.job_name, "re-attached to a running server");
     }
 
+    /// Brings the Steam client library in the home folder of the game up to date.
+    async fn place_steam_client(
+        &self,
+        server_id: Uuid,
+        definition: &Definition,
+        install_dir: &Path,
+    ) -> Result<(), RuntimeError> {
+        let config = &self.parts.config;
+        let folder = definition.profile_folder.as_ref();
+        let home = folder.and_then(|f| f.for_os(Os::Linux)).unwrap_or_default();
+        let (home, dir) = (home.to_owned(), install_dir.to_path_buf());
+        let (published, owner) = (config.steam_client.clone(), config.hand_back.clone());
+        let placed = tokio::task::spawn_blocking(move || {
+            client::place(&published, &dir, &home, &owner)
+        })
+        .await
+        .map_err(|_| RuntimeError::Failed("the copy did not finish".to_owned()))?
+        .map_err(|e| {
+            RuntimeError::Failed(format!(
+                "the Steam client library cannot be placed in the home folder of the game: {e}"
+            ))
+        })?;
+        if placed.missing > 0 {
+            tracing::warn!(server = %server_id, "the host has no Steam client library yet; it comes with the next install or update of a Steam game");
+        }
+        Ok(())
+    }
+
     async fn start(self: &Arc<Self>, server: &ServerRecord) -> Result<(), RuntimeError> {
         let server_id = server_id(server)?;
         if let Some((launch_id, phase)) = self.parts.observed.get(server_id)
@@ -688,6 +721,10 @@ impl Inner {
             return Err(RuntimeError::Failed(conflict.to_string()));
         }
         set.create_profile(&config.hand_back).map_err(failed)?;
+        if definition.steam_client && config.os == Os::Linux {
+            self.place_steam_client(server_id, &definition, &plan.install_dir)
+                .await?;
+        }
         let launch_id = Uuid::new_v4();
         let observed = &self.parts.observed;
         observed.set_steps(server_id, Vec::new());

@@ -513,6 +513,23 @@ fn a_steam_branch_is_for_steam_games_and_works_with_every_woven() {
 }
 
 #[test]
+fn the_steam_client_library_is_for_steam_games_and_a_newer_woven() {
+    let manual = Catalog::with(|e| e["definition"]["steam_client"] = json!(true));
+    assert_finding(
+        &manual.findings(),
+        ENTRY,
+        "steam_client: only for Steam games",
+    );
+    let steam = Catalog::with(|e| {
+        e["definition"]["steam_client"] = json!(true);
+        e["steam_server_app_id"] = json!(101);
+        e.as_object_mut().unwrap().remove("version_check");
+    });
+    assert_eq!(steam.findings(), Vec::<String>::new());
+    assert_eq!(lowest_woven(&steam), "0.3.0");
+}
+
+#[test]
 fn another_stop_signal_needs_a_newer_woven() {
     let catalog = |signal: &str| {
         Catalog::with(|e| {

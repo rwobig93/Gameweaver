@@ -107,6 +107,7 @@ The layout comes from `packaging/linux/tmpfiles.d/gameweaver-steam.conf`:
 | --- | --- | --- | --- |
 | `/var/lib/gameweaver-steam` | `gameweaver-steam` | 0711 | traversable, not listable |
 | `/var/lib/gameweaver-steam/<login>` | `gameweaver-steam` | 0700 | per-login home: SteamCMD, its config and cached Steam login tokens |
+| `/var/lib/gameweaver-steam/client` | `gameweaver-steam` | 0755 | copies of Valve's `steamclient.so`, made by the relay after a run; Woven copies them into the servers that need them |
 | `/var/lib/gameweaver-steam/runscripts` | `gameweaver-woven:gameweaver-steam` | 2750 | Woven writes each runscript 0640 and deletes it after the run |
 | `/var/lib/gameweaver-steam/steamcmd` | `gameweaver-woven:gameweaver-steam` | 2750 | the SteamCMD archive Woven downloads and pins by SHA-256; the relay unpacks it into a new home |
 

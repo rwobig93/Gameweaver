@@ -94,6 +94,41 @@ async fn a_run_relays_stdin_and_output_and_ends_with_the_exit_status() {
 }
 
 #[tokio::test]
+async fn a_good_run_publishes_the_steam_client_library_and_a_failed_one_does_not() {
+    for (code, published) in [(7, false), (0, true)] {
+        let program = format!(
+            "#!/bin/sh\nmkdir linux64\nprintf '\\177ELF\\002new' > linux64/steamclient.so\nexit {code}\n"
+        );
+        let tmp = root_with(&program);
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let root = tmp.path().to_path_buf();
+        let served = tokio::spawn(async move { serve(theirs, &root).await });
+        ours.set_nonblocking(true).unwrap();
+        let mut ours = tokio::net::UnixStream::from_std(ours).unwrap();
+        ours.write_all(&request(None)).await.unwrap();
+        let all = tokio::time::timeout(Duration::from_secs(30), frames(&mut ours))
+            .await
+            .unwrap();
+        served.await.unwrap().unwrap();
+        let exit = Some(code);
+        assert_eq!(
+            all.last(),
+            Some(&SteamFrame::Exit(TaskExit {
+                code: exit,
+                signal: None
+            }))
+        );
+        let copy = tmp.path().join("client/linux64/steamclient.so");
+        assert_eq!(
+            std::fs::read(copy).ok().is_some(),
+            published,
+            "{}",
+            output(&all)
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_bad_request_is_answered_with_a_failure_frame() {
     let tmp = root_with("#!/bin/sh\nexit 0\n");
     let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
