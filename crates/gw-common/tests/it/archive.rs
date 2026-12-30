@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use gw_common::archive::{
     ArchiveError, ArchiveKind, ExtractOptions, Limits, LinkPolicy, SpecialKind, extract,
+    extract_hashed,
 };
+use gw_common::hash::{HashAlgorithm, digest_reader};
 use gw_common::paths::{Confined, FsError, PathError};
 use lzma_rust2::{XzOptions, XzWriter};
 use zip::write::SimpleFileOptions;
@@ -182,6 +184,38 @@ fn extracts_zip_tar_and_tar_gz_into_the_target() {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, ["out"], "staging dir renamed, nothing else left");
+    }
+}
+
+#[test]
+fn the_hashes_are_those_of_the_written_files() {
+    let options = ExtractOptions {
+        strip_components: 1,
+        ..ExtractOptions::default()
+    };
+    let large = vec![7_u8; 200 * 1024];
+    let zip = zip_of(
+        &[
+            Item::Dir("top/empty/"),
+            Item::File("top/a", b"abc"),
+            Item::File("top/dir/large", &large),
+        ],
+        None,
+    );
+    let fx = Fixture::new();
+    let (report, hashes) = extract_hashed(
+        Cursor::new(zip),
+        ArchiveKind::Zip,
+        &fx.confined(),
+        "out",
+        &options,
+    )
+    .unwrap();
+    assert_eq!((report.files, hashes.len()), (2, 2));
+    for (path, hash) in hashes {
+        let written = read(&fx.root, &format!("out/{path}"));
+        let expected = digest_reader(&written[..], HashAlgorithm::Sha256).unwrap();
+        assert_eq!(hash, expected, "{path}");
     }
 }
 

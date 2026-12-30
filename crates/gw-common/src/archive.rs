@@ -11,11 +11,13 @@
 //! staging directory beside the target, which is renamed into place only when every entry
 //! succeeded.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::hash::{Digest, HashAlgorithm, Hasher};
 use crate::paths::{Confined, FsError, PathError, validate_relative};
 
 /// Archive formats.
@@ -211,12 +213,39 @@ impl ArchiveError {
 /// which is renamed to `target` only after every entry succeeded; on failure it is removed and
 /// nothing appears at `target`.
 pub fn extract<R: Read + Seek>(
-    mut src: R,
+    src: R,
     kind: ArchiveKind,
     dest: &Confined,
     target: &str,
     options: &ExtractOptions,
 ) -> Result<ExtractReport, ArchiveError> {
+    extract_with(src, kind, dest, target, options, None).map(|(report, _)| report)
+}
+
+/// The SHA-256 of extracted files, by their path below the target.
+pub type FileHashes = HashMap<String, Digest>;
+
+/// [`extract`] that also takes the hash of every file while it is written.
+pub fn extract_hashed<R: Read + Seek>(
+    src: R,
+    kind: ArchiveKind,
+    dest: &Confined,
+    target: &str,
+    options: &ExtractOptions,
+) -> Result<(ExtractReport, FileHashes), ArchiveError> {
+    let hashes = Some(FileHashes::new());
+    let (report, hashes) = extract_with(src, kind, dest, target, options, hashes)?;
+    Ok((report, hashes.unwrap_or_default()))
+}
+
+fn extract_with<R: Read + Seek>(
+    mut src: R,
+    kind: ArchiveKind,
+    dest: &Confined,
+    target: &str,
+    options: &ExtractOptions,
+    hashes: Option<FileHashes>,
+) -> Result<(ExtractReport, Option<FileHashes>), ArchiveError> {
     let target = validate_relative(target).map_err(FsError::from)?;
     if dest.kind(&target)?.is_some() {
         return Err(FsError::Exists { path: target }.into());
@@ -238,6 +267,7 @@ pub fn extract<R: Read + Seek>(
     let result = (|| {
         let staging = dest.sub(&staging_rel)?;
         let mut sink = Sink::new(&staging, options, archive_len);
+        sink.hashes = hashes;
         match kind {
             ArchiveKind::Zip => extract_zip(src, &mut sink)?,
             ArchiveKind::Tar => extract_tar(src, &mut sink)?,
@@ -253,7 +283,7 @@ pub fn extract<R: Read + Seek>(
                 extract_tar(reader, &mut sink)?;
             }
         }
-        let report = sink.report;
+        let done = (sink.report, sink.hashes);
         // Windows refuses to rename a directory while a handle to it is open.
         drop(staging);
         let (parent_dir, _, _) = dest.open_parent(&staging_rel)?;
@@ -273,7 +303,7 @@ pub fn extract<R: Read + Seek>(
                 FsError::io(&target, e)
             }
         })?;
-        Ok(report)
+        Ok(done)
     })();
     if result.is_err() {
         let _ = dest.remove(&staging_rel);
@@ -297,6 +327,8 @@ struct Sink<'a> {
     entries: u64,
     ratio_budget: u64,
     report: ExtractReport,
+    /// Where the hashes go, when somebody wants them.
+    hashes: Option<FileHashes>,
 }
 
 /// What an entry turned into after path normalization.
@@ -318,6 +350,7 @@ impl<'a> Sink<'a> {
             entries: 0,
             ratio_budget,
             report: ExtractReport::default(),
+            hashes: None,
         }
     }
 
@@ -411,6 +444,10 @@ impl<'a> Sink<'a> {
             Err(e) => return Err(e.into()),
         };
         let limits = &self.options.limits;
+        let mut hasher = self
+            .hashes
+            .is_some()
+            .then(|| Hasher::new(HashAlgorithm::Sha256));
         let mut written = 0u64;
         let mut buf = vec![0u8; 64 * 1024];
         loop {
@@ -437,8 +474,11 @@ impl<'a> Sink<'a> {
                 return Err(ArchiveError::Ratio(limits.max_ratio));
             }
             #[allow(clippy::cast_possible_truncation)]
-            file.write_all(&buf[..n as usize])
-                .map_err(|e| FsError::io(&rel, e))?;
+            let chunk = &buf[..n as usize];
+            file.write_all(chunk).map_err(|e| FsError::io(&rel, e))?;
+            if let Some(hasher) = &mut hasher {
+                hasher.update(chunk);
+            }
         }
         #[cfg(unix)]
         if let Some(mode) = mode {
@@ -452,6 +492,9 @@ impl<'a> Sink<'a> {
         #[cfg(not(unix))]
         let _ = mode;
         self.report.files += 1;
+        if let (Some(hashes), Some(hasher)) = (&mut self.hashes, hasher) {
+            hashes.insert(rel, hasher.finalize());
+        }
         Ok(())
     }
 }
