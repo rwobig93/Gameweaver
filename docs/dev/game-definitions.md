@@ -219,7 +219,8 @@ Some games start or show up in the server list only with a token that the user g
 ```
 
 - An argument needs a launch option for it: `{ "key": "join", "enabled": true, "omit_when_empty": true, "args": ["-password", "{{gw.password}}"] }`. All arguments of the option go together
-- Items work in INI and JSON files only. When the file stays (`load_existing`), the item is taken out of it: an INI key with all its lines, an INI tuple sub-key, or a JSON member. Of an INI key that repeats, only the marked lines go
+- Items work in INI, JSON and raw files. When the file stays (`load_existing`), the item is taken out of it: an INI key with all its lines, an INI tuple sub-key, or a JSON member. Of an INI key that repeats, only the marked lines go
+- A raw file takes the mark on `line:N` items only, and only when it is written whole (`load_existing: false`): in a file that stays, nobody could tell which line belongs to the item. The lines below move up, so `GSLT {{gw.game_token}}` on line 7 leaves no gap. Any other use is refused
 - A JSON array element needs an earlier item that sets the whole array. In an array that stays from one apply to the next, the same index would take out another element each time
 - The value must hold a password, `game_token`, `max_players`, `memory_min` or `memory_max`. Everything else is always there
 - A limit that is only used in such places may stay unset when a server is created

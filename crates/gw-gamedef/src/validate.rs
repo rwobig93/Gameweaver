@@ -843,7 +843,7 @@ fn check_resource(c: &mut Collector, loc: &str, res: &Resource) {
             );
         }
     }
-    for unfit in formats::unfit_omissions(res.content, &res.items) {
+    for unfit in formats::unfit_omissions(res.content, res.load_existing, &res.items) {
         c.push(
             format!("{loc}.items[{}].omit_when_empty", unfit.item),
             IssueCode::InvalidValue,

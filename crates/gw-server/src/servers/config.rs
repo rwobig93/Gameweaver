@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use gw_db::repo::game_servers::{GameServerRow, SecretColumn};
+use gw_gamedef::formats::raw;
 use gw_gamedef::{
     ContentType, Os, Placeholder, PlaceholderValues, PortRole, RenderError, Resolved, Resource,
     render_resource,
@@ -109,6 +110,26 @@ fn format_of(content: ContentType) -> Option<ConfigFormat> {
         ContentType::Raw => Some(ConfigFormat::Raw),
         ContentType::Deleted => Some(ConfigFormat::Deleted),
         _ => None,
+    }
+}
+
+/// Moves the lines of a raw file up over those that are left out.
+fn close_gaps(items: &mut [ConfigEditItem]) {
+    let locator = |item: &ConfigEditItem| match item.path.as_str() {
+        "" => item.key.clone(),
+        path => path.to_owned(),
+    };
+    let left_out = items.iter().filter(|item| item.remove);
+    let gone: Vec<usize> = left_out
+        .filter_map(|item| raw::line_number(&locator(item)))
+        .collect();
+    for item in items.iter_mut().filter(|item| !item.remove) {
+        let moved = raw::moved_up(&locator(item), &gone);
+        if item.path.is_empty() {
+            item.key = moved;
+        } else {
+            item.path = moved;
+        }
     }
 }
 
@@ -277,6 +298,9 @@ impl ConfigBuilder {
                 }
                 if !resource.load_existing {
                     // An overwrite starts from nothing, so there is nothing to take out.
+                    if format == ConfigFormat::Raw {
+                        close_gaps(&mut items);
+                    }
                     items.retain(|item| !item.remove);
                 }
                 items
@@ -535,6 +559,49 @@ mod tests {
         assert!(message.contains("rcon_password"), "{message}");
         assert!(!message.contains("break"), "{message}");
         assert!(!message.contains('\n'), "{message}");
+    }
+
+    #[test]
+    fn an_empty_line_is_left_out_of_a_raw_file_and_the_others_move_up() {
+        let item = |line: u32, value: &str, omit: bool| serde_json::json!({ "path": format!("line:{line}"), "value": value, "omit_when_empty": omit });
+        let definition = serde_json::json!({
+            "schema_version": 1, "launch": [],
+            "resources": [{
+                "key": "commands", "kind": "config_file", "content": "raw",
+                "path_linux": "Commands.dat", "load_existing": false,
+                "items": [
+                    item(1, "Name {{gw.server_name}}", false),
+                    item(2, "GSLT {{gw.game_token}}", true),
+                    item(3, "Password {{gw.password}}", true),
+                    item(4, "Mode Easy", false),
+                ],
+            }],
+        });
+        let definition = Definition::from_json(&definition.to_string()).unwrap();
+        assert!(gw_gamedef::validate_definition(&definition).is_ok());
+        let resolved = resolve(&definition, None, &ProfileOverlay::default());
+        let lines = |values: PlaceholderValues| -> Vec<(String, String)> {
+            let values = values.with_server_name("One");
+            let plan = ConfigBuilder::plan(&resolved, Os::Linux, &values, 1024).unwrap();
+            let edit = plan.files[0].edit.as_ref().unwrap();
+            assert!(edit.items.iter().all(|item| !item.remove));
+            let shown = |i: &ConfigEditItem| (i.path.clone(), i.value.expose().to_owned());
+            edit.items.iter().map(shown).collect()
+        };
+        let line = |at: &str, text: &str| (at.to_owned(), text.to_owned());
+        let empty = PlaceholderValues::new();
+        assert_eq!(
+            lines(empty.clone().with_password("x")),
+            [
+                line("line:1", "Name One"),
+                line("line:2", "Password x"),
+                line("line:3", "Mode Easy")
+            ]
+        );
+        assert_eq!(
+            lines(empty),
+            [line("line:1", "Name One"), line("line:2", "Mode Easy")]
+        );
     }
 
     #[test]

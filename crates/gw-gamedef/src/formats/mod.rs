@@ -150,16 +150,22 @@ pub fn overlaps(content: ContentType, items: &[ConfigItem]) -> Vec<Overlap> {
 }
 
 /// The items marked `omit_when_empty` that a file of type `content` cannot be without, or that a
-/// second apply would take out again and with them something else.
-pub fn unfit_omissions(content: ContentType, items: &[ConfigItem]) -> Vec<Overlap> {
+/// second apply would take out again and with them something else. `load_existing` says whether
+/// the items are merged into the file that is there.
+pub fn unfit_omissions(
+    content: ContentType,
+    load_existing: bool,
+    items: &[ConfigItem],
+) -> Vec<Overlap> {
     let marked = items.iter().enumerate().filter(|(_, i)| i.omit_when_empty);
     match content {
         ContentType::Ini => Vec::new(),
         ContentType::Json => json::unfit_omissions(items),
+        ContentType::Raw => raw::unfit_omissions(load_existing, items),
         _ => marked
             .map(|(item, _)| Overlap {
                 item,
-                reason: "only an item of an INI or JSON file can be left out".to_owned(),
+                reason: "only an item of an INI, JSON or raw file can be left out".to_owned(),
             })
             .collect(),
     }

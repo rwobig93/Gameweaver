@@ -15,13 +15,17 @@
 //! the result again changes nothing. Without insert and delete items the numbering is the plain
 //! one. A value cannot be both inserted and deleted, and a `line:N` value cannot equal an insert
 //! or delete value, because the line would then leave the numbering. The order of items does not
-//! matter. Line endings and an unterminated last line are kept.
+//! matter. A numbered line can be left out while its value is empty, but only of a file that is
+//! written whole: in one that stays, nobody could tell which line it was. [`moved_up`] closes the
+//! gap. Line endings and an unterminated last line are kept.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Format, FormatError, Line, Mode, check_size, detect_eol, join_lines, prepare, split_lines,
+    Format, FormatError, Line, Mode, Overlap, check_size, detect_eol, join_lines, prepare,
+    split_lines,
 };
+use crate::model::ConfigItem;
 use crate::placeholders::RenderedItem;
 
 /// The raw text engine.
@@ -65,6 +69,48 @@ fn parse_locator(item: &RenderedItem) -> Result<Op, FormatError> {
             "expected `line:N`, `insert:N`, `delete:N` or `content`",
         )),
     }
+}
+
+/// The number of a `line:N` locator.
+pub fn line_number(locator: &str) -> Option<usize> {
+    let number = locator.strip_prefix("line:")?.parse().ok();
+    number.filter(|n| *n >= 1)
+}
+
+/// `locator` in a file without the numbered lines `gone`: what stands below them moves up.
+pub fn moved_up(locator: &str, gone: &[usize]) -> String {
+    let moved = locator.split_once(':').and_then(|(op, number)| {
+        let number: usize = number.parse().ok()?;
+        let above = gone.iter().filter(|gone| **gone < number).count();
+        Some(format!("{op}:{}", number - above))
+    });
+    moved.unwrap_or_else(|| locator.to_owned())
+}
+
+/// See [`super::unfit_omissions`].
+pub(super) fn unfit_omissions(load_existing: bool, items: &[ConfigItem]) -> Vec<Overlap> {
+    let marked = items.iter().enumerate().filter(|(_, i)| i.omit_when_empty);
+    marked
+        .filter_map(|(item, marked)| {
+            let locator = if marked.path.is_empty() {
+                &marked.key
+            } else {
+                &marked.path
+            };
+            let reason = if load_existing {
+                "a line can be left out only of a raw file that is written whole, with \
+                 `load_existing` false"
+            } else if line_number(locator).is_none() {
+                "only a `line:N` item of a raw file can be left out"
+            } else {
+                return None;
+            };
+            Some(Overlap {
+                item,
+                reason: reason.to_owned(),
+            })
+        })
+        .collect()
 }
 
 fn conflict(item: &RenderedItem, reason: &str) -> FormatError {

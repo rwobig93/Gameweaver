@@ -2,6 +2,7 @@
 //! file and the command line look like then, and which definitions may ask for it.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use gw_gamedef::formats::raw;
 use gw_gamedef::formats::{self, FormatError, Mode};
 use gw_gamedef::{
     ContentType, Definition, Os, PlaceholderValues, ProfileOverlay, build_launch, render_resource,
@@ -145,7 +146,7 @@ fn an_option_is_left_out_while_its_value_is_empty() {
 }
 
 #[test]
-fn only_ini_and_json_items_with_a_value_of_the_user_can_be_left_out() {
+fn a_mark_without_a_meaning_is_refused() {
     let refused = |content: &str, item: Value, option: &Value| {
         let mut item = item;
         item["omit_when_empty"] = json!(true);
@@ -163,13 +164,13 @@ fn only_ini_and_json_items_with_a_value_of_the_user_can_be_left_out() {
         json!({ "path": "a/b", "value": "{{gw.password}}" }),
         &option(),
     );
-    assert!(xml.contains("INI or JSON"), "{xml}");
+    assert!(xml.contains("INI, JSON or raw"), "{xml}");
     let raw = refused(
         "raw",
         json!({ "path": "line:1", "value": "{{gw.password}}" }),
         &option(),
     );
-    assert!(raw.contains("INI or JSON"), "{raw}");
+    assert!(raw.contains("written whole"), "{raw}");
     // A name and a port are always there, so the mark would say nothing.
     let mut fixed = option();
     fixed["args"] = json!(["-port", "{{gw.game_port}}"]);
@@ -180,6 +181,34 @@ fn only_ini_and_json_items_with_a_value_of_the_user_can_be_left_out() {
     );
     assert!(both.contains("items[0].omit_when_empty"), "{both}");
     assert!(both.contains("options[0].omit_when_empty"), "{both}");
+}
+
+#[test]
+fn a_line_can_be_left_out_of_a_raw_file_that_is_written_whole() {
+    let whole = |locator: &str| {
+        let item =
+            json!({ "path": locator, "value": "GSLT {{gw.game_token}}", "omit_when_empty": true });
+        let mut definition = definition("raw", &json!([item]), &option());
+        definition.resources[0].load_existing = false;
+        validate_definition(&definition)
+    };
+    assert!(whole("line:7").is_ok());
+    for locator in ["insert:7", "delete:7", "content"] {
+        let issues = whole(locator).unwrap_err().issues;
+        assert!(
+            issues[0].message.contains("only a `line:N` item"),
+            "{issues:?}"
+        );
+    }
+    for (locator, moved) in [
+        ("line:1", "line:1"),
+        ("line:3", "line:2"),
+        ("line:9", "line:7"),
+        ("insert:4", "insert:3"),
+        ("content", "content"),
+    ] {
+        assert_eq!(raw::moved_up(locator, &[2, 6]), moved);
+    }
 }
 
 #[test]
