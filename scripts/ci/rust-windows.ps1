@@ -8,7 +8,8 @@ have run in the same process so cargo, cargo-nextest and the MSVC environment ar
 
   lint   cargo clippy for the Windows target with warnings denied, so cfg(windows) code is checked
   test   cargo nextest (ci profile) for the Windows target; JUnit lands in target/nextest/ci/junit.xml
-  build  cargo build of the gw-woven and gw-server binaries for -Target
+  build  cargo build of the gw-woven and gw-server binaries for -Target; fails when this
+         development gw-server carries an update check address of a release
   sweep  prune old build output (cargo-sweep when installed, then target/ subtrees older than
          14 days) and cached tool versions the manifest no longer references
 
@@ -30,7 +31,7 @@ Rust target triple for build. lint and test always use x86_64-pc-windows-msvc.
 .NOTES
 Author: Gameweaver contributors
 Source: scripts/ci/rust-windows.ps1
-Exit: 0 success; 1 a cargo command failed.
+Exit: 0 success; 1 a cargo command or the address check failed.
 #>
 [CmdletBinding()]
 param(
@@ -54,6 +55,12 @@ class RustWindows {
 	static [string[]] $BuildPackages = @("gw-woven", "gw-server")
 	static [int] $TargetMaxAgeDays = 14
 	static [int] $SweepDays = 7
+	# The update check addresses check_server_addresses (scripts/lib/publish.sh) knows.
+	static [string[]] $UpdateAddressPaths = @(
+		"/releases/latest/download/manifest-github.json",
+		"/gameweaver-latest/stable/manifest.json",
+		"/gameweaver-dryrun-latest/stable/manifest.json"
+	)
 
 	# Package selection for lint and test: the whole workspace, or the crates with cfg(windows) code.
 	static [string[]] Scope([string]$root, [bool]$limit) {
@@ -84,6 +91,22 @@ class RustWindows {
 	static [void] Test([string]$root, [bool]$limit) {
 		$arguments = @("nextest", "run", "--locked", "--profile", "ci", "--target", [RustWindows]::CheckTarget, "--no-tests=pass") + [RustWindows]::Scope($root, $limit)
 		[RustWindows]::Cargo($arguments)
+	}
+
+	# A development build has no update check address. One in the binary (a string literal in the
+	# sources, or GW_UPDATE_MANIFEST_URL leaking in) would fail the release checks only after the merge.
+	static [void] CheckNoUpdateAddress([string]$file) {
+		if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+			throw "missing $file"
+		}
+		# Latin-1 keeps every byte as one character.
+		$content = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($file))
+		foreach ($path in [RustWindows]::UpdateAddressPaths) {
+			if ($content.IndexOf($path, [System.StringComparison]::Ordinal) -ge 0) {
+				throw "$file carries an update check address it must not have (...$path)"
+			}
+		}
+		Write-Host "[ ok ] $file carries no update check address" -ForegroundColor Green
 	}
 
 	static [void] Build([string]$target) {
@@ -142,7 +165,11 @@ try {
 	switch ($Task) {
 		"lint" { [RustWindows]::Lint($root, $limitToWindowsCrates) }
 		"test" { [RustWindows]::Test($root, $limitToWindowsCrates) }
-		"build" { [RustWindows]::Build($Target) }
+		"build" {
+			[RustWindows]::Build($Target)
+			$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
+			[RustWindows]::CheckNoUpdateAddress((Join-Path $targetDir "$Target/debug/gw-server.exe"))
+		}
 		"sweep" { [RustWindows]::Sweep($root) }
 	}
 	[Logger]::Ok("rust-windows $Task passed")
