@@ -131,6 +131,7 @@ fn file_row(id: &str, filename: &str, version: &str, format: &str, at: &str) -> 
         id: id.to_owned(),
         game_id: GAME.to_owned(),
         version: version.to_owned(),
+        os: String::new(),
         filename: filename.to_owned(),
         format: format.to_owned(),
         size: 1024,

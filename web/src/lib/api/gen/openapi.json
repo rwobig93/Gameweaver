@@ -4521,7 +4521,7 @@
 			"post": {
 				"tags": ["games"],
 				"summary": "Upload a file of a manual game as `multipart/form-data`.",
-				"description": "Fields: `version` (required), `notes`, `format`, `make_current`, then `file`. The text\nfields must come before `file`. Needs `game.manage`.",
+				"description": "Fields: `version` (required), `notes`, `format`, `os`, `make_current`, then `file`. The\ntext fields must come before `file`. Needs `game.manage`.",
 				"operationId": "game_files_upload",
 				"parameters": [
 					{
@@ -20102,11 +20102,11 @@
 			"CheckReport": {
 				"type": "object",
 				"description": "What a check found.",
-				"required": ["version", "follow_url", "download_url", "hash", "errors"],
+				"required": ["version", "follow_url", "download_url", "file_name", "hash", "systems", "errors"],
 				"properties": {
 					"download_url": {
 						"type": ["string", "null"],
-						"description": "The selected download URL."
+						"description": "The selected or built download URL."
 					},
 					"errors": {
 						"type": "array",
@@ -20115,17 +20115,28 @@
 						},
 						"description": "What went wrong, one entry per failed step or selector."
 					},
+					"file_name": {
+						"type": ["string", "null"],
+						"description": "Name the download gets."
+					},
 					"follow_url": {
 						"type": ["string", "null"],
 						"description": "URL of the second request, when `follow` is set."
 					},
 					"hash": {
 						"type": ["string", "null"],
-						"description": "The selected hash, lowercase hex."
+						"description": "The published hash, lowercase hex."
+					},
+					"systems": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/SystemDownload"
+						},
+						"description": "The download of each named operating system; then the three fields above are null."
 					},
 					"version": {
 						"type": ["string", "null"],
-						"description": "The selected version."
+						"description": "The version to record."
 					}
 				}
 			},
@@ -20143,7 +20154,7 @@
 					},
 					"auto_fetch": {
 						"type": "boolean",
-						"description": "A new version's file is downloaded and stored; needs both download selectors."
+						"description": "A new version's file is downloaded and stored; needs a download URL and its hash."
 					},
 					"config": {
 						"$ref": "#/components/schemas/VersionCheckConfig",
@@ -21327,7 +21338,7 @@
 			"FileView": {
 				"type": "object",
 				"description": "A file of a manual game.",
-				"required": ["id", "game_id", "version", "filename", "format", "size", "sha256", "uploaded_by", "created_at", "is_current", "notes"],
+				"required": ["id", "game_id", "version", "os", "filename", "format", "size", "sha256", "uploaded_by", "created_at", "is_current", "notes"],
 				"properties": {
 					"created_at": {
 						"type": "string",
@@ -21339,7 +21350,7 @@
 					},
 					"format": {
 						"type": "string",
-						"description": "`binary`, `zip` or `tar_gz`."
+						"description": "`binary`, `zip`, `tar_gz` or `tar_xz`."
 					},
 					"game_id": {
 						"type": "string",
@@ -21351,11 +21362,15 @@
 					},
 					"is_current": {
 						"type": "boolean",
-						"description": "Servers install this file."
+						"description": "Servers install this file, on the hosts it is for."
 					},
 					"notes": {
 						"type": "string",
 						"description": "Free text."
+					},
+					"os": {
+						"type": "string",
+						"description": "The hosts it is for: `windows` or `linux`; empty for all."
 					},
 					"sha256": {
 						"type": "string",
@@ -21393,12 +21408,15 @@
 			},
 			"Follow": {
 				"type": "object",
-				"description": "A second request to make after the first, such as Minecraft's version manifest pointing at\none JSON document per version.",
-				"required": ["url_selector"],
+				"description": "A second request to make after the first, such as Minecraft's version manifest pointing at\none JSON document per version. Exactly one of the two fields is set.",
 				"properties": {
 					"url_selector": {
-						"type": "string",
+						"type": ["string", "null"],
 						"description": "Selector on the first response giving the URL of the second. `{version}` stands for\nthe selected version, for example `$.versions[?@.id=='{version}'].url`."
+					},
+					"url_template": {
+						"type": ["string", "null"],
+						"description": "The https URL of the second response with `{version}` in it."
 					}
 				},
 				"additionalProperties": false
@@ -21764,6 +21782,18 @@
 				"type": "string",
 				"description": "Hash algorithm of an upstream-published checksum. SHA-1 only detects corruption, it is no\ndefense against a malicious mirror.",
 				"enum": ["sha1", "sha256"]
+			},
+			"HashFile": {
+				"type": "object",
+				"description": "A file of the vendor that names the hash of the download: either nothing but the hash, or a\nlist with a hash and a file name per line.",
+				"required": ["url_template"],
+				"properties": {
+					"url_template": {
+						"type": "string",
+						"description": "Its https URL; `{version}` and the names in `values` stand for what was selected."
+					}
+				},
+				"additionalProperties": false
 			},
 			"HostCounts": {
 				"type": "object",
@@ -24613,6 +24643,21 @@
 					}
 				}
 			},
+			"OsNames": {
+				"type": "object",
+				"description": "How the vendor names the operating systems in its downloads. A system without a name gets no\nfile.",
+				"properties": {
+					"linux": {
+						"type": ["string", "null"],
+						"description": "The name for Linux."
+					},
+					"windows": {
+						"type": ["string", "null"],
+						"description": "The name for Windows."
+					}
+				},
+				"additionalProperties": false
+			},
 			"OutboxEntry": {
 				"type": "object",
 				"description": "One entry of the outbound queue. The message body is never part of it.",
@@ -24693,7 +24738,7 @@
 				"properties": {
 					"current": {
 						"type": ["boolean", "null"],
-						"description": "`true` makes this the file servers install; another file can only be replaced, never\nunset."
+						"description": "`true` makes this the file servers install; another file can only be replaced, never\nunset. A file for one operating system replaces only the current file for that system,\na file for all replaces every current one."
 					},
 					"notes": {
 						"type": ["string", "null"],
@@ -27760,6 +27805,29 @@
 					}
 				}
 			},
+			"SystemDownload": {
+				"type": "object",
+				"description": "The download for one operating system.",
+				"required": ["os", "download_url", "file_name", "hash"],
+				"properties": {
+					"download_url": {
+						"type": ["string", "null"],
+						"description": "The selected or built download URL."
+					},
+					"file_name": {
+						"type": ["string", "null"],
+						"description": "Name the download gets."
+					},
+					"hash": {
+						"type": ["string", "null"],
+						"description": "The published hash, lowercase hex."
+					},
+					"os": {
+						"type": "string",
+						"description": "`windows` or `linux`."
+					}
+				}
+			},
 			"TailLine": {
 				"type": "object",
 				"description": "One line of a log tail. The text is untrusted game output with control characters\nremoved except color sequences; render it as text.",
@@ -28469,7 +28537,7 @@
 					},
 					"format": {
 						"type": ["string", "null"],
-						"description": "`binary`, `zip` or `tar_gz`; chosen from the file name when absent. Send before `file`."
+						"description": "`binary`, `zip`, `tar_gz` or `tar_xz`; chosen from the file name when absent. Send before `file`."
 					},
 					"make_current": {
 						"type": ["boolean", "null"],
@@ -28478,6 +28546,10 @@
 					"notes": {
 						"type": ["string", "null"],
 						"description": "Notes; send before `file`."
+					},
+					"os": {
+						"type": ["string", "null"],
+						"description": "`windows` or `linux` for a file that is only for such hosts; empty or absent for all.\nSend before `file`."
 					},
 					"version": {
 						"type": "string",
@@ -28713,6 +28785,14 @@
 						"type": ["string", "null"],
 						"description": "Selector of the download URL, in the second response when `follow` is set."
 					},
+					"download_url_template": {
+						"type": ["string", "null"],
+						"description": "The https download URL built from `{version}` and `values`, instead of\n`download_url_selector`. Its host is fixed and one of the allowed ones."
+					},
+					"file_name_template": {
+						"type": ["string", "null"],
+						"description": "Name of the downloaded file when the URL does not end with it. It says how the file is\nunpacked and which line of a `hash_file` list belongs to it."
+					},
 					"follow": {
 						"oneOf": [
 							{
@@ -28728,17 +28808,57 @@
 						"$ref": "#/components/schemas/HashAlgo",
 						"description": "Algorithm of the published hash."
 					},
+					"hash_file": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/HashFile",
+								"description": "A file with the hash of the download, instead of `hash_selector`."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
 					"hash_selector": {
 						"type": ["string", "null"],
 						"description": "Selector of the published hash of the download, in the same response."
+					},
+					"os_names": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/OsNames",
+								"description": "For vendors with one file per operating system: the text that `{os}` stands for in the\ndownload URL, the file name and the hash, in selectors too. Each named system gets its\nown file."
+							},
+							{
+								"type": "null"
+							}
+						]
 					},
 					"url": {
 						"type": "string",
 						"description": "URL to fetch; https unless the host is on `net.allowed_private_hosts`."
 					},
+					"values": {
+						"type": "object",
+						"description": "Further values by name, each a selector on the response the download selectors read.\nThe templates name them like `{version}`. A name is a lower-case letter followed by\nletters, digits and `_`.",
+						"additionalProperties": {
+							"type": "string"
+						},
+						"propertyNames": {
+							"type": "string"
+						}
+					},
+					"version_pattern": {
+						"type": ["string", "null"],
+						"description": "Where the version stands in the selected text, when that is a file name or an address:\n`game-server-{version}.zip` is compared with its last part."
+					},
 					"version_selector": {
 						"type": "string",
 						"description": "Selector of the version in the first response: `.` for the whole body or a `JSONPath`."
+					},
+					"version_template": {
+						"type": ["string", "null"],
+						"description": "The version to record, built from `{version}` and `values`, for vendors that publish\nseveral builds of one version: `{version}-{build}`."
 					}
 				},
 				"additionalProperties": false

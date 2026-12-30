@@ -1100,8 +1100,8 @@ export interface paths {
 		put?: never;
 		/**
 		 * Upload a file of a manual game as `multipart/form-data`.
-		 * @description Fields: `version` (required), `notes`, `format`, `make_current`, then `file`. The text
-		 *     fields must come before `file`. Needs `game.manage`.
+		 * @description Fields: `version` (required), `notes`, `format`, `os`, `make_current`, then `file`. The
+		 *     text fields must come before `file`. Needs `game.manage`.
 		 */
 		post: operations["game_files_upload"];
 		delete?: never;
@@ -4497,22 +4497,26 @@ export interface components {
 		};
 		/** @description What a check found. */
 		CheckReport: {
-			/** @description The selected download URL. */
+			/** @description The selected or built download URL. */
 			download_url: string | null;
 			/** @description What went wrong, one entry per failed step or selector. */
 			errors: string[];
+			/** @description Name the download gets. */
+			file_name: string | null;
 			/** @description URL of the second request, when `follow` is set. */
 			follow_url: string | null;
-			/** @description The selected hash, lowercase hex. */
+			/** @description The published hash, lowercase hex. */
 			hash: string | null;
-			/** @description The selected version. */
+			/** @description The download of each named operating system; then the three fields above are null. */
+			systems: components["schemas"]["SystemDownload"][];
+			/** @description The version to record. */
 			version: string | null;
 		};
 		/** @description The complete check setup of a game. */
 		CheckSetup: {
 			/** @description Host names (or `*.suffix`) every request and redirect hop must stay within. */
 			allowed_download_hosts: string[];
-			/** @description A new version's file is downloaded and stored; needs both download selectors. */
+			/** @description A new version's file is downloaded and stored; needs a download URL and its hash. */
 			auto_fetch?: boolean;
 			/** @description What to fetch. */
 			config: components["schemas"]["VersionCheckConfig"];
@@ -5105,16 +5109,18 @@ export interface components {
 			created_at: string;
 			/** @description Name the upload had; never used as a path. */
 			filename: string;
-			/** @description `binary`, `zip` or `tar_gz`. */
+			/** @description `binary`, `zip`, `tar_gz` or `tar_xz`. */
 			format: string;
 			/** @description The game. */
 			game_id: string;
 			/** @description File id. */
 			id: string;
-			/** @description Servers install this file. */
+			/** @description Servers install this file, on the hosts it is for. */
 			is_current: boolean;
 			/** @description Free text. */
 			notes: string;
+			/** @description The hosts it is for: `windows` or `linux`; empty for all. */
+			os: string;
 			/** @description SHA-256 of the content, lowercase hex. */
 			sha256: string;
 			/**
@@ -5136,14 +5142,16 @@ export interface components {
 		};
 		/**
 		 * @description A second request to make after the first, such as Minecraft's version manifest pointing at
-		 *     one JSON document per version.
+		 *     one JSON document per version. Exactly one of the two fields is set.
 		 */
 		Follow: {
 			/**
 			 * @description Selector on the first response giving the URL of the second. `{version}` stands for
 			 *     the selected version, for example `$.versions[?@.id=='{version}'].url`.
 			 */
-			url_selector: string;
+			url_selector?: string | null;
+			/** @description The https URL of the second response with `{version}` in it. */
+			url_template?: string | null;
 		};
 		/** @description The cost of one server of a game. */
 		GameCost: {
@@ -5319,6 +5327,14 @@ export interface components {
 		 * @enum {string}
 		 */
 		HashAlgo: "sha1" | "sha256";
+		/**
+		 * @description A file of the vendor that names the hash of the download: either nothing but the hash, or a
+		 *     list with a hash and a file name per line.
+		 */
+		HashFile: {
+			/** @description Its https URL; `{version}` and the names in `values` stand for what was selected. */
+			url_template: string;
+		};
 		/** @description Visible hosts by connection. */
 		HostCounts: {
 			/**
@@ -6770,6 +6786,16 @@ export interface components {
 			/** @description For an elevated PowerShell on Windows. */
 			windows: string;
 		};
+		/**
+		 * @description How the vendor names the operating systems in its downloads. A system without a name gets no
+		 *     file.
+		 */
+		OsNames: {
+			/** @description The name for Linux. */
+			linux?: string | null;
+			/** @description The name for Windows. */
+			windows?: string | null;
+		};
 		/** @description One entry of the outbound queue. The message body is never part of it. */
 		OutboxEntry: {
 			/** Format: int64 */
@@ -6802,7 +6828,8 @@ export interface components {
 		PatchFile: {
 			/**
 			 * @description `true` makes this the file servers install; another file can only be replaced, never
-			 *     unset.
+			 *     unset. A file for one operating system replaces only the current file for that system,
+			 *     a file for all replaces every current one.
 			 */
 			current?: boolean | null;
 			/** @description New notes. */
@@ -8415,6 +8442,17 @@ export interface components {
 			/** @description Always `started`; the last run of the job `steam.sync` holds the result or the error. */
 			status: string;
 		};
+		/** @description The download for one operating system. */
+		SystemDownload: {
+			/** @description The selected or built download URL. */
+			download_url: string | null;
+			/** @description Name the download gets. */
+			file_name: string | null;
+			/** @description The published hash, lowercase hex. */
+			hash: string | null;
+			/** @description `windows` or `linux`. */
+			os: string;
+		};
 		/**
 		 * @description One line of a log tail. The text is untrusted game output with control characters
 		 *     removed except color sequences; render it as text.
@@ -8737,12 +8775,17 @@ export interface components {
 			 * @description The file content, last.
 			 */
 			file: string;
-			/** @description `binary`, `zip` or `tar_gz`; chosen from the file name when absent. Send before `file`. */
+			/** @description `binary`, `zip`, `tar_gz` or `tar_xz`; chosen from the file name when absent. Send before `file`. */
 			format?: string | null;
 			/** @description `true` to make the file current. Send before `file`. */
 			make_current?: boolean | null;
 			/** @description Notes; send before `file`. */
 			notes?: string | null;
+			/**
+			 * @description `windows` or `linux` for a file that is only for such hosts; empty or absent for all.
+			 *     Send before `file`.
+			 */
+			os?: string | null;
 			/** @description Version of the file; send before `file`. */
 			version: string;
 		};
@@ -8849,15 +8892,45 @@ export interface components {
 		VersionCheckConfig: {
 			/** @description Selector of the download URL, in the second response when `follow` is set. */
 			download_url_selector?: string | null;
+			/**
+			 * @description The https download URL built from `{version}` and `values`, instead of
+			 *     `download_url_selector`. Its host is fixed and one of the allowed ones.
+			 */
+			download_url_template?: string | null;
+			/**
+			 * @description Name of the downloaded file when the URL does not end with it. It says how the file is
+			 *     unpacked and which line of a `hash_file` list belongs to it.
+			 */
+			file_name_template?: string | null;
 			follow?: components["schemas"]["Follow"] | null;
 			/** @description Algorithm of the published hash. */
 			hash_algo?: components["schemas"]["HashAlgo"];
+			hash_file?: components["schemas"]["HashFile"] | null;
 			/** @description Selector of the published hash of the download, in the same response. */
 			hash_selector?: string | null;
+			os_names?: components["schemas"]["OsNames"] | null;
 			/** @description URL to fetch; https unless the host is on `net.allowed_private_hosts`. */
 			url: string;
+			/**
+			 * @description Further values by name, each a selector on the response the download selectors read.
+			 *     The templates name them like `{version}`. A name is a lower-case letter followed by
+			 *     letters, digits and `_`.
+			 */
+			values?: {
+				[key: string]: string;
+			};
+			/**
+			 * @description Where the version stands in the selected text, when that is a file name or an address:
+			 *     `game-server-{version}.zip` is compared with its last part.
+			 */
+			version_pattern?: string | null;
 			/** @description Selector of the version in the first response: `.` for the whole body or a `JSONPath`. */
 			version_selector: string;
+			/**
+			 * @description The version to record, built from `{version}` and `values`, for vendors that publish
+			 *     several builds of one version: `{version}-{build}`.
+			 */
+			version_template?: string | null;
 		};
 		/** @description One version a game was seen at. */
 		VersionView: {

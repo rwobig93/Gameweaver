@@ -18,6 +18,8 @@ pub const MAX_TEMPLATE_LEN: usize = 1024;
 pub const MAX_NAME_LEN: usize = 32;
 /// The value every check has.
 pub const VERSION: &str = "version";
+/// The vendor's name of the operating system a download is for.
+pub const OS: &str = "os";
 /// Stands in for every value while a template is checked.
 const SAMPLE: &str = "1";
 
@@ -45,6 +47,12 @@ impl Values {
         }
         self.0.insert(name.to_owned(), value);
         Ok(())
+    }
+
+    /// The values with `os` for one more operating system.
+    pub fn with_os(&self, name: &str) -> Result<Self, String> {
+        let mut all = self.clone();
+        all.set(OS, name).map(|()| all)
     }
 
     /// `template` with every `{name}` replaced.
@@ -110,6 +118,39 @@ impl Values {
         }
         Ok(name)
     }
+}
+
+/// Splits a pattern at its one `{version}`. What surrounds it are characters of a file name.
+fn around_version(pattern: &str) -> Result<(&str, &str), String> {
+    let plain = |text: &str| {
+        text.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-' | b' '))
+    };
+    match pattern.split_once("{version}") {
+        Some((before, after))
+            if plain(before) && plain(after) && pattern.len() <= MAX_FILENAME_LEN =>
+        {
+            Ok((before, after))
+        }
+        _ => Err("must be a file name with one {version}".into()),
+    }
+}
+
+/// Check a pattern for [`version_in`].
+pub fn check_pattern(pattern: &str) -> Result<(), String> {
+    around_version(pattern).map(|_| ())
+}
+
+/// What stands at `{version}` of `pattern` in the last part of `text`, a file name or an
+/// address without a query.
+pub fn version_in(text: &str, pattern: &str) -> Result<String, String> {
+    let (before, after) = around_version(pattern)?;
+    text.trim()
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.strip_prefix(before)?.strip_suffix(after))
+        .map(str::to_owned)
+        .ok_or_else(|| "the selected text does not end with such a file name".into())
 }
 
 /// Whether `name` can name a value: a lower-case letter, then letters, digits and `_`.
@@ -247,6 +288,39 @@ mod tests {
                 .fill_url("https://a.example:8443/a?v={version}", false)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_version_is_read_out_of_a_file_name() {
+        let bedrock = "https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.71.1.zip";
+        for (text, pattern, version) in [
+            (bedrock, "bedrock-server-{version}.zip", "1.26.71.1"),
+            (
+                "terraria-server-1462.zip",
+                "terraria-server-{version}.zip",
+                "1462",
+            ),
+            ("v2026.10.3.1", "v{version}", "2026.10.3.1"),
+        ] {
+            assert_eq!(version_in(text, pattern).unwrap(), version);
+        }
+        for text in [
+            "terraria-server-1462.exe",
+            "https://a.example/terraria-server-1462.zip?x=1",
+            "terraria-server-.zi",
+            "",
+        ] {
+            assert!(
+                version_in(text, "terraria-server-{version}.zip").is_err(),
+                "{text}"
+            );
+        }
+        for bad in ["", "a.zip", "{version}{version}", "a/{version}", "{other}"] {
+            assert!(check_pattern(bad).is_err(), "{bad}");
+        }
+        // What is found is a version only when `Values::set` accepts it.
+        let odd = version_in("a-1 2.zip", "a-{version}.zip").unwrap();
+        assert!(Values::default().set(VERSION, &odd).is_err());
     }
 
     #[test]

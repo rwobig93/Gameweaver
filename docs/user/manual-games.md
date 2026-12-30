@@ -10,7 +10,8 @@ A manual game gets its server files from uploads or from a URL the server checks
 2. Open the game and choose **Manage version files**
 3. Enter the **Version** and any **Notes**
 4. Pick the **File**: a zip, tar.gz or tar.xz archive, or a single program or jar
-5. Turn on **Make this the current file**, then choose **Upload**
+5. If the publisher has one file per system, pick the **Hosts** it is for
+6. Turn on **Make this the current file**, then choose **Upload**
 
 When the upload ends, the SHA-256 is shown. Compare it with the publisher's value
 
@@ -26,6 +27,8 @@ In **Manage version files**:
 - The row buttons edit the version and notes, or delete the file
 
 The current file of a game with servers cannot be deleted. Make another one current first
+
+A file for Windows or Linux hosts is current for that system only. Such a host installs it instead of the current file for all hosts. Making a file for all hosts current replaces the others
 
 ## Check a URL for new versions
 
@@ -69,6 +72,8 @@ Use these fields when the answer names only a version:
 | **File name** | `server-{version}.zip`, when the download URL does not end with it |
 | **More values** | `build = $.builds[0].id`, to use `{build}` in the fields of this table |
 | **Version to record** | `{version}-{build}`, when one version has several builds |
+| **Version inside a file name** | `server-{version}.zip`, when the version selector gives a file name or URL |
+| **Name for Windows**, **Name for Linux** | `win-x64` and `linux-x64`, when each system has its own file. `{os}` then stands for the name in the download URL, the file name and the hash, in selectors too |
 
 - The host is fixed, on **Allowed download hosts**, and always `https`
 - A value may contain letters, digits and `. _ + -` only
@@ -108,7 +113,9 @@ Read the [Minecraft EULA](https://www.minecraft.net/en-us/eula). You accept it p
 
 Servers of a manual game install the current file. [Update and roll back](game-servers.md#update-or-roll-back-the-game) work from the server page
 
-An update replaces only the files the new version contains. Worlds, saves and settings are not touched. One previous version is kept for rollback
+An update replaces each file and folder at the top of the new version's archive as a whole. Everything else in the server's folder stays. One previous version is kept for rollback
+
+If the archive has a single top folder and the game saves into it, an update takes the saves away with the old folder. Set `archive_folder` in the [game definition](../dev/game-definitions.md#folder-inside-the-archive), so that the content of that folder is installed
 
 ### When an install fails
 
@@ -119,6 +126,7 @@ An update replaces only the files the new version contains. Worlds, saves and se
 | `install_target_unknown` | The game definition must name exactly one program for a single-file version |
 | `definition_invalid` | Fix the errors in the server's profiles |
 | `java_missing`, `java_too_old` | Install the Java version the game needs and set it in `woven.toml` |
+| `archive_folder_missing` | The archive has another structure than the game definition expects. Correct `archive_folder` in the game's default profile |
 | `dotnet_missing` | Install the .NET runtime the game needs, or set `dotnet` in `woven.toml` |
 | `hash_mismatch` | The download was damaged or altered. Nothing was changed; try again |
 | `server_running` | Stop the server first |
@@ -129,7 +137,7 @@ An update replaces only the files the new version contains. Worlds, saves and se
 | Call | Purpose |
 | --- | --- |
 | `GET /api/v1/games/<id>/files` | List versions |
-| `POST /api/v1/games/<id>/files` | Upload as `multipart/form-data`: `version`, optional `notes`, `format` (`binary`, `zip`, `tar_gz`, `tar_xz`), `make_current`, then `file` last |
+| `POST /api/v1/games/<id>/files` | Upload as `multipart/form-data`: `version`, optional `notes`, `format` (`binary`, `zip`, `tar_gz`, `tar_xz`), `os` (`windows`, `linux`), `make_current`, then `file` last |
 | `PATCH`, `DELETE /api/v1/games/<id>/files/<file id>` | Edit, make current (`{"current": true}`) or delete |
 | `PUT /api/v1/games/<id>/version-check` | Save a version check |
 | `POST /api/v1/games/<id>/version-check/test` | Test one without saving |

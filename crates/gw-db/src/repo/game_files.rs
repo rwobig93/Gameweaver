@@ -1,8 +1,9 @@
 //! Files of manual games and the per-game version check configuration.
 //!
-//! Timestamps are fixed-width RFC 3339 UTC text supplied by the caller. At most one file of a
-//! game is current; [`GameFileRepo::set_current_in`] moves the flag inside the caller's
-//! transaction so readers never see two or none.
+//! Timestamps are fixed-width RFC 3339 UTC text supplied by the caller. A game has at most one
+//! current file for every host and one for each operating system;
+//! [`GameFileRepo::set_current_in`] moves the flag inside the caller's transaction so readers
+//! never see two or none.
 
 use std::future::Future;
 
@@ -17,6 +18,8 @@ pub struct GameFileRow {
     pub game_id: String,
     /// Version the file carries.
     pub version: String,
+    /// The hosts it is for: `windows`, `linux` or empty for all.
+    pub os: String,
     /// Name the upload had; metadata only, never a path.
     pub filename: String,
     /// `binary`, `zip`, `tar_gz` or `tar_xz`.
@@ -31,7 +34,7 @@ pub struct GameFileRow {
     pub uploaded_by: Option<String>,
     /// Creation time.
     pub created_at: String,
-    /// The file servers install now.
+    /// The file servers install now, on the hosts it is for.
     pub is_current: bool,
     /// Free text.
     pub notes: String,
@@ -63,7 +66,7 @@ pub struct VersionCheckRow {
 /// Storage for manual game files and version checks.
 pub trait GameFileRepo: Send + Sync {
     /// Insert a file row; [`DbError::Conflict`] when the id exists, the game is unknown or the
-    /// row is current while another file of the game is.
+    /// row is current while another file of the game for the same hosts is.
     fn create_in(
         &self,
         tx: &mut Tx,
@@ -89,8 +92,9 @@ pub trait GameFileRepo: Send + Sync {
         version: &str,
         notes: &str,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
-    /// Make one file current and every other file of the game not current;
-    /// [`DbError::NotFound`] when the pair is unknown.
+    /// Make one file current. A file for every host replaces all current files of the game, a
+    /// file for one operating system only that of the system. [`DbError::NotFound`] when the
+    /// pair is unknown.
     fn set_current_in(
         &self,
         tx: &mut Tx,
@@ -147,21 +151,23 @@ impl SqlGameFileRepo {
 }
 
 mod sql {
-    pub const INSERT: &str = "INSERT INTO game_files (id, game_id, version, filename, format, \
+    pub const INSERT: &str = "INSERT INTO game_files (id, game_id, version, os, filename, format, \
         size, sha256, storage_path, uploaded_by, created_at, is_current, notes) \
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)";
-    pub const GET: &str = "SELECT id, game_id, version, filename, format, size, sha256, \
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
+    pub const GET: &str = "SELECT id, game_id, version, os, filename, format, size, sha256, \
         storage_path, uploaded_by, created_at, is_current, notes \
         FROM game_files WHERE game_id = $1 AND id = $2";
-    pub const GET_ANY: &str = "SELECT id, game_id, version, filename, format, size, sha256, \
+    pub const GET_ANY: &str = "SELECT id, game_id, version, os, filename, format, size, sha256, \
         storage_path, uploaded_by, created_at, is_current, notes FROM game_files WHERE id = $1";
-    pub const LIST: &str = "SELECT id, game_id, version, filename, format, size, sha256, \
+    pub const LIST: &str = "SELECT id, game_id, version, os, filename, format, size, sha256, \
         storage_path, uploaded_by, created_at, is_current, notes \
         FROM game_files WHERE game_id = $1 ORDER BY created_at DESC, id DESC";
     pub const UPDATE: &str =
         "UPDATE game_files SET version = $3, notes = $4 WHERE game_id = $1 AND id = $2";
-    pub const CLEAR_CURRENT: &str =
-        "UPDATE game_files SET is_current = FALSE WHERE game_id = $1 AND is_current";
+    /// A file for every host replaces each current file, another one that of its system.
+    pub const CLEAR_CURRENT: &str = "UPDATE game_files SET is_current = FALSE \
+        WHERE game_id = $1 AND is_current \
+        AND (SELECT made.os FROM game_files made WHERE made.id = $2) IN ('', game_files.os)";
     pub const SET_CURRENT: &str =
         "UPDATE game_files SET is_current = TRUE WHERE game_id = $1 AND id = $2";
     pub const DELETE: &str = "DELETE FROM game_files WHERE game_id = $1 AND id = $2";
@@ -198,6 +204,7 @@ impl GameFileRepo for SqlGameFileRepo {
                     .bind(&row.id)
                     .bind(&row.game_id)
                     .bind(&row.version)
+                    .bind(&row.os)
                     .bind(&row.filename)
                     .bind(&row.format)
                     .bind(row.size)
@@ -303,6 +310,7 @@ impl GameFileRepo for SqlGameFileRepo {
             ($c:expr) => {{
                 sqlx::query(sql::CLEAR_CURRENT)
                     .bind(game_id)
+                    .bind(id)
                     .execute(&mut *$c)
                     .await?;
                 sqlx::query(sql::SET_CURRENT)

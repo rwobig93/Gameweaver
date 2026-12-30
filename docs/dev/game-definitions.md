@@ -31,6 +31,7 @@ A definition has:
 - `ports` - one entry per role (`game`, `peer`, `query`, `rcon`) with `protocol` (`tcp`, `udp`, `both`) and an optional `offset_from` such as query = game + 1.
 - `requires` - optional host prerequisites. `java_min_major` (1 to 99) is the lowest Java major version the game runs on. The definition only carries it: Woven enforces it. Overlays cannot change it. `min_ram_mb` (1 to 16,777,216) and `min_disk_gb` (1 to 1,048,576) are the memory and disk space the host must have free for one server; the server checks them against the host's latest live sample and its reserves when a server is created (see [architecture](architecture.md#currency-and-host-allotment)); Woven does not enforce them.
 - `mods` - optional mod support (`ModSpec`): `mod_dir` is the key of the `mod_path_root` resource that holds mods, `workshop_app_id` the Steam app whose workshop items the game loads, and `file_layout` is `folder` (one folder per mod, the default) or `flat` (files straight into the directory). Without it the game has no mod management. Overlays cannot change it.
+- `archive_folder` - optional folder of the server files inside an archive, see [Folder inside the archive](#folder-inside-the-archive). Overlays cannot change it.
 - `backup` - optional backup spec (`BackupSpec`, `src/backup.rs`): `include` lists resource keys (at most 64; empty means every save, backup-path and config resource), `exclude_globs` lists paths to leave out (at most 64 patterns of 256 bytes; `*` and `?` stay in one segment, `**` spans segments) and `quiesce` holds console commands sent `before` and `after` the archive (at most 16 of 1024 bytes each, `wait_secs` at most 300, `via` is `console` or `rcon`).
 
 Config items have `path` (XML path, JSON Pointer or raw line locator), `category` (INI section), `key`, a `value` template, `duplicate_key` and `friendly_name`. Their identity is `(path, category, key)`. Items only belong to `ini`, `json`, `xml` and `raw` resources.
@@ -163,6 +164,20 @@ What remains possible:
 - Arguments after the program belong to the program; it may have options that load code. Free-form ones need an admin (`extra_args`), like a layer that changes the program, arguments or environment
 
 Woven checks before an install that the configured `dotnet` exists (`dotnet_missing`). It does not check the installed runtime versions: `dotnet` names a missing one in the console.
+
+## Folder inside the archive
+
+`archive_folder` says which folder of the archive of a manual game holds the server files, per operating system. Its content goes into the install dir and nothing else of the archive does. Terraria has one zip for all systems with a folder that is named after the version:
+
+```json
+"archive_folder": { "windows": "*/Windows", "linux": "*/Linux" }
+```
+
+- The part `*` stands for the only folder at its place; files beside it do not count. Every other part follows the path rules
+- Paths of launch steps and resources are relative to the content of that folder
+- A folder that is not there, or several where `*` stands, fails the install (`archive_folder_missing`) before a file of the server changes
+- An update replaces each top entry of what it installs as a whole. A game that saves inside its program folder, such as Factorio in `factorio/`, needs that folder here: then `saves` lies beside the replaced entries and stays
+- Woven unpacks the whole archive first, so its limits count everything in it
 
 ## Stop and readiness
 
@@ -482,6 +497,8 @@ An entry passes the checks an import applies (name, slug, description, image hos
 
 - `values` names further selectors (at most 8) for the templates, such as `{build}`. `{version}` also works in every selector after the first.
 - A value must pass `clean_version`, and may not consist of dots only. A built URL is `https`, has the host and the number of path segments of its template, no credentials and no fragment, and its host is one of `allowed_download_hosts`. The built URL and the hash file never use plain http, also not on a host of `net.allowed_private_hosts` and not after a redirect.
+- `version_pattern` (`bedrock-server-{version}.zip`) reads the version out of the last part of a selected file name or address.
+- `os_names` (`{"windows": "win", "linux": "linux"}`) gives every named system its own file. `{os}` stands for the name in the download URL, `file_name_template`, `hash_file` and `hash_selector`. The download URL must contain it, and so must `hash_selector` when there is one. The file is stored with its `os` and current for hosts of that system only (`game_files.os`; empty means every host).
 - `hash_file` answers with the hash alone or with a list in the format of `sha256sum`. In a list the line of the file name counts (`file_name_template`, else the last path segment of the download URL); no such line, or two different ones, is an error.
 - A hash may carry the prefix of its algorithm (`sha256:`), as GitHub's `digest` does. Another prefix than `hash_algo` is refused.
 - The hash comes from the vendor, often from the same host as the file. It shows a damaged or mixed-up transfer, not a compromised publisher.
@@ -489,6 +506,20 @@ An entry passes the checks an import applies (name, slug, description, image hos
 #### Lowest versions
 
 The index holds the lowest server and Woven version of each entry: 0.3.0 and 0.1.0, raised by the features in `FEATURES` (`entry.rs`). A change to the format that an older server or Woven cannot read adds a row there.
+
+#### Vendors without a hash
+
+Bedrock and Terraria publish only file names, so `auto_fetch` is refused and a new version is only announced:
+
+```json
+"config": {
+  "url": "https://net-secondary.web.minecraft-services.net/api/v1.0/download/links",
+  "version_selector": "$.result.links[?@.downloadType=='serverBedrockLinux'].downloadUrl",
+  "version_pattern": "bedrock-server-{version}.zip",
+  "os_names": { "windows": "win", "linux": "linux" },
+  "download_url_template": "https://www.minecraft.net/bedrockdedicatedserver/bin-{os}/bedrock-server-{version}.zip"
+}
+```
 
 ### Changes to an entry
 

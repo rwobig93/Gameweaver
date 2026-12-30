@@ -12,6 +12,7 @@ function file(overrides: Partial<GameFile>): GameFile {
 		filename: "server-1.0.zip",
 		format: "zip",
 		game_id: "g1",
+		os: "",
 		is_current: true,
 		notes: "",
 		sha256: "a".repeat(64),
@@ -43,6 +44,22 @@ describe("VersionFilesDialog", () => {
 
 		expect(upload).toHaveBeenCalledWith("g1", expect.objectContaining({ version: "2.0", makeCurrent: true }), expect.any(Function));
 		expect(await screen.findByText(/SHA-256 computed by the server/)).toHaveTextContent("b".repeat(64));
+	});
+
+	it("uploads a file for the hosts of one system and names it in the list", async () => {
+		vi.spyOn(gamesApi, "files").mockResolvedValue([file({ os: "linux" })]);
+		const upload = vi.spyOn(gamesApi, "upload").mockResolvedValue(file({ id: "f2", os: "windows" }));
+		await renderWithApp(<VersionFilesDialog gameId="g1" trigger={<Button>Manage version files</Button>} />);
+		await userEvent.click(await screen.findByRole("button", { name: "Manage version files" }));
+		const row = (await screen.findByRole("rowheader", { name: /^1\.0/ })).closest("tr") as HTMLElement;
+		expect(within(row).getByText("Linux")).toBeInTheDocument();
+
+		await userEvent.type(screen.getByLabelText("Version"), "2.0");
+		await userEvent.upload(screen.getByLabelText("File"), new File(["data"], "server.zip"));
+		await userEvent.click(screen.getByRole("combobox", { name: "Hosts" }));
+		await userEvent.click(await screen.findByRole("option", { name: "Windows" }));
+		await userEvent.click(screen.getByRole("button", { name: "Upload" }));
+		expect(upload).toHaveBeenCalledWith("g1", expect.objectContaining({ os: "windows" }), expect.any(Function));
 	});
 
 	it("moves the current badge when another file is set current", async () => {

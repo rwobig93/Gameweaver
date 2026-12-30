@@ -12,6 +12,9 @@ interface FormValues {
 	autoFetch: boolean;
 	url: string;
 	versionSelector: string;
+	versionPattern: string;
+	windowsName: string;
+	linuxName: string;
 	downloadSelector: string;
 	hashSelector: string;
 	hashAlgo: "sha1" | "sha256";
@@ -30,6 +33,9 @@ const BLANK: FormValues = {
 	autoFetch: false,
 	url: "",
 	versionSelector: ".",
+	versionPattern: "",
+	windowsName: "",
+	linuxName: "",
 	downloadSelector: "",
 	hashSelector: "",
 	hashAlgo: "sha256",
@@ -69,6 +75,9 @@ function valuesOf(check: VersionCheck | null): FormValues {
 		autoFetch: check.auto_fetch,
 		url: config.url,
 		versionSelector: config.version_selector,
+		versionPattern: config.version_pattern ?? "",
+		windowsName: config.os_names?.windows ?? "",
+		linuxName: config.os_names?.linux ?? "",
 		downloadSelector: config.download_url_selector ?? "",
 		hashSelector: config.hash_selector ?? "",
 		hashAlgo: config.hash_algo ?? "sha256",
@@ -92,6 +101,7 @@ export function setupOf(values: FormValues): VersionCheckSetup | null {
 	}
 	const follow = { url_selector: optional(values.followSelector), url_template: optional(values.followTemplate) };
 	const hashFile = optional(values.hashFile);
+	const osNames = { windows: optional(values.windowsName), linux: optional(values.linuxName) };
 	return {
 		enabled: values.enabled,
 		auto_fetch: values.autoFetch,
@@ -102,6 +112,8 @@ export function setupOf(values: FormValues): VersionCheckSetup | null {
 		config: {
 			url: values.url.trim(),
 			version_selector: values.versionSelector.trim(),
+			version_pattern: optional(values.versionPattern),
+			os_names: osNames.windows || osNames.linux ? osNames : null,
 			download_url_selector: optional(values.downloadSelector),
 			hash_selector: optional(values.hashSelector),
 			hash_algo: values.hashAlgo,
@@ -157,6 +169,12 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 						value={values.versionSelector}
 						onChange={(e) => set({ versionSelector: e.target.value })}
 						hint="A dot for the whole response, or a JSONPath such as $.latest.release"
+					/>
+					<TextField
+						label="Version inside a file name"
+						value={values.versionPattern}
+						onChange={(e) => set({ versionPattern: e.target.value })}
+						hint="Optional, when the selector gives a file name or URL, such as game-{version}.zip"
 					/>
 					<TextField
 						label="Second request selector"
@@ -221,6 +239,20 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 						value={values.versionTemplate}
 						onChange={(e) => set({ versionTemplate: e.target.value })}
 						hint="Optional, such as {version}-{build}"
+					/>
+				</FormRow>
+				<FormRow>
+					<TextField
+						label="Name for Windows"
+						value={values.windowsName}
+						onChange={(e) => set({ windowsName: e.target.value })}
+						hint="Optional, for one file per system: what {os} stands for in the download URL, file name and hash"
+					/>
+					<TextField
+						label="Name for Linux"
+						value={values.linuxName}
+						onChange={(e) => set({ linuxName: e.target.value })}
+						hint="Optional, such as linux-x64"
 					/>
 				</FormRow>
 				<TextArea

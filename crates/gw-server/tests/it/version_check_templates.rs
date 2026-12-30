@@ -12,7 +12,7 @@ use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_server::auth::{hex, now, timestamp};
 use gw_server::catalog::manual::files::HashAlgo;
 use gw_server::catalog::manual::version_check::{
-    CheckReport, CheckSetup, Fetcher, Follow, HashFile, VersionCheckConfig,
+    CheckReport, CheckSetup, Fetcher, Follow, HashFile, OsNames, VersionCheckConfig,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -32,6 +32,8 @@ fn config(port: u16, path: &str, version: &str) -> VersionCheckConfig {
     VersionCheckConfig {
         url: format!("http://127.0.0.1:{port}{path}"),
         version_selector: version.to_owned(),
+        version_pattern: None,
+        os_names: None,
         download_url_selector: None,
         hash_selector: None,
         hash_algo: HashAlgo::Sha256,
@@ -309,6 +311,186 @@ async fn a_download_is_checked_against_the_list_of_the_vendor() {
         );
         assert_eq!(listed[0]["format"], "tar_gz");
         assert_eq!(listed[0]["sha256"], sha256(PACKAGE));
+    })
+    .await;
+}
+
+fn os_names(windows: &str, linux: &str) -> OsNames {
+    OsNames {
+        windows: Some(windows.to_owned()),
+        linux: Some(linux.to_owned()),
+    }
+}
+
+#[tokio::test]
+async fn a_version_in_a_file_name_leads_to_one_address_per_system() {
+    // Bedrock: only addresses, the version is part of the last one.
+    let port = serve(|_, _| {
+        reply(
+            json!({"result": {"links": [
+                {"downloadType": "serverBedrockWindows",
+                 "downloadUrl": "https://www.minecraft.net/bedrockdedicatedserver/bin-win/bedrock-server-1.26.71.1.zip"},
+                {"downloadType": "serverBedrockLinux",
+                 "downloadUrl": "https://www.minecraft.net/bedrockdedicatedserver/bin-linux/bedrock-server-1.26.71.1.zip"},
+            ]}})
+            .to_string(),
+        )
+    })
+    .await;
+    let links = "$.result.links[?@.downloadType=='serverBedrockLinux'].downloadUrl";
+    let mut config = config(port, "/links", links);
+    config.version_pattern = Some("bedrock-server-{version}.zip".to_owned());
+    config.os_names = Some(os_names("win", "linux"));
+    config.download_url_template = Some(at(port, "/bin-{os}/bedrock-server-{version}.zip"));
+    let report = evaluate(config.clone()).await;
+    assert_eq!(report.errors, Vec::<String>::new());
+    assert_eq!(report.version.as_deref(), Some("1.26.71.1"));
+    assert_eq!(report.download_url, None);
+    let urls: Vec<_> = (report.systems.iter())
+        .map(|s| (&*s.os, s.download_url.clone(), s.hash.clone()))
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            (
+                "windows",
+                Some(at(port, "/bin-win/bedrock-server-1.26.71.1.zip")),
+                None
+            ),
+            (
+                "linux",
+                Some(at(port, "/bin-linux/bedrock-server-1.26.71.1.zip")),
+                None
+            ),
+        ]
+    );
+    config.version_pattern = Some("other-{version}.zip".to_owned());
+    let report = evaluate(config).await;
+    assert_eq!((report.version, report.systems), (None, Vec::new()));
+    assert!(report.errors[0].starts_with("version_pattern"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_system_gets_its_own_file() {
+    with_each_backend(|db, _| async move {
+        let (world, settings) = rig(db.clone()).await;
+        set_setting(&world, "net.allowed_private_hosts", json!(["127.0.0.1"])).await;
+        let game = new_game(&world, "Two systems").await;
+        let me = world.admin.0.id.clone();
+        let job = job(&world, Arc::clone(&settings)).with_fetcher(Fetcher::new().with_plain_http());
+        // One asset per system, as TShock and BeamMP publish them. The digest of the Linux one
+        // is wrong at first.
+        let serve_release = |linux: String| {
+            serve(move |port, path| {
+                let asset = |name: &str, digest: &str| {
+                    json!({"name": name, "digest": format!("sha256:{digest}"),
+                           "browser_download_url": format!("http://127.0.0.1:{port}/{name}")})
+                };
+                match path {
+                    "/latest" => reply(
+                        json!({"tag_name": "6.2", "assets": [
+                            asset("Game-6.2-linux-x64.zip", &linux),
+                            asset("Game-6.2-win-x64.zip", &sha256(b"for windows")),
+                        ]})
+                        .to_string(),
+                    ),
+                    "/Game-6.2-linux-x64.zip" => reply(PACKAGE),
+                    "/Game-6.2-win-x64.zip" => reply(b"for windows".to_vec()),
+                    _ => not_found(),
+                }
+            })
+        };
+        let release = |port| {
+            let mut config = config(port, "/latest", "$.tag_name");
+            let asset = "$.assets[?@.name=='Game-{version}-{os}.zip']";
+            config.download_url_selector = Some(format!("{asset}.browser_download_url"));
+            config.hash_selector = Some(format!("{asset}.digest"));
+            config.os_names = Some(os_names("win-x64", "linux-x64"));
+            setup(true, config)
+        };
+        let port = serve_release(sha256(b"other")).await;
+        store(&db, &game, &me, &release(port)).await;
+        let message = run(&job).await;
+        assert!(message.contains("1 failed"), "{message}");
+        let listed = files(&world, &game).await;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            (&listed[0]["os"], &listed[0]["is_current"]),
+            (&json!("windows"), &json!(true))
+        );
+
+        let port = serve_release(sha256(PACKAGE)).await;
+        store(&db, &game, &me, &release(port)).await;
+        for _ in 0..2 {
+            let message = run(&job).await;
+            assert!(message.contains("0 failed"), "{message}");
+            let listed = files(&world, &game).await;
+            assert_eq!(listed.len(), 2);
+            for file in &listed {
+                assert_eq!(
+                    (&file["version"], &file["is_current"]),
+                    (&json!("6.2"), &json!(true))
+                );
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn names_of_systems_are_validated() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db).await;
+        let game = new_game(&world, "Systems").await;
+        let path = format!("/api/v1/games/{game}/version-check");
+        let good = json!({
+            "enabled": true,
+            "allowed_download_hosts": ["www.example.com"],
+            "config": {
+                "url": "https://www.example.com/v",
+                "version_selector": "$.v",
+                "version_pattern": "game-{version}.zip",
+                "os_names": { "windows": "win", "linux": "linux-x64" },
+                "download_url_template": "https://www.example.com/{version}/{os}.zip",
+            },
+        });
+        let (status, saved) =
+            send(&world, Who::Admin, Method::PUT, &path, Some(good.clone())).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        for (field, value, part) in [
+            ("version_pattern", json!("a/{version}"), "version_pattern"),
+            ("os_names", json!({}), "names no system"),
+            ("os_names", json!({ "linux": "a/b" }), "not a plain name"),
+            (
+                "os_names",
+                json!({ "linux": "'] | $[?@.x=='" }),
+                "not a plain name",
+            ),
+            ("os_names", Value::Null, "not a known value"),
+            (
+                "download_url_template",
+                json!("https://www.example.com/{version}"),
+                "must contain {os}",
+            ),
+            (
+                "download_url_template",
+                json!("https://{os}.example.com/a"),
+                "fixed host",
+            ),
+            ("hash_selector", json!("$.sha256"), "its own hash"),
+            ("values", json!({ "os": "$.os" }), "not a usable name"),
+            (
+                "version_template",
+                json!("{version}-{os}"),
+                "not a known value",
+            ),
+        ] {
+            let mut body = good.clone();
+            body["config"][field] = value;
+            let (status, error) = send(&world, Who::Admin, Method::PUT, &path, Some(body)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{field}");
+            assert!(error.to_string().contains(part), "{field}: {error}");
+        }
     })
     .await;
 }

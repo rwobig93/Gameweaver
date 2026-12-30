@@ -28,6 +28,7 @@ describe("VersionCheckTester", () => {
 			hash: "c".repeat(40),
 			file_name: null,
 			follow_url: null,
+			systems: [],
 			errors: [],
 		});
 		renderTester(SETUP);
@@ -38,6 +39,23 @@ describe("VersionCheckTester", () => {
 		expect(result).toHaveTextContent("server.jar");
 	});
 
+	it("shows the download of each system", async () => {
+		const system = (os: string) => ({ os, download_url: `https://example.com/${os}.zip`, file_name: `${os}.zip`, hash: null });
+		vi.spyOn(gamesApi, "testVersionCheck").mockResolvedValue({
+			version: "1",
+			download_url: null,
+			hash: null,
+			file_name: null,
+			follow_url: null,
+			systems: [system("windows"), system("linux")],
+			errors: [],
+		});
+		renderTester(SETUP);
+		await userEvent.click(screen.getByRole("button", { name: "Test the check" }));
+		expect(await screen.findByText("Download URL for Windows")).toBeInTheDocument();
+		expect(screen.getByText("https://example.com/linux.zip")).toBeInTheDocument();
+	});
+
 	it("lists what went wrong per selector", async () => {
 		vi.spyOn(gamesApi, "testVersionCheck").mockResolvedValue({
 			version: null,
@@ -45,6 +63,7 @@ describe("VersionCheckTester", () => {
 			hash: null,
 			file_name: null,
 			follow_url: null,
+			systems: [],
 			errors: ["version_selector: nothing matched"],
 		});
 		renderTester(SETUP);

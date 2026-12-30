@@ -264,6 +264,7 @@ pub async fn add_game_file(db: &Db, game_id: &str) -> gw_db::repo::game_files::G
         id: id.clone(),
         game_id: game_id.to_owned(),
         version: "1.0.0".into(),
+        os: String::new(),
         filename: "server.bin".into(),
         format: "binary".into(),
         size: 1024,

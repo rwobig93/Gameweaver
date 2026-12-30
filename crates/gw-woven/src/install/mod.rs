@@ -210,6 +210,9 @@ pub enum InstallError {
     /// The archive holds nothing.
     #[error("the archive is empty")]
     EmptyArchive,
+    /// The archive has no folder where the definition says the server files are.
+    #[error("the archive has no folder {0}, where the game definition expects the server files")]
+    ArchiveFolder(String),
     /// There are no previous files to restore.
     #[error("there are no previous files to restore")]
     NoPrevious,
@@ -253,6 +256,7 @@ impl InstallError {
             Self::NotAnArchive => "archive_format",
             Self::ReservedPath => "archive_reserved_path",
             Self::EmptyArchive => "archive_empty",
+            Self::ArchiveFolder(_) => "archive_folder_missing",
             Self::NoPrevious => "no_previous",
             Self::Runtime(_) => crate::exec::codes::RUNTIME_FAILED,
             Self::State(_) => crate::exec::codes::STATE_ERROR,

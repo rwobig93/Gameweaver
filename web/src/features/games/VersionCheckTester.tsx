@@ -11,6 +11,14 @@ export interface VersionCheckTesterProps {
 	setup: VersionCheckSetup | null;
 }
 
+function downloadItems(download: { download_url: string | null; file_name: string | null; hash: string | null }, suffix: string) {
+	return [
+		{ label: `Download URL${suffix}`, value: download.download_url ?? "not selected" },
+		...(download.file_name ? [{ label: `File name${suffix}`, value: download.file_name }] : []),
+		{ label: `Published hash${suffix}`, value: download.hash ?? "not selected" },
+	];
+}
+
 /** Runs the check as configured without saving it and shows what each selector extracted. */
 export function VersionCheckTester({ gameId, setup }: VersionCheckTesterProps) {
 	const test = useMutation({ mutationFn: (body: VersionCheckSetup) => gamesApi.testVersionCheck(gameId, body) });
@@ -32,9 +40,9 @@ export function VersionCheckTester({ gameId, setup }: VersionCheckTesterProps) {
 							<KeyValueList
 								items={[
 									{ label: "Version", value: report.version ?? "not found" },
-									{ label: "Download URL", value: report.download_url ?? "not selected" },
-									...(report.file_name ? [{ label: "File name", value: report.file_name }] : []),
-									{ label: "Published hash", value: report.hash ?? "not selected" },
+									...(report.systems.length > 0
+										? report.systems.flatMap((system) => downloadItems(system, ` for ${system.os === "windows" ? "Windows" : "Linux"}`))
+										: downloadItems(report, "")),
 									...(report.follow_url ? [{ label: "Second request", value: report.follow_url }] : []),
 								]}
 							/>

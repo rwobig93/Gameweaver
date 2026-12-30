@@ -51,6 +51,7 @@ fn file(game_id: &str, version: &str, at: &str, current: bool) -> GameFileRow {
         id,
         game_id: game_id.to_owned(),
         version: version.to_owned(),
+        os: String::new(),
         filename: "server.zip".into(),
         format: "zip".into(),
         size: 12,
@@ -230,6 +231,53 @@ async fn deleting_a_game_removes_its_files_and_check() {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn each_system_has_its_own_current_file() {
+    with_each_backend(|db, _| async move {
+        let game = add_game(&db, "alpha").await;
+        let repo = SqlGameFileRepo::new(db.clone());
+        let on = |os: &str, version: &str| GameFileRow {
+            os: os.to_owned(),
+            ..file(&game, version, T0, false)
+        };
+        let rows = [
+            on("", "all 1"),
+            on("windows", "windows 1"),
+            on("linux", "linux 1"),
+            on("linux", "linux 2"),
+            on("", "all 2"),
+        ];
+        for row in &rows {
+            add(&db, row).await.expect("add");
+        }
+        assert!(add(&db, &on("macos", "x")).await.is_err());
+        for (at, expected) in [
+            (0, &["all 1"][..]),
+            (1, &["all 1", "windows 1"]),
+            (2, &["all 1", "linux 1", "windows 1"]),
+            (3, &["all 1", "linux 2", "windows 1"]),
+            (4, &["all 2"]),
+        ] {
+            let (write, id, game_id) = (repo.clone(), rows[at].id.clone(), game.clone());
+            db.tx(move |tx| Box::pin(async move { write.set_current_in(tx, &game_id, &id).await }))
+                .await
+                .expect("set current");
+            let mut current: Vec<_> = (repo.list(&game).await.expect("list").into_iter())
+                .filter(|f| f.is_current)
+                .map(|f| f.version)
+                .collect();
+            current.sort();
+            assert_eq!(current, expected);
+        }
+        let (write, game_id) = (repo.clone(), game.clone());
+        let missing = db
+            .tx(move |tx| Box::pin(async move { write.set_current_in(tx, &game_id, "none").await }))
+            .await;
+        assert!(matches!(missing, Err(DbError::NotFound)));
+    })
+    .await;
+}
+
 /// A file, and a mod that is made from it, from before xz archives.
 async fn older_files_stay(test: TestDb) {
     let db = test.db.clone();
@@ -275,6 +323,7 @@ async fn older_files_stay(test: TestDb) {
         (&*kept.format, &*kept.notes, kept.size),
         ("zip", "kept", 12)
     );
+    assert_eq!(kept.os, "");
     let mods = SqlModRepo::new(db.clone());
     let row = mods.get(&module).await.expect("mods").expect("mod");
     assert_eq!(row.file_id.as_deref(), Some(&*stored));

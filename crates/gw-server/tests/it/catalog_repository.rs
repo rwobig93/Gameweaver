@@ -488,6 +488,18 @@ fn a_file_of_numbered_lines_needs_a_newer_woven() {
 }
 
 #[test]
+fn an_archive_folder_is_checked_and_needs_a_newer_woven() {
+    let catalog = |folder: &str| {
+        Catalog::with(|e| e["definition"]["archive_folder"] = json!({"linux": folder}))
+    };
+    assert_eq!(
+        lowest_versions(&catalog("*/Linux")),
+        ("0.3.0".to_owned(), "0.3.0".to_owned())
+    );
+    assert_finding(&catalog("../x").findings(), ENTRY, "archive_folder.linux");
+}
+
+#[test]
 fn schemas_are_written_and_stay_valid_content() {
     let catalog = Catalog::new();
     let written = catalog.open().write_schemas().unwrap();

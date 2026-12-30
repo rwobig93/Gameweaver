@@ -150,6 +150,8 @@ pub struct FileView {
     game_id: String,
     /// Version the file carries.
     version: String,
+    /// The hosts it is for: `windows` or `linux`; empty for all.
+    os: String,
     /// Name the upload had; never used as a path.
     filename: String,
     /// `binary`, `zip`, `tar_gz` or `tar_xz`.
@@ -163,7 +165,7 @@ pub struct FileView {
     uploaded_by: Option<String>,
     /// Upload time.
     created_at: String,
-    /// Servers install this file.
+    /// Servers install this file, on the hosts it is for.
     is_current: bool,
     /// Free text.
     notes: String,
@@ -175,6 +177,7 @@ impl From<GameFileRow> for FileView {
             id: row.id,
             game_id: row.game_id,
             version: row.version,
+            os: row.os,
             filename: row.filename,
             format: row.format,
             size: row.size,
@@ -224,6 +227,9 @@ struct UploadBody {
     notes: Option<String>,
     /// `binary`, `zip`, `tar_gz` or `tar_xz`; chosen from the file name when absent. Send before `file`.
     format: Option<String>,
+    /// `windows` or `linux` for a file that is only for such hosts; empty or absent for all.
+    /// Send before `file`.
+    os: Option<String>,
     /// `true` to make the file current. Send before `file`.
     make_current: Option<bool>,
     /// The file content, last.
@@ -235,6 +241,7 @@ struct UploadBody {
 struct UploadMeta {
     version: Option<String>,
     notes: String,
+    os: String,
     format: Option<FileFormat>,
     make_current: bool,
 }
@@ -295,8 +302,8 @@ async fn record_version(
 
 /// Upload a file of a manual game as `multipart/form-data`.
 ///
-/// Fields: `version` (required), `notes`, `format`, `make_current`, then `file`. The text
-/// fields must come before `file`. Needs `game.manage`.
+/// Fields: `version` (required), `notes`, `format`, `os`, `make_current`, then `file`. The
+/// text fields must come before `file`. Needs `game.manage`.
 #[utoipa::path(
     post,
     path = "/api/v1/games/{id}/files",
@@ -375,6 +382,12 @@ async fn upload_file(
                         .ok_or_else(|| invalid("format: must be binary, zip, tar_gz or tar_xz"))?,
                 );
             }
+            "os" => {
+                meta.os = match text_field(&mut field).await?.trim() {
+                    os @ ("" | "windows" | "linux") => os.to_owned(),
+                    _ => return Err(invalid("os: must be windows, linux or empty")),
+                };
+            }
             "make_current" => {
                 meta.make_current = match text_field(&mut field).await?.trim() {
                     "true" => true,
@@ -419,6 +432,7 @@ async fn upload_file(
         id: file_id.clone(),
         game_id: game.id.clone(),
         version,
+        os: meta.os,
         format: meta
             .format
             .unwrap_or_else(|| FileFormat::from_filename(&filename))
@@ -488,7 +502,8 @@ struct PatchFile {
     #[serde(default)]
     notes: Option<String>,
     /// `true` makes this the file servers install; another file can only be replaced, never
-    /// unset.
+    /// unset. A file for one operating system replaces only the current file for that system,
+    /// a file for all replaces every current one.
     #[serde(default)]
     current: Option<bool>,
 }

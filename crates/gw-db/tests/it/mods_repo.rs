@@ -195,6 +195,7 @@ async fn file(db: &Db, game_id: &str, filename: &str, version: &str, at: &str) -
         id: new_id(),
         game_id: game_id.to_owned(),
         version: version.to_owned(),
+        os: String::new(),
         filename: filename.to_owned(),
         format: "binary".into(),
         size: 1,

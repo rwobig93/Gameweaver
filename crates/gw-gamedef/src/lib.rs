@@ -28,11 +28,12 @@ pub use launch::{
     secondary_steps,
 };
 pub use model::{
-    ConfigItem, ContentType, Definition, Interpreter, ItemId, ItemPatch, LaunchOption, LaunchPatch,
-    LaunchStep, ModFileLayout, ModSpec, OVERLAY_SCHEMA_VERSION, Os, ParseError, PortOffset,
-    PortProtocol, PortRequirement, PortRole, PortSpec, ProfileOverlay, ProgramPatch, QueryProtocol,
-    QuerySpec, ReadinessCheck, ReadinessPatch, ReadinessSpec, Requirements, Resource, ResourceFile,
-    ResourcePatch, ResourceType, SCHEMA_VERSION, StepDefinition, StopMethod, StopPatch, StopSpec,
+    ArchiveFolder, ConfigItem, ContentType, Definition, Interpreter, ItemId, ItemPatch,
+    LaunchOption, LaunchPatch, LaunchStep, ModFileLayout, ModSpec, OVERLAY_SCHEMA_VERSION, Os,
+    ParseError, PortOffset, PortProtocol, PortRequirement, PortRole, PortSpec, ProfileOverlay,
+    ProgramPatch, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessPatch, ReadinessSpec,
+    Requirements, Resource, ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION,
+    StepDefinition, StopMethod, StopPatch, StopSpec,
 };
 pub use placeholders::{
     Escape, Placeholder, PlaceholderValues, RenderError, RenderedItem, Template, TemplateError,

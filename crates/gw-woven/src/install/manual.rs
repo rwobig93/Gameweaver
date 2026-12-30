@@ -13,8 +13,9 @@
 //!    `gw_common::archive` (zip-slip, links, entry and size caps, ratio cap).
 //!    On Linux the programs of the definition then get execute bits when the artifact has none.
 //! 5. Entries the new files replace move to `.gameweaver/previous` first, with a manifest, so
-//!    [`ManualInstaller::rollback`] can put them back. Files the game wrote that the artifact
-//!    does not contain (worlds, saves, configuration) are never touched.
+//!    [`ManualInstaller::rollback`] can put them back. A folder at the top of the artifact (or
+//!    of its `archive_folder`) is replaced as a whole, with what the game wrote into it. Every
+//!    other entry of the server directory stays.
 //! 6. Optionally the server runs once so the game writes its default files.
 
 use std::io::{Read, Seek, SeekFrom};
@@ -23,6 +24,7 @@ use std::sync::Arc;
 
 use gw_common::archive::{self, ArchiveKind, ExtractOptions, Limits, LinkPolicy};
 use gw_common::atomic::{self, AtomicFile};
+use gw_common::fs_meta::EntryKind;
 use gw_common::hash::{self, Digest, HashAlgorithm};
 use gw_common::paths::{Confined, FsError, validate_relative};
 use gw_gamedef::{Definition, Os};
@@ -376,7 +378,7 @@ impl ManualInstaller {
         let placed = {
             let (staging, install) = (Arc::clone(staging), Arc::clone(install));
             let (rel, command, layout) = (artifact_rel, command.to_owned(), plan.layout.clone());
-            let programs = programs_to_run(record)?;
+            let contents = contents(record)?;
             let expected = Digest::from_hex(hash_algorithm(artifact.hash_kind), &artifact.hash)
                 .map_err(|e| InstallError::InvalidPlan(e.to_string()))?;
             let max_download = artifact.max_bytes;
@@ -389,7 +391,7 @@ impl ManualInstaller {
                     &expected,
                     max_download,
                     &command,
-                    &programs,
+                    &contents,
                     previous_version,
                 )
             })
@@ -481,9 +483,15 @@ struct Placed {
     previous_kept: bool,
 }
 
-/// The files of the server directory that the definition runs as programs on this host. A script
-/// or jar is only read by its interpreter.
-fn programs_to_run(record: &ServerRecord) -> Result<Vec<String>, InstallError> {
+/// What the definition says about the files of an install on this host.
+struct Contents {
+    /// The files it runs as programs. A script or jar is only read by its interpreter.
+    programs: Vec<String>,
+    /// The folder of an archive that holds the server files.
+    folder: Option<String>,
+}
+
+fn contents(record: &ServerRecord) -> Result<Contents, InstallError> {
     let definition =
         launch::definition(record).map_err(|e| InstallError::InvalidPlan(e.to_string()))?;
     let steps = definition.launch.iter();
@@ -494,7 +502,31 @@ fn programs_to_run(record: &ServerRecord) -> Result<Vec<String>, InstallError> {
         .collect::<Result<Vec<_>, InstallError>>()?;
     programs.sort_unstable();
     programs.dedup();
-    Ok(programs)
+    let folder = definition.archive_folder.as_ref();
+    Ok(Contents {
+        programs,
+        folder: folder
+            .and_then(|f| f.for_os(Os::current()))
+            .map(str::to_owned),
+    })
+}
+
+/// The staged folder that `folder` names below `stage`; its part `*` is the only folder at its
+/// place.
+fn find_folder(install: &Confined, stage: &str, folder: &str) -> Result<String, InstallError> {
+    let missing = || InstallError::ArchiveFolder(folder.to_owned());
+    let mut at = stage.to_owned();
+    for part in folder.split('/') {
+        let entries = install.sub(&at)?.list_dir("")?;
+        let mut folders = entries
+            .into_iter()
+            .filter(|e| e.kind == EntryKind::Dir && (part == "*" || e.name == part));
+        let (Some(found), None) = (folders.next(), folders.next()) else {
+            return Err(missing());
+        };
+        at = format!("{at}/{}", found.name);
+    }
+    Ok(at)
 }
 
 /// Gives the staged `file` execute bits, if it was part of the artifact and has none. Zip files
@@ -522,7 +554,7 @@ fn place(
     expected: &Digest,
     max_download: u64,
     command: &str,
-    programs: &[String],
+    contents: &Contents,
     previous_version: Option<String>,
 ) -> Result<Placed, InstallError> {
     install.create_dir_all(STAGING_DIR)?;
@@ -544,7 +576,7 @@ fn place(
                 other => other.into(),
             })?;
             let path = validate_relative(path).map_err(FsError::from)?;
-            if programs.contains(&path) {
+            if contents.programs.contains(&path) {
                 allow_running(install, &staged)?;
             }
             vec![(staged, path)]
@@ -568,19 +600,26 @@ fn place(
                 strip_components: usize::try_from(*strip_components).unwrap_or(usize::MAX),
             };
             archive::extract(&mut file, kind, install, &stage, &options)?;
-            let entries = install.sub(&stage)?.list_dir("")?;
+            if install.sub(&stage)?.list_dir("")?.is_empty() {
+                return Err(InstallError::EmptyArchive);
+            }
+            let root = match &contents.folder {
+                Some(folder) => find_folder(install, &stage, folder)?,
+                None => stage,
+            };
+            let entries = install.sub(&root)?.list_dir("")?;
             if entries.is_empty() {
                 return Err(InstallError::EmptyArchive);
             }
             if entries.iter().any(|e| is_reserved(&e.name)) {
                 return Err(InstallError::ReservedPath);
             }
-            for program in programs {
-                allow_running(install, &format!("{stage}/{program}"))?;
+            for program in &contents.programs {
+                allow_running(install, &format!("{root}/{program}"))?;
             }
             entries
                 .into_iter()
-                .map(|e| (format!("{stage}/{}", e.name), e.name))
+                .map(|e| (format!("{root}/{}", e.name), e.name))
                 .collect()
         }
     };

@@ -74,6 +74,12 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // A folder inside the archive.
+    Feature {
+        used: picks_archive_folder,
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
     // Programs that run on .NET.
     Feature {
         used: |entry| {
@@ -106,6 +112,12 @@ fn writes_lines(entry: &Entry) -> bool {
                 && resource.items.iter().any(beyond_first)
         })
     })
+}
+
+/// Whether the definition names a folder inside the archive.
+fn picks_archive_folder(entry: &Entry) -> bool {
+    let definition = entry.parsed();
+    definition.is_some_and(|d| d.archive_folder.is_some())
 }
 
 /// Whether the check downloads an archive that only a newer Woven unpacks.

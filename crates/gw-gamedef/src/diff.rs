@@ -134,6 +134,14 @@ pub fn overlay_between(base: &Definition, target: &Definition) -> Kept {
             "the mod support of the game applies",
         ));
     }
+    if base.archive_folder.clone().unwrap_or_default()
+        != target.archive_folder.clone().unwrap_or_default()
+    {
+        lost.push(Difference::new(
+            "archive_folder",
+            "the archive folder of the game applies",
+        ));
+    }
 
     let overlay = overlay.normalized();
     let resolved = resolve(base, None, &overlay).to_definition();

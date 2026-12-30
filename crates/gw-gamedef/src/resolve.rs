@@ -11,9 +11,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    ConfigItem, ContentType, Definition, ItemId, ItemPatch, LaunchPatch, LaunchStep, ModSpec,
-    PortRole, PortSpec, ProfileOverlay, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessSpec,
-    Requirements, Resource, ResourceType, StopMethod, StopSpec,
+    ArchiveFolder, ConfigItem, ContentType, Definition, ItemId, ItemPatch, LaunchPatch, LaunchStep,
+    ModSpec, PortRole, PortSpec, ProfileOverlay, QueryProtocol, QuerySpec, ReadinessCheck,
+    ReadinessSpec, Requirements, Resource, ResourceType, StopMethod, StopSpec,
 };
 
 /// The layer a value came from.
@@ -286,6 +286,9 @@ pub struct Resolved {
     /// Mod support (game default only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mods: Option<ModSpec>,
+    /// Folder of the server files inside an archive (game default only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_folder: Option<ArchiveFolder>,
     /// Effective backup spec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<crate::backup::BackupSpec>,
@@ -317,6 +320,7 @@ impl Resolved {
             requires: self.requires,
             mods: self.mods.clone(),
             backup: self.backup.clone(),
+            archive_folder: self.archive_folder.clone(),
         }
     }
 }
@@ -352,6 +356,7 @@ pub fn resolve(
         ports: game_default.ports.clone(),
         requires: game_default.requires,
         mods: game_default.mods.clone(),
+        archive_folder: game_default.archive_folder.clone(),
         backup: game_default.backup.clone(),
         backup_provenance: base,
         removals: Vec::new(),

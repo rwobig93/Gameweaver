@@ -649,6 +649,56 @@ async fn only_the_programs_of_the_definition_become_executable() {
     }
 }
 
+#[tokio::test]
+async fn only_the_folder_of_this_system_is_installed_and_saves_beside_it_stay() {
+    let definition = |windows: &str, linux: &str| -> Definition {
+        serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "archive_folder": { "windows": windows, "linux": linux },
+        }))
+        .unwrap()
+    };
+    let rig = Rig::new().await;
+    let release = |version: &str| {
+        let name = |rest: &str| format!("{version}/{rest}");
+        let content = version.as_bytes().to_vec();
+        let names = ["Linux/server", "Windows/server", "Mac/app/server"].map(name);
+        zip_of(&names.each_ref().map(|name| (name.as_str(), &content[..])))
+    };
+    let run = |data: Vec<u8>, definition: Definition| {
+        let plan = rig.plan(&data, archive_layout());
+        let installer = rig.installer(&MemorySource::new(&data));
+        async move {
+            let id = Uuid::new_v4();
+            installer.install(id, &plan, &definition, &NoProgress).await
+        }
+    };
+    let both = definition("*/Windows", "*/Linux");
+    run(release("1449"), both.clone()).await.unwrap();
+    let dir = rig.install_dir();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    assert_eq!(read("server"), "1449");
+    std::fs::create_dir(dir.join("worlds")).unwrap();
+    std::fs::write(dir.join("worlds/a.wld"), "world").unwrap();
+    run(release("1462"), both).await.unwrap();
+    assert_eq!(
+        (read("server"), read("worlds/a.wld")),
+        ("1462".into(), "world".into())
+    );
+    assert!(!dir.join("1462").exists() && !dir.join("Mac").exists());
+
+    // No such folder, or several where one is meant.
+    for folder in ["*/Solaris", "1462/*", "*/Linux/server", "*/Mac/app/x"] {
+        let refused = run(release("1462"), definition(folder, folder)).await;
+        assert_eq!(
+            refused.unwrap_err().code(),
+            "archive_folder_missing",
+            "{folder}"
+        );
+        assert_eq!(read("server"), "1462");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Update, previous files and rollback
 

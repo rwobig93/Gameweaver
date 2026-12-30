@@ -862,3 +862,29 @@ fn an_admin_patch_may_stay_but_not_change_or_vanish() {
         assert_eq!(!gone.is_empty(), kind.is_strict(), "{kind:?}");
     }
 }
+
+#[test]
+fn an_archive_folder_is_a_plain_path_with_wildcard_parts() {
+    let json = |linux: &str| {
+        serde_json::json!({ "schema_version": 1, "archive_folder": { "linux": linux } }).to_string()
+    };
+    for good in ["*/Linux", "*", "factorio", "a/*/b"] {
+        assert_valid(&json(good));
+    }
+    for bad in [
+        "", "/", "*/", "../x", "*/../x", "a*", "**", "a\\b", "C:/x", "a//b",
+    ] {
+        assert_eq!(
+            codes(&json(bad)),
+            [("archive_folder.linux".to_owned(), IssueCode::InvalidPath)],
+            "{bad}"
+        );
+    }
+    // No layer can change it, and the host receives it.
+    let definition = Definition::from_json(&json("*/Linux")).expect("parses");
+    let overlay = ProfileOverlay::from_json(r#"{ "schema_version": 1 }"#).expect("parses");
+    let resolved = gw_gamedef::resolve(&definition, None, &overlay).to_definition();
+    assert_eq!(resolved, definition);
+    let patch = r#"{ "schema_version": 1, "archive_folder": { "linux": "x" } }"#;
+    assert!(ProfileOverlay::from_json(patch).is_err());
+}

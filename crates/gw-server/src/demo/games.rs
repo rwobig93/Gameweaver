@@ -277,6 +277,7 @@ impl GameStore<'_> {
                     id: file.clone(),
                     game_id: id.to_owned(),
                     version: (*version).to_owned(),
+                    os: String::new(),
                     filename: format!("{}-{version}.{extension}", seed.slug),
                     format: if extension == "jar" {
                         "binary"

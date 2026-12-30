@@ -467,6 +467,7 @@ pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErro
     }
     check_host_minimums(&mut c, def);
     check_mods(&mut c, def);
+    check_archive_folder(&mut c, def);
     for (location, message) in crate::backup::BackupSpec::issues(def) {
         c.push(location, IssueCode::InvalidValue, message);
     }
@@ -1091,6 +1092,27 @@ fn check_jvm_option(c: &mut Collector, loc: &str, arg: &Template) {
             IssueCode::Launch,
             format!("JVM option `{name}` is not on the allowlist"),
         );
+    }
+}
+
+/// A folder inside an archive follows the rules of every path; a part may be `*`.
+fn check_archive_folder(c: &mut Collector, def: &Definition) {
+    for os in [Os::Windows, Os::Linux] {
+        let Some(folder) = def.archive_folder.as_ref().and_then(|f| f.for_os(os)) else {
+            continue;
+        };
+        let parts: Vec<&str> = folder
+            .split('/')
+            .map(|part| if part == "*" { "x" } else { part })
+            .collect();
+        let plain = parts.join("/");
+        let loc = match os {
+            Os::Windows => "archive_folder.windows",
+            Os::Linux => "archive_folder.linux",
+        };
+        if c.path(loc, &plain).is_some_and(|path| path != plain) {
+            c.push(loc, IssueCode::InvalidPath, "use `/` between the parts");
+        }
     }
 }
 

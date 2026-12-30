@@ -25,6 +25,7 @@ use gw_protocol::install::{
 use gw_protocol::limits::Validate;
 use uuid::Uuid;
 
+use crate::catalog::discovery::os_name;
 use crate::catalog::profiles::EffectiveConfig;
 use crate::catalog::source::GameSource;
 use crate::error::ApiError;
@@ -108,20 +109,30 @@ pub fn binary_target(definition: &Definition, os: Os) -> Result<String, ApiError
     }
 }
 
-/// The current file of `game_id`.
-async fn current_file(db: &Db, game_id: &str) -> Result<GameFileRow, ApiError> {
-    SqlGameFileRepo::new(db.clone())
-        .list(game_id)
-        .await
-        .map_err(ApiError::internal)?
-        .into_iter()
-        .find(|f| f.is_current)
-        .ok_or_else(|| {
-            coded(
-                NO_GAME_FILE,
-                "the game has no current file; upload one or let its version check fetch one first",
-            )
-        })
+/// The current file of a game for a host that runs `os`: the one for that system, else the one
+/// for all.
+fn current_file(files: Vec<GameFileRow>, os: Os) -> Result<GameFileRow, ApiError> {
+    let (mut own, mut all, mut others) = (None, None, false);
+    for file in files.into_iter().filter(|f| f.is_current) {
+        if file.os == os_name(os) {
+            own = Some(file);
+        } else if file.os.is_empty() {
+            all = Some(file);
+        } else {
+            others = true;
+        }
+    }
+    own.or(all).ok_or_else(|| {
+        let missing = if others {
+            format!("the game has no current file for {} hosts", os_name(os))
+        } else {
+            "the game has no current file".to_owned()
+        };
+        coded(
+            NO_GAME_FILE,
+            format!("{missing}; upload one or let its version check fetch one first"),
+        )
+    })
 }
 
 /// The plan for installing `game` on `row`'s host (`os`) with the effective configuration
@@ -155,7 +166,11 @@ pub async fn manual_plan(
             "the game has a license that must be accepted for this server first (eula_accepted)",
         ));
     }
-    let file = current_file(db, &game.id).await?;
+    let files = SqlGameFileRepo::new(db.clone())
+        .list(&game.id)
+        .await
+        .map_err(ApiError::internal)?;
+    let file = current_file(files, os)?;
     let max_bytes = u64::try_from(file.size)
         .ok()
         .filter(|size| *size > 0)
@@ -207,6 +222,37 @@ mod tests {
 
     fn definition(value: serde_json::Value) -> Definition {
         serde_json::from_value(value).unwrap_or_else(|_| Definition::empty())
+    }
+
+    #[test]
+    fn a_host_gets_the_file_of_its_system_before_the_one_for_all() {
+        let file = |os: &str, version: &str, is_current| GameFileRow {
+            id: gw_db::new_id(),
+            game_id: "g".into(),
+            version: version.into(),
+            os: os.into(),
+            filename: "a.zip".into(),
+            format: "zip".into(),
+            size: 1,
+            sha256: String::new(),
+            storage_path: String::new(),
+            uploaded_by: None,
+            created_at: String::new(),
+            is_current,
+            notes: String::new(),
+        };
+        let pick = |files: &[GameFileRow], os| current_file(files.to_vec(), os).map(|f| f.version);
+        let mut files = vec![
+            file("linux", "3", false),
+            file("linux", "2", true),
+            file("", "1", true),
+        ];
+        assert_eq!(pick(&files, Os::Linux).ok().as_deref(), Some("2"));
+        assert_eq!(pick(&files, Os::Windows).ok().as_deref(), Some("1"));
+        files.pop();
+        let error = pick(&files, Os::Windows).err().map(|e| e.to_string());
+        assert!(error.is_some_and(|e| e.contains("no current file for windows hosts")));
+        assert!(pick(&[], Os::Linux).is_err());
     }
 
     #[test]

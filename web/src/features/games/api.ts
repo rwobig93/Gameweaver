@@ -21,6 +21,8 @@ export type VersionCheckReport = components["schemas"]["CheckReport"];
 export interface UploadInput {
 	version: string;
 	notes: string;
+	/** Hosts the file is for; empty for all. */
+	os: "" | "windows" | "linux";
 	makeCurrent: boolean;
 	file: File;
 }
@@ -105,6 +107,7 @@ export class GamesApi {
 			const form = new FormData();
 			form.append("version", input.version);
 			form.append("notes", input.notes);
+			form.append("os", input.os);
 			form.append("make_current", input.makeCurrent ? "true" : "false");
 			form.append("file", input.file, input.file.name);
 			return form;

@@ -21,15 +21,19 @@ use gw_common::net::{
 use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo, VersionCheckRow};
 use gw_db::repo::games::{GameRepo, GameRow, GameVersionRow, SqlGameRepo};
 use gw_db::{Db, new_id};
+use gw_gamedef::Os;
 use gw_protocol::browser::NotificationLevel;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::files::{FileFormat, FileStore, HashAlgo, StoreError, clean_filename, clean_version};
 use super::selectors::{Body, Selector};
-use super::templates::{VERSION, Values, digest, is_value_name, published_digest};
+use super::templates::{
+    OS, VERSION, Values, check_pattern, digest, is_value_name, published_digest, version_in,
+};
 use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
 use crate::auth::{now, timestamp};
+use crate::catalog::discovery::os_name;
 use crate::catalog::source::{CheckFuture, SourceError, VersionInfo, VersionSource};
 use crate::events::EventBus;
 use crate::jobs::registry::JobDeps;
@@ -51,6 +55,8 @@ const FETCH_TIMEOUT: Duration = Duration::from_mins(45);
 const INTERVAL: Duration = Duration::from_hours(1);
 /// Placeholder of a follow selector replaced by the version the first response named.
 pub const VERSION_TOKEN: &str = "{version}";
+/// Placeholder of the vendor's name of an operating system.
+const OS_TOKEN: &str = "{os}";
 /// Longest stored error text.
 const MAX_ERROR_LEN: usize = 500;
 /// Most named values besides the version.
@@ -81,6 +87,30 @@ pub struct HashFile {
     pub url_template: String,
 }
 
+/// How the vendor names the operating systems in its downloads. A system without a name gets no
+/// file.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct OsNames {
+    /// The name for Windows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<String>,
+    /// The name for Linux.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux: Option<String>,
+}
+
+impl OsNames {
+    /// Every named system with its name.
+    fn named(&self) -> impl Iterator<Item = (Os, &str)> {
+        [(Os::Windows, &self.windows), (Os::Linux, &self.linux)]
+            .into_iter()
+            .filter_map(|(os, name)| Some((os, name.as_deref()?)))
+    }
+}
+
 /// What to fetch and which parts of the answer to use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -89,6 +119,15 @@ pub struct VersionCheckConfig {
     pub url: String,
     /// Selector of the version in the first response: `.` for the whole body or a `JSONPath`.
     pub version_selector: String,
+    /// Where the version stands in the selected text, when that is a file name or an address:
+    /// `game-server-{version}.zip` is compared with its last part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_pattern: Option<String>,
+    /// For vendors with one file per operating system: the text that `{os}` stands for in the
+    /// download URL, the file name and the hash, in selectors too. Each named system gets its
+    /// own file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_names: Option<OsNames>,
     /// Selector of the download URL, in the second response when `follow` is set.
     #[serde(default)]
     pub download_url_selector: Option<String>,
@@ -127,6 +166,8 @@ impl VersionCheckConfig {
     /// Whether the check uses what the first servers with version checks cannot read.
     pub fn builds_addresses(&self) -> bool {
         !self.values.is_empty()
+            || self.version_pattern.is_some()
+            || self.os_names.is_some()
             || self.version_template.is_some()
             || self.download_url_template.is_some()
             || self.file_name_template.is_some()
@@ -143,7 +184,11 @@ impl VersionCheckConfig {
         let (selector, template) = follow.map_or((None, None), |f| {
             (Some(&mut f.url_selector), Some(&mut f.url_template))
         });
+        let names = self.os_names.as_mut();
+        let (windows, linux) =
+            names.map_or((None, None), |n| (Some(&mut n.windows), Some(&mut n.linux)));
         for text in [
+            &mut self.version_pattern,
             &mut self.version_template,
             &mut self.download_url_template,
             &mut self.file_name_template,
@@ -151,6 +196,8 @@ impl VersionCheckConfig {
         .into_iter()
         .chain(selector)
         .chain(template)
+        .chain(windows)
+        .chain(linux)
         {
             *text = text
                 .take()
@@ -167,14 +214,23 @@ impl VersionCheckConfig {
         if self.values.len() > MAX_VALUES {
             return Err(format!("config.values: at most {MAX_VALUES}"));
         }
-        if let Some(bad) = (self.values.keys()).find(|n| !is_value_name(n) || *n == VERSION) {
+        let reserved = |name: &str| [VERSION, OS].contains(&name);
+        if let Some(bad) = (self.values.keys()).find(|n| !is_value_name(n) || reserved(n)) {
             return Err(format!("config.values: {bad:?} is not a usable name"));
         }
+        if let Some(pattern) = &self.version_pattern {
+            check_pattern(pattern).map_err(|e| format!("config.version_pattern: {e}"))?;
+        }
+        self.check_os_names()?;
         for (name, selector) in &self.values {
             Selector::parse(&selector.replace(VERSION_TOKEN, "x"))
                 .map_err(|e| format!("config.values.{name}: {e}"))?;
         }
-        let all = Values::sample(self.values.keys().map(String::as_str));
+        let recorded = Values::sample(self.values.keys().map(String::as_str));
+        let all = match &self.os_names {
+            Some(_) => recorded.with_os("x")?,
+            None => recorded.clone(),
+        };
         let first = Values::sample([]);
         let url = |name: &str, text: &str, values: &Values| {
             let url = values
@@ -213,7 +269,8 @@ impl VersionCheckConfig {
             url("hash_file.url_template", &file.url_template, &all)?;
         }
         if let Some(text) = &self.version_template {
-            all.fill(text)
+            recorded
+                .fill(text)
                 .and_then(|version| Values::default().set(VERSION, &version))
                 .map_err(|e| format!("config.version_template: {e}"))?;
             if !text.contains(VERSION_TOKEN) {
@@ -225,6 +282,40 @@ impl VersionCheckConfig {
         if let Some(text) = &self.file_name_template {
             all.fill_file_name(text)
                 .map_err(|e| format!("config.file_name_template: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// `{os}` and the names it stands for need each other, and the download must depend on it:
+    /// else two systems would get one file under different labels.
+    fn check_os_names(&self) -> Result<(), String> {
+        let uses = |text: &Option<String>| text.as_ref().is_some_and(|t| t.contains(OS_TOKEN));
+        let in_download = uses(&self.download_url_selector) || uses(&self.download_url_template);
+        let Some(names) = &self.os_names else {
+            // The templates report an unknown value by themselves.
+            return if uses(&self.download_url_selector) || uses(&self.hash_selector) {
+                Err(format!("config.os_names: needed for {OS_TOKEN}"))
+            } else {
+                Ok(())
+            };
+        };
+        if names.named().next().is_none() {
+            return Err("config.os_names: names no system".into());
+        }
+        for (_, name) in names.named() {
+            Values::default()
+                .with_os(name)
+                .map_err(|_| format!("config.os_names: {name:?} is not a plain name"))?;
+        }
+        if !in_download {
+            return Err(format!(
+                "config.os_names: the download URL must contain {OS_TOKEN}"
+            ));
+        }
+        if self.hash_selector.is_some() && !uses(&self.hash_selector) {
+            return Err(format!(
+                "config.hash_selector: must contain {OS_TOKEN}, each file has its own hash"
+            ));
         }
         Ok(())
     }
@@ -380,7 +471,7 @@ impl CheckSetup {
         self.config.url = url;
         self.config.normalize();
         let selector = |name: &str, text: &str| {
-            Selector::parse(&text.replace(VERSION_TOKEN, "x"))
+            Selector::parse(&text.replace(VERSION_TOKEN, "x").replace(OS_TOKEN, "x"))
                 .map(|_| ())
                 .map_err(|e| format!("config.{name}: {e}"))
         };
@@ -483,8 +574,39 @@ pub struct CheckReport {
     /// The published hash, lowercase hex.
     #[schema(required = true)]
     pub hash: Option<String>,
+    /// The download of each named operating system; then the three fields above are null.
+    pub systems: Vec<SystemDownload>,
     /// What went wrong, one entry per failed step or selector.
     pub errors: Vec<String>,
+}
+
+/// The download for one operating system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SystemDownload {
+    /// `windows` or `linux`.
+    pub os: String,
+    /// The selected or built download URL.
+    #[schema(required = true)]
+    pub download_url: Option<String>,
+    /// Name the download gets.
+    #[schema(required = true)]
+    pub file_name: Option<String>,
+    /// The published hash, lowercase hex.
+    #[schema(required = true)]
+    pub hash: Option<String>,
+}
+
+/// A download of a version.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Download {
+    /// The system it is for; empty for all.
+    pub os: String,
+    /// Where to download it.
+    pub url: Option<String>,
+    /// Name the download gets.
+    pub file_name: Option<String>,
+    /// The published hash, when selected.
+    pub hash: Option<String>,
 }
 
 /// A successful check.
@@ -492,12 +614,8 @@ pub struct CheckReport {
 pub struct Found {
     /// The newest version.
     pub version: String,
-    /// Where to download it, when selected.
-    pub download_url: Option<String>,
-    /// Name the download gets.
-    pub file_name: Option<String>,
-    /// The published hash of the download, when selected.
-    pub hash: Option<String>,
+    /// Its files: one for every system, or one per operating system.
+    pub downloads: Vec<Download>,
 }
 
 impl CheckReport {
@@ -510,12 +628,20 @@ impl CheckReport {
         let version = self
             .version
             .ok_or_else(|| CheckError::Value("no version was selected".into()))?;
-        Ok(Found {
-            version,
-            download_url: self.download_url,
+        let one = Download {
+            os: String::new(),
+            url: self.download_url,
             file_name: self.file_name,
             hash: self.hash,
-        })
+        };
+        let systems = self.systems.into_iter().map(|system| Download {
+            os: system.os,
+            url: system.download_url,
+            file_name: system.file_name,
+            hash: system.hash,
+        });
+        let downloads = systems.chain([one]).filter(|d| d.url.is_some()).collect();
+        Ok(Found { version, downloads })
     }
 }
 
@@ -657,8 +783,14 @@ impl Fetcher {
         let mut values = Values::default();
         let selected =
             pick("version_selector", &config.version_selector, None, &first).and_then(|text| {
+                let version = match &config.version_pattern {
+                    Some(pattern) => {
+                        version_in(&text, pattern).map_err(|e| format!("version_pattern: {e}"))?
+                    }
+                    None => text,
+                };
                 values
-                    .set(VERSION, &text)
+                    .set(VERSION, &version)
                     .and_then(|()| values.fill(VERSION_TOKEN))
                     .map(Some)
                     .map_err(|e| format!("version_selector: {e}"))
@@ -708,40 +840,89 @@ impl Fetcher {
             report.version = Some(built);
         }
 
+        let Some(names) = &config.os_names else {
+            let all = self
+                .download(config, &strict, &values, version, &body, report)
+                .await;
+            report.download_url = all.url;
+            report.file_name = all.file_name;
+            report.hash = all.hash;
+            return Ok(());
+        };
+        for (os, name) in names.named() {
+            let values = values.with_os(name).map_err(|e| format!("os_names: {e}"))?;
+            let mut part = CheckReport::default();
+            let one = self
+                .download(config, &strict, &values, version, &body, &mut part)
+                .await;
+            let errors = part.errors.into_iter();
+            report
+                .errors
+                .extend(errors.map(|e| format!("{}: {e}", os_name(os))));
+            report.systems.push(SystemDownload {
+                os: os_name(os).to_owned(),
+                download_url: one.url,
+                file_name: one.file_name,
+                hash: one.hash,
+            });
+        }
+        Ok(())
+    }
+
+    /// The download that `values` lead to; what is not found is added to the errors of
+    /// `report`.
+    async fn download(
+        &self,
+        config: &VersionCheckConfig,
+        strict: &NetClient,
+        values: &Values,
+        version: Option<&str>,
+        body: &Body,
+        report: &mut CheckReport,
+    ) -> Download {
+        let mut one = Download::default();
+        // The name was checked to be plain, like the version.
+        let os = values.fill(OS_TOKEN).ok();
+        let pick = |name: &str, text: &str| {
+            let text = os
+                .as_ref()
+                .map_or_else(|| text.to_owned(), |os| text.replace(OS_TOKEN, os));
+            pick(name, &text, version, body)
+        };
         let found = match (&config.download_url_selector, &config.download_url_template) {
-            (Some(text), _) => pick("download_url_selector", text, version, &body).map(Some),
+            (Some(text), _) => pick("download_url_selector", text).map(Some),
             (None, Some(template)) => values
                 .fill_url(template, self.plain_http)
                 .map(|url| Some(url.to_string()))
                 .map_err(|e| format!("download_url_template: {e}")),
             (None, None) => Ok(None),
         };
-        report.download_url = report.take(found);
-        let name = match (&config.file_name_template, &report.download_url) {
+        one.url = report.take(found);
+        let name = match (&config.file_name_template, &one.url) {
             (Some(template), _) => values
                 .fill_file_name(template)
                 .map(Some)
                 .map_err(|e| format!("file_name_template: {e}")),
             (None, url) => Ok(url.as_deref().map(file_name_of)),
         };
-        report.file_name = report.take(name);
+        one.file_name = report.take(name);
 
         let algo = config.hash_algo;
-        let hash = match (&config.hash_selector, &config.hash_file, &report.file_name) {
-            (Some(text), ..) => pick("hash_selector", text, version, &body).and_then(|text| {
+        let hash = match (&config.hash_selector, &config.hash_file, &one.file_name) {
+            (Some(text), ..) => pick("hash_selector", text).and_then(|text| {
                 digest(&text, algo)
                     .map(Some)
                     .ok_or_else(|| format!("hash_selector: not a {} digest", algo.name()))
             }),
             (None, Some(file), Some(name)) => self
-                .published(&strict, file, &values, name, algo)
+                .published(strict, file, values, name, algo)
                 .await
                 .map(Some)
                 .map_err(|e| format!("hash_file: {e}")),
             (None, ..) => Ok(None),
         };
-        report.hash = report.take(hash);
-        Ok(())
+        one.hash = report.take(hash);
+        one
     }
 
     /// The hash that the file of the vendor has for the download `name`.
@@ -760,17 +941,17 @@ impl Fetcher {
         published_digest(body.text(), name, algo)
     }
 
-    /// Download `found.download_url` into `store`, verify the published hash and return the
-    /// stored file's properties. The file is placed under `game_id`/`file_id`.
+    /// Fetch `download` into `store`, verify the published hash and return the stored file's
+    /// properties. The file is placed under `game_id`/`file_id`.
     pub async fn fetch(
         &self,
         setup: &CheckSetup,
-        found: &Found,
+        download: &Download,
         store: &FileStore,
         cap: u64,
         ids: (&str, &str),
     ) -> Result<super::files::Stored, CheckError> {
-        let (Some(url), Some(hash)) = (&found.download_url, &found.hash) else {
+        let (Some(url), Some(hash)) = (&download.url, &download.hash) else {
             return Err(CheckError::Value(
                 "the check selected no download URL or hash".into(),
             ));
@@ -904,12 +1085,17 @@ impl VersionCheckJob {
             format!("{} {} is available", game.name, found.version),
         )
         .link(format!("/games/{}", game.id));
-        if !row.auto_fetch
-            && let Some(url) = &found.download_url
-        {
-            note = note.body(format!(
-                "Get it from {url} and upload it as a version file."
-            ));
+        let urls: Vec<&str> = (found.downloads.iter())
+            .filter_map(|d| d.url.as_deref())
+            .collect();
+        if !row.auto_fetch && !urls.is_empty() {
+            note = note.body(match urls.as_slice() {
+                [url] => format!("Get it from {url} and upload it as a version file."),
+                several => format!(
+                    "Get the file for each system and upload it as a version file: {}",
+                    several.join(" , ")
+                ),
+            });
         }
         if let Err(error) = Notifier::new(self.db.clone(), Arc::clone(events))
             .notify(note)
@@ -919,38 +1105,64 @@ impl VersionCheckJob {
         }
     }
 
-    /// Download the artifact of `found` unless a file of that version exists; it becomes the
-    /// current file.
+    /// Download each artifact of `found` unless a file of that version exists for its system;
+    /// it becomes the current file. One system's failure does not keep the others back.
     async fn auto_fetch(
         &self,
         setup: &CheckSetup,
         found: &Found,
         game: &GameRow,
-    ) -> Result<bool, CheckError> {
+    ) -> Result<(), CheckError> {
+        if found.downloads.is_empty() {
+            return Err(CheckError::Value(
+                "the check selected no download URL or hash".into(),
+            ));
+        }
+        let mut outcome = Ok(());
+        for download in &found.downloads {
+            if let Err(error) = self.fetch_one(setup, &found.version, download, game).await {
+                outcome = Err(error);
+            }
+        }
+        outcome
+    }
+
+    async fn fetch_one(
+        &self,
+        setup: &CheckSetup,
+        version: &str,
+        download: &Download,
+        game: &GameRow,
+    ) -> Result<(), CheckError> {
         let files = SqlGameFileRepo::new(self.db.clone());
         let existing = files
             .list(&game.id)
             .await
             .map_err(|e| CheckError::Setup(e.to_string()))?;
-        if existing.iter().any(|f| f.version == found.version) {
-            return Ok(false);
+        let covers = |file: &GameFileRow| {
+            file.version == version
+                && (file.os.is_empty() || download.os.is_empty() || file.os == download.os)
+        };
+        if existing.iter().any(covers) {
+            return Ok(());
         }
         let file_id = new_id();
         let stored = self
             .fetcher
             .fetch(
                 setup,
-                found,
+                download,
                 &self.store,
                 self.max_upload(),
                 (&game.id, &file_id),
             )
             .await?;
-        let filename = clean_filename(found.file_name.as_deref().unwrap_or_default());
+        let filename = clean_filename(download.file_name.as_deref().unwrap_or_default());
         let row = GameFileRow {
             id: file_id.clone(),
             game_id: game.id.clone(),
-            version: found.version.clone(),
+            version: version.to_owned(),
+            os: download.os.clone(),
             format: FileFormat::from_filename(&filename).as_str().to_owned(),
             filename,
             size: i64::try_from(stored.size).unwrap_or(i64::MAX),
@@ -976,7 +1188,7 @@ impl VersionCheckJob {
             let _ = self.store.remove(&game.id, &file_id).await;
             return Err(CheckError::Setup(error.to_string()));
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Check one game; returns whether a new version was recorded.

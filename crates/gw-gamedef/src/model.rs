@@ -75,6 +75,34 @@ pub struct Definition {
     /// What backups include and how the game is quiesced for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<crate::backup::BackupSpec>,
+    /// Which folder of an archive of a manual game holds the server files; without it the
+    /// whole archive is installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_folder: Option<ArchiveFolder>,
+}
+
+/// A folder inside an archive per operating system. Its content goes into the install dir,
+/// what lies outside of it is not installed. The part `*` stands for the only folder at its
+/// place, for names that change with the version: `*/Linux`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ArchiveFolder {
+    /// The folder on Windows hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<String>,
+    /// The folder on Linux hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux: Option<String>,
+}
+
+impl ArchiveFolder {
+    /// The folder for hosts that run `os`.
+    pub fn for_os(&self, os: Os) -> Option<&str> {
+        match os {
+            Os::Windows => self.windows.as_deref(),
+            Os::Linux => self.linux.as_deref(),
+        }
+    }
 }
 
 /// Where and how a game loads mods.
@@ -133,6 +161,7 @@ impl Definition {
             requires: None,
             mods: None,
             backup: None,
+            archive_folder: None,
         }
     }
 

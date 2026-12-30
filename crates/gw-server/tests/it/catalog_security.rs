@@ -281,6 +281,8 @@ fn setup(url: &str, hosts: &[&str]) -> CheckSetup {
         config: VersionCheckConfig {
             url: url.to_owned(),
             version_selector: ".".to_owned(),
+            version_pattern: None,
+            os_names: None,
             download_url_selector: None,
             hash_selector: None,
             hash_algo: gw_server::catalog::manual::files::HashAlgo::Sha256,

@@ -15,6 +15,7 @@ import {
 	FileInput,
 	IconButton,
 	ProgressBar,
+	Select,
 	Skeleton,
 	Switch,
 	Text,
@@ -23,13 +24,16 @@ import {
 } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
-import { type GameFile, gamesApi } from "./api";
+import { type GameFile, gamesApi, type UploadInput } from "./api";
 import classes from "./Games.module.css";
 
 export interface VersionFilesDialogProps {
 	gameId: string;
 	trigger: ReactNode;
 }
+
+const ALL_HOSTS = "all";
+const OS_LABELS: Record<string, string> = { windows: "Windows", linux: "Linux" };
 
 function size(bytes: number): string {
 	if (bytes < 1024) {
@@ -88,6 +92,7 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 	const [editing, setEditing] = useState<GameFile | null>(null);
 	const [version, setVersion] = useState("");
 	const [notes, setNotes] = useState("");
+	const [os, setOs] = useState<UploadInput["os"]>("");
 	const [makeCurrent, setMakeCurrent] = useState(true);
 	const [file, setFile] = useState<File | null>(null);
 	const [progress, setProgress] = useState<number | null>(null);
@@ -107,7 +112,7 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 	};
 
 	const upload = useMutation({
-		mutationFn: (input: File) => gamesApi.upload(gameId, { version: version.trim(), notes, makeCurrent, file: input }, setProgress),
+		mutationFn: (input: File) => gamesApi.upload(gameId, { version: version.trim(), notes, os, makeCurrent, file: input }, setProgress),
 		onSuccess: (stored) => {
 			setUploaded(stored);
 			setUploadError(null);
@@ -182,7 +187,8 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 									cell: (entry) => (
 										<Stack gap="sm">
 											<span>
-												{entry.version} {entry.is_current ? <Badge tone="success">Current</Badge> : null}
+												{entry.version} {entry.is_current ? <Badge tone="success">Current</Badge> : null}{" "}
+												{entry.os ? <Badge>{OS_LABELS[entry.os] ?? entry.os}</Badge> : null}
 											</span>
 											{entry.notes ? (
 												<Text as="span" tone="muted" size="sm">
@@ -215,7 +221,7 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 											{entry.is_current ? null : (
 												<Button
 													intent="neutral"
-													aria-label={`Set ${entry.version} as current`}
+													aria-label={`Set ${entry.version}${entry.os ? ` for ${OS_LABELS[entry.os] ?? entry.os}` : ""} as current`}
 													pending={setCurrent.isPending && setCurrent.variables?.id === entry.id}
 													onClick={() => setCurrent.mutate(entry)}
 												>
@@ -267,6 +273,13 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 								label="File"
 								hint="A server archive (zip, tar.gz or tar.xz) or a single binary or jar"
 								onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+							/>
+							<Select
+								label="Hosts"
+								showLabel
+								value={os || ALL_HOSTS}
+								options={[{ value: ALL_HOSTS, label: "All" }, ...Object.entries(OS_LABELS).map(([value, label]) => ({ value, label }))]}
+								onValueChange={(value) => setOs(value === "windows" || value === "linux" ? value : "")}
 							/>
 							<Switch label="Make this the current file" checked={makeCurrent} onCheckedChange={setMakeCurrent} />
 							{progress !== null ? <ProgressBar label="Upload progress" value={Math.round(progress * 100)} max={100} /> : null}
