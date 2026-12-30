@@ -77,7 +77,15 @@ test.describe("games and profiles", () => {
 		world.route("GET", /^\/games\/[^/]+\/versions$/, () => ({ json: [] }));
 		world.route("GET", /^\/games\/[^/]+\/files$/, () => ({ json: [] }));
 		world.route("POST", /^\/games\/[^/]+\/version-check\/test$/, () => ({
-			json: { version: "2.4.1", download_url: "https://downloads.example.test/server-2.4.1.zip", hash: null, follow_url: null, errors: [] },
+			json: {
+				version: "2.4.1",
+				download_url: "https://downloads.example.test/server-2.4.1.zip",
+				file_name: null,
+				hash: null,
+				follow_url: null,
+				systems: [],
+				errors: [],
+			},
 		}));
 		await world.install();
 		await page.goto(`/games/${IDS.game}`);

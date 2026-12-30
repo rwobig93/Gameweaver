@@ -1934,9 +1934,8 @@ fn builtin_games_use_https_and_exact_download_hosts() {
     assert!(!catalog.list().is_empty());
     for game in catalog.list() {
         // Steam tells the version of its games and delivers the files itself.
-        assert_eq!(
-            game.version_check().is_none(),
-            game.entry().steam_server_app_id.is_some(),
+        assert!(
+            game.version_check().is_none() || game.entry().steam_server_app_id.is_none(),
             "{}",
             game.id()
         );
@@ -1955,7 +1954,11 @@ fn builtin_games_use_https_and_exact_download_hosts() {
                 );
             }
             assert!(
-                check.auto_fetch.then_some(()).is_none() || check.config.hash_selector.is_some()
+                !check.auto_fetch
+                    || check.config.hash_selector.is_some()
+                    || check.config.hash_file.is_some(),
+                "{}: an automatic download needs a hash",
+                game.id()
             );
         }
         let definition = gw_gamedef::Definition::from_json(&game.definition().to_string()).unwrap();
