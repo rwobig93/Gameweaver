@@ -235,6 +235,8 @@ Every job keeps `needs: []`. The merge request critical path is `test:rust`: the
 
 Reproduce locally with `just ci-ready --full --postgres`, a one-off check (see [testing.md](testing.md#check-readiness-before-pushing)), or on a host with `GW_TEST_PG_URL` set and `bash scripts/ci/test-rust.sh pipeline`.
 
+A release pipeline runs its release builds and its tests on the same Linux runners, so a test with a time limit can fail there under load; retry the job once the builds are done. `test:rust` does not wait for the builds, because that would add about 900 s to the pipeline.
+
 ## Rust test memory
 
 `just ci-ready --full` reproduces these limits locally as a one-off; the default `just ci-ready` is the fast pre-push check and runs without them (warm: 107 s for a small one-crate change, 225 s for a web-only change, 8 s without changes; a `gw-server` change exceeds 20 minutes even with warm dependencies; see [testing.md](testing.md#check-readiness-before-pushing)). It keeps one cargo target volume per toolchain, `gw-ci-ready-target-<channel>`, shared by every branch and worktree, prints `cargo cache: cold` with a hint when that volume has not yet seen a passing Rust run and ends with `ci-ready PASS (<s>s, cargo cache cold|warm)`.
