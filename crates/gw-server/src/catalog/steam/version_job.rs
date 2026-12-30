@@ -12,7 +12,8 @@ use gw_db::repo::games::{GameRepo, GameRow, GameVersionRow, SqlGameRepo};
 use gw_protocol::browser::{EventPayload, NotificationLevel};
 
 use super::SteamCatalog;
-use super::client::{SteamClient, SteamError};
+use super::branches::{BranchBuild, SteamBranches};
+use super::client::{AppInfo, SteamClient, SteamError};
 use crate::auth::{now, timestamp};
 use crate::catalog::games::GameUsages;
 use crate::catalog::source::{CheckFuture, GameSource, SourceError, VersionInfo, VersionSource};
@@ -71,30 +72,30 @@ impl SteamVersionSource {
 }
 
 impl SteamVersionSource {
-    /// The newest public build of the game's server app, with the failure kept typed.
-    pub async fn latest(&self, game: &GameRow) -> Result<Option<VersionInfo>, SteamError> {
-        let Some(app_id) = game.steam_server_app_id else {
-            return Ok(None);
-        };
-        Ok(self
-            .client
-            .app_info(app_id)
-            .await?
-            .filter(|info| !info.build_id.is_empty())
-            .map(|info| VersionInfo {
-                version: info.build_id.clone(),
-                build_id: info.build_id,
-                notes: String::new(),
-            }))
+    /// What Steam says about the game's server app, with the failure kept typed.
+    async fn info(&self, game: &GameRow) -> Result<Option<AppInfo>, SteamError> {
+        match game.steam_server_app_id {
+            Some(app_id) => self.client.app_info(app_id).await,
+            None => Ok(None),
+        }
+    }
+
+    /// The newest build of the default branch.
+    fn version(info: &AppInfo) -> Option<VersionInfo> {
+        (!info.build_id.is_empty()).then(|| VersionInfo {
+            version: info.build_id.clone(),
+            build_id: info.build_id.clone(),
+            notes: String::new(),
+        })
     }
 }
 
 impl VersionSource for SteamVersionSource {
     fn check<'a>(&'a self, game: &'a GameRow) -> CheckFuture<'a> {
         Box::pin(async move {
-            self.latest(game)
-                .await
-                .map_err(|e| SourceError::Check(e.to_string()))
+            let info = self.info(game).await;
+            let info = info.map_err(|e| SourceError::Check(e.to_string()))?;
+            Ok(info.as_ref().and_then(Self::version))
         })
     }
 }
@@ -115,6 +116,9 @@ pub enum CheckOutcome {
         /// The build now.
         to: String,
     },
+    /// The default branch is at the same build; other branches the servers use have a newer one,
+    /// and the owners were told.
+    BranchUpdated(Vec<BranchBuild>),
 }
 
 /// Counts of one version check run.
@@ -139,10 +143,48 @@ impl SteamCatalog {
             anyhow::bail!("not a Steam game");
         }
         let source = SteamVersionSource::new(Arc::clone(&self.client));
-        let Some(found) = source.latest(game).await? else {
+        let Some(info) = source.info(game).await? else {
             return Ok(CheckOutcome::NoBuild);
         };
         let at = timestamp(now());
+        let branches = SteamBranches::of(&self.db, game).await?;
+        let mut check = branches.check(&info, &at).await?;
+        // The first build is what the servers have or are about to get.
+        check.news.retain(|news| !news.from.is_empty());
+        for news in &check.news {
+            let what = format!(
+                "Build {} of {} on the Steam branch {} is available for your servers on {:?} hosts.",
+                news.to, game.name, news.branch, news.os
+            );
+            self.notify_owners(game, what, owners).await;
+        }
+        let public = self
+            .check_default(game, &info, at, branches.uses_default(), owners)
+            .await?;
+        if let Some(branch) = check.refused {
+            return Err(SteamError::Branch(branch).into());
+        }
+        Ok(match public {
+            CheckOutcome::NoBuild | CheckOutcome::Unchanged if !check.news.is_empty() => {
+                CheckOutcome::BranchUpdated(check.news)
+            }
+            public => public,
+        })
+    }
+
+    /// Record the build of the default branch. The owners hear of a new one when servers are
+    /// installed from it.
+    async fn check_default(
+        &self,
+        game: &GameRow,
+        info: &AppInfo,
+        at: String,
+        tell: bool,
+        owners: &[Arc<dyn ServerOwners>],
+    ) -> anyhow::Result<CheckOutcome> {
+        let Some(found) = SteamVersionSource::version(info) else {
+            return Ok(CheckOutcome::NoBuild);
+        };
         if found.version == game.latest_version {
             let (repo, id, stamp) = (SqlGameRepo::new(self.db.clone()), game.id.clone(), at);
             self.db
@@ -176,14 +218,20 @@ impl SteamCatalog {
         if game.latest_version.is_empty() {
             return Ok(CheckOutcome::First(found.version));
         }
-        self.notify_owners(game, &found.version, owners).await;
+        if tell {
+            let what = format!(
+                "Build {} of {} is available for your servers.",
+                found.version, game.name
+            );
+            self.notify_owners(game, what, owners).await;
+        }
         Ok(CheckOutcome::Updated {
             from: game.latest_version.clone(),
             to: found.version,
         })
     }
 
-    async fn notify_owners(&self, game: &GameRow, build: &str, sources: &[Arc<dyn ServerOwners>]) {
+    async fn notify_owners(&self, game: &GameRow, what: String, sources: &[Arc<dyn ServerOwners>]) {
         let mut owners = BTreeSet::new();
         for source in sources {
             match source.owners_of_game(&game.id).await {
@@ -198,10 +246,7 @@ impl SteamCatalog {
                 NotificationLevel::Info,
                 format!("Update available: {}", game.name),
             )
-            .body(format!(
-                "Build {build} of {} is available for your servers.",
-                game.name
-            ))
+            .body(what.clone())
             .link("/games");
             if let Err(error) = notifier.notify(note).await {
                 tracing::warn!(%error, "cannot notify a server owner");
@@ -228,7 +273,9 @@ impl SteamCatalog {
             }
             report.checked += 1;
             match self.check_game(&game, owners).await {
-                Ok(CheckOutcome::Updated { .. }) => report.updated += 1,
+                Ok(CheckOutcome::Updated { .. } | CheckOutcome::BranchUpdated(_)) => {
+                    report.updated += 1;
+                }
                 Ok(_) => {}
                 Err(error) => {
                     if matches!(

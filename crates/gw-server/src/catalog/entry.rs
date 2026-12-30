@@ -111,6 +111,12 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // A Steam branch. The server names it with an install; no definition on a host has it.
+    Feature {
+        used: Used::Definition(|definition| definition.steam_branch.is_some()),
+        server: "0.3.0",
+        woven: BASE_WOVEN_VERSION,
+    },
     // A step that starts in a folder of its own.
     Feature {
         used: Used::Definition(|definition| {
@@ -735,6 +741,9 @@ impl Entry {
                          variable uses it"
                     ));
                 }
+            }
+            if definition.steam_branch.is_some() && self.source() == GameSource::Manual {
+                problems.push("definition: steam_branch: only for Steam games".to_owned());
             }
             let token = definition.values.get(&Placeholder::GameToken);
             if definition.uses(Placeholder::GameToken)

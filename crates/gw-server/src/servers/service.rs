@@ -56,6 +56,7 @@ use crate::catalog::profiles::{
     authorize_overlay, stored_overlay,
 };
 use crate::catalog::source::{GameSource, VersionSources};
+use crate::catalog::steam::branches::SteamBranches;
 use crate::catalog::steam::version_job::{
     OwnersFuture, ServerOwnerSources, ServerOwners, SteamVersionSource,
 };
@@ -1161,15 +1162,18 @@ impl ServerService {
     }
 
     /// The version an update of `row` brings: that of the current file for the system of its
-    /// host, or the newest build of a Steam game. `None` while there is none.
+    /// host, or the newest build of a Steam game on the branch its host gets. `None` while there is none.
     pub async fn available_version(&self, row: &GameServerRow) -> Result<Option<String>, ApiError> {
         let game = self.game(&row.game_id).await?;
-        if !install_plan::is_manual(&game) {
-            return Ok(Some(game.latest_version).filter(|version| !version.is_empty()));
-        }
         let Some(os) = host_os(&self.host(&row.host_id).await?.os) else {
             return Ok(None);
         };
+        if !install_plan::is_manual(&game) {
+            let branches = SteamBranches::of(&self.db, &game).await;
+            let newest = branches.map_err(ApiError::internal)?;
+            let newest = newest.newest(os, &game.latest_version).await;
+            return newest.map_err(ApiError::internal);
+        }
         let files = SqlGameFileRepo::new(self.db.clone())
             .list(&game.id)
             .await

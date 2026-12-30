@@ -45,6 +45,7 @@ mod server_schedules_repo;
 mod sessions_repo;
 mod settings_repo;
 mod steam_accounts_repo;
+mod steam_branches_repo;
 mod steam_import_failures_repo;
 mod updates_repo;
 mod users_repo;

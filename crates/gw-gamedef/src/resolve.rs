@@ -310,6 +310,8 @@ pub struct Resolved {
     pub archive_folder: Option<ArchiveFolder>,
     /// The user profile of the game; never overridden.
     pub profile_folder: Option<PerSystem>,
+    /// Steam branch of the server files; never overridden.
+    pub steam_branch: Option<PerSystem>,
     /// What the game needs of the values of a server (game default only).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<Placeholder, ValueSpec>,
@@ -349,6 +351,8 @@ impl Resolved {
             backup: self.backup.clone(),
             archive_folder: self.archive_folder.clone(),
             profile_folder: self.profile_folder.clone(),
+            // The install names it, so hosts of every version take the definition.
+            steam_branch: None,
             values: self.values.clone(),
             variables: BTreeMap::new(),
         }
@@ -404,6 +408,7 @@ pub fn resolve(
         mods: game_default.mods.clone(),
         archive_folder: game_default.archive_folder.clone(),
         profile_folder: game_default.profile_folder.clone(),
+        steam_branch: game_default.steam_branch.clone(),
         values: game_default.values.clone(),
         variables: game_default
             .variables

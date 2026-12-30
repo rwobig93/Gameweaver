@@ -587,6 +587,45 @@ async fn a_server_installs_only_with_an_account_of_its_owner() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_install_names_the_steam_branch_and_later_the_way_back() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db.clone()).await;
+        let own = world.entities.server_own.clone();
+        let branch = async |text: &str, with: &str| {
+            let sql = |bind: &str, game: &str| {
+                format!(
+                    "UPDATE profiles SET definition_json = replace(definition_json, '{text}', '{with}') \
+                     WHERE {bind} <> '' AND id = (SELECT default_profile_id FROM games WHERE id = {game})"
+                )
+            };
+            woven_support::exec(&db, &sql("?1", "?2"), &sql("$1", "$2"), "x", GAME).await;
+            let command = install(&world, &own, CommandActor::System("test")).await;
+            let id = Uuid::parse_str(&command.id).unwrap();
+            let source = resolve_source(&service(&world), &world.entities.host_own, id)
+                .await
+                .unwrap();
+            assert!(source.definition.unwrap().get("steam_branch").is_none());
+            // A server has one open command at a time.
+            exec(
+                &db,
+                "DELETE FROM commands WHERE server_id = ?",
+                "DELETE FROM commands WHERE server_id = $1",
+                &own,
+            )
+            .await;
+            source.branch
+        };
+        let plain = r#""schema_version":1"#;
+        let evrima = r#""schema_version":1,"steam_branch":{"linux":"evrima","windows":"evrima"}"#;
+        assert_eq!(branch(plain, plain).await, None);
+        assert_eq!(branch(plain, evrima).await.as_deref(), Some("evrima"));
+        assert_eq!(branch(evrima, plain).await.as_deref(), Some("public"));
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_changed_process_reaches_a_server_unless_it_runs() {
     with_each_backend(|db, _| async move {
         let world = setup(db.clone()).await;

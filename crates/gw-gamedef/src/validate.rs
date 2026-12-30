@@ -471,6 +471,7 @@ pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErro
     check_mods(&mut c, def);
     check_archive_folder(&mut c, def);
     check_profile_folder(&mut c, def);
+    check_steam_branch(&mut c, def);
     check_values(&mut c, def);
     check_memory_defaults(&mut c, def);
     check_variables(&mut c, def);
@@ -1179,6 +1180,33 @@ fn check_archive_folder(c: &mut Collector, def: &Definition) {
         };
         if c.path(loc, &plain).is_some_and(|path| path != plain) {
             c.push(loc, IssueCode::InvalidPath, "use `/` between the parts");
+        }
+    }
+}
+
+/// As long as Woven takes in a command.
+const MAX_STEAM_BRANCH: usize = 64;
+
+/// A branch is one word of `SteamCMD`'s script, so it can neither end the line nor look like an
+/// option.
+fn check_steam_branch(c: &mut Collector, def: &Definition) {
+    for os in [Os::Windows, Os::Linux] {
+        let Some(branch) = def.steam_branch.as_ref().and_then(|b| b.for_os(os)) else {
+            continue;
+        };
+        let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_');
+        if branch.len() > MAX_STEAM_BRANCH
+            || !branch.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || !branch.bytes().all(plain)
+        {
+            c.push(
+                match os {
+                    Os::Windows => "steam_branch.windows",
+                    Os::Linux => "steam_branch.linux",
+                },
+                IssueCode::InvalidValue,
+                "1 to 64 letters, digits, dots, dashes or underscores, and a letter or digit first",
+            );
         }
     }
 }

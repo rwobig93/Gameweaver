@@ -87,6 +87,11 @@ pub struct Definition {
     /// the install dir.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_folder: Option<PerSystem>,
+    /// Public Steam branch that servers are installed from, for games whose dedicated server is
+    /// not on the default branch. The server names it with each install and update; a host never
+    /// sees it in its definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam_branch: Option<PerSystem>,
     /// What the game needs of the values of a server, by placeholder name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<Placeholder, ValueSpec>,
@@ -199,6 +204,7 @@ impl Definition {
             backup: None,
             archive_folder: None,
             profile_folder: None,
+            steam_branch: None,
             values: BTreeMap::new(),
             variables: BTreeMap::new(),
         }

@@ -489,6 +489,30 @@ fn a_profile_folder_stays_in_the_server_folder_and_needs_a_newer_woven() {
 }
 
 #[test]
+fn a_steam_branch_is_for_steam_games_and_works_with_every_woven() {
+    let catalog = |app: Option<i64>, branch: &str| {
+        Catalog::with(|e| {
+            e["definition"]["steam_branch"] = json!({"windows": branch});
+            if let Some(app) = app {
+                e["steam_server_app_id"] = json!(app);
+                e.as_object_mut().unwrap().remove("version_check");
+            }
+        })
+    };
+    assert_eq!(lowest_woven(&catalog(Some(412_680), "evrima")), "0.1.0");
+    assert_finding(
+        &catalog(Some(412_680), "a b").findings(),
+        ENTRY,
+        "steam_branch.windows",
+    );
+    assert_finding(
+        &catalog(None, "evrima").findings(),
+        ENTRY,
+        "only for Steam games",
+    );
+}
+
+#[test]
 fn another_stop_signal_needs_a_newer_woven() {
     let catalog = |signal: &str| {
         Catalog::with(|e| {

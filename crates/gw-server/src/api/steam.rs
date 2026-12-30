@@ -18,6 +18,7 @@ use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::catalog::source::GameSource;
 use crate::catalog::steam::SteamCatalog;
+use crate::catalog::steam::client::SteamError;
 use crate::catalog::steam::sync_job::JOB_NAME;
 use crate::catalog::steam::version_job::{CheckOutcome, ServerOwnerSources};
 use crate::client_ip::ClientIp;
@@ -158,6 +159,13 @@ async fn check(
         .await
         .map_err(|error| {
             tracing::warn!(%error, "Steam version check failed");
+            if let Some(SteamError::Branch(_)) = error.downcast_ref() {
+                return ApiError::Coded {
+                    status: StatusCode::CONFLICT,
+                    code: "steam_branch_unavailable",
+                    message: error.to_string(),
+                };
+            }
             ApiError::Coded {
                 status: StatusCode::BAD_GATEWAY,
                 code: "steam_unavailable",
@@ -167,6 +175,8 @@ async fn check(
     let (name, latest) = match outcome {
         CheckOutcome::NoBuild => ("no_build", game.latest_version),
         CheckOutcome::Unchanged => ("unchanged", game.latest_version),
+        // The version of the game is that of the default branch.
+        CheckOutcome::BranchUpdated(_) => ("updated", game.latest_version),
         CheckOutcome::First(to) => ("first", to),
         CheckOutcome::Updated { to, .. } => ("updated", to),
     };

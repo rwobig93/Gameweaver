@@ -6,6 +6,7 @@
 //! public build id of games that have servers. Everything goes through one shared, paced
 //! [`client::SteamClient`].
 
+pub mod branches;
 pub mod client;
 pub mod failures;
 pub mod matcher;

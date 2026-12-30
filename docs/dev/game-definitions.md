@@ -33,6 +33,7 @@ A definition has:
 - `mods` - optional mod support (`ModSpec`): `mod_dir` is the key of the `mod_path_root` resource that holds mods, `workshop_app_id` the Steam app whose workshop items the game loads, and `file_layout` is `folder` (one folder per mod, the default) or `flat` (files straight into the directory). Without it the game has no mod management. Overlays cannot change it.
 - `archive_folder` - optional folder of the server files inside an archive, see [Folder inside the archive](#folder-inside-the-archive). Overlays cannot change it.
 - `profile_folder` - optional folder for the user profile of the game, see [User profile of the game](#user-profile-of-the-game). Overlays cannot change it.
+- `steam_branch` - optional Steam branch per operating system, see [Steam branch](#steam-branch). Overlays cannot change it.
 - `values` - optional map of the values the game cannot start without, see [Values the game needs](#values-the-game-needs). Overlays cannot change it.
 - `backup` - optional backup spec (`BackupSpec`, `src/backup.rs`): `include` lists resource keys (at most 64; empty means every save, backup-path and config resource), `exclude_globs` lists paths to leave out (at most 64 patterns of 256 bytes; `*` and `?` stay in one segment, `**` spans segments) and `quiesce` holds console commands sent `before` and `after` the archive (at most 16 of 1024 bytes each, `wait_secs` at most 300, `via` is `console` or `rcon`).
 
@@ -53,7 +54,7 @@ Overlays (`ProfileOverlay`) can:
 - Override `readiness.stall_timeout_secs` and replace `readiness.checks`.
 - Replace the paths of a resource, the program, arguments and environment of a step, `stop`, `query` and `backup`, and add or remove launch steps.
 
-Overlays cannot change ports, `requires`, `mods`, `archive_folder`, `profile_folder` or `values`. Of `variables` they set the value, not the declaration. Resolution never fails: a patch that points at something a lower layer no longer has is skipped and reported in `Resolved::warnings`, so editing a game default cannot stop servers from starting. The profile page and the configuration tab of a server list these warnings.
+Overlays cannot change ports, `requires`, `mods`, `archive_folder`, `profile_folder`, `steam_branch` or `values`. Of `variables` they set the value, not the declaration. Resolution never fails: a patch that points at something a lower layer no longer has is skipped and reported in `Resolved::warnings`, so editing a game default cannot stop servers from starting. The profile page and the configuration tab of a server list these warnings.
 
 ### Who may write a patch
 
@@ -291,6 +292,17 @@ Woven checks before an install that the configured `dotnet` exists (`dotnet_miss
 - Windows answers a game that asks for a folder (`SHGetKnownFolderPath`) from the environment for `AppData\Local`, `AppData\Roaming` and `Documents` only. `AppData\LocalLow` and the profile itself stay those of the account. Java takes `user.home` from there, so a Java game needs an option of its own for its folder. Try a game before you rely on the folder
 - Declare the saves as resources below the folder. Nothing moves files that are elsewhere: an entry that sets or changes the folder raises `paths_revision`, and the catalog update waits until somebody accepts it
 - It counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0
+
+## Steam branch
+
+`steam_branch` names the branch that SteamCMD installs a dedicated server from, per operating system, for games whose server is not on the default branch: `"steam_branch": { "windows": "evrima", "linux": "evrima" }`.
+
+- A name has 1 to 64 letters, digits, dots, dashes or underscores and begins with a letter or digit. Only a branch that everybody can install works; there is no field for a password
+- It is for Steam games. A catalog entry of a manual game with it is refused
+- The server names the branch of the host's system with each install and update (`SteamSource.branch`) and leaves it out of the definition a host gets. So it works with every Woven, does not count for `definition_hash` and changes nothing at a start
+- `steam.version_check` reads the builds of the branches in use into `game_steam_branches`. `available_version` of a server is the build of the branch its host gets; `latest_version` of the game stays that of the default branch. A branch that Steam does not list, or that has a password, fails the check of the game (`steam_branch_unavailable`)
+- SteamCMD keeps a server on its branch until it is told another one. When an entry takes `steam_branch` away, the server therefore names the default branch, `public`, for every system that had one
+- Installed servers move to another branch with their next update. The game may not read the saves of a newer branch, so say in `changes` that the branch is another one
 
 ## Stop and readiness
 

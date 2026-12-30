@@ -44,6 +44,7 @@ pub mod server_schedules;
 pub mod sessions;
 pub mod settings;
 pub mod steam_accounts;
+pub mod steam_branches;
 pub mod steam_import_failures;
 pub mod updates;
 pub mod user_directory;

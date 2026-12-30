@@ -12,6 +12,8 @@ The disk needs free space for the game plus 10%, or 20 GB when the size is unkno
 
 On Linux, SteamCMD needs [32-bit libraries](#when-an-install-fails)
 
+Some games have their dedicated server on another branch of Steam than the usual one, such as `evrima` of The Isle. The profile of the game names it, and hosts install from it. When a profile changes the branch, installed servers move to it with their next update; make a backup first, because the game may not read its worlds after going back
+
 ## Use a Steam account
 
 Use a separate Steam account for game servers, not your own. Steam accounts are set up through the API, not the web page

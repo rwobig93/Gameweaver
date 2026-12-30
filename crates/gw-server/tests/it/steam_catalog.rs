@@ -48,6 +48,8 @@ const IMAGE: &str =
 struct Mock {
     hits: Arc<Mutex<HashMap<String, usize>>>,
     builds: Arc<Mutex<HashMap<i64, String>>>,
+    /// More branches of every app: their build and whether they have a password.
+    branches: Arc<Mutex<HashMap<String, (String, bool)>>>,
     throttle: Arc<AtomicUsize>,
     /// The store answers 500 while set.
     store_down: Arc<AtomicBool>,
@@ -156,9 +158,16 @@ async fn info(State(mock): State<Mock>, Path(id): Path<i64>) -> Response {
         .get(&id)
         .cloned()
         .unwrap_or_else(|| "111".to_owned());
+    let mut branches = json!({ "public": { "buildid": build, "timeupdated": "1" } });
+    for (name, (build, password)) in mock.branches.lock().unwrap().iter() {
+        branches[name] = json!({ "buildid": build });
+        if *password {
+            branches[name]["pwdrequired"] = json!("1");
+        }
+    }
     Json(json!({ "status": "success", "data": { id.to_string(): {
         "common": { "name": "Server", "oslist": "windows,linux", "parent": "4242" },
-        "depots": { "branches": { "public": { "buildid": build, "timeupdated": "1" } } },
+        "depots": { "branches": branches },
     }}}))
     .into_response()
 }
@@ -796,6 +805,131 @@ async fn the_version_check_skips_manual_games_and_notifies_on_a_new_build() {
             .await
             .unwrap();
         assert_eq!(again, CheckOutcome::Unchanged);
+    })
+    .await;
+}
+
+/// Gives `game` a default profile whose servers on Windows come from `branch`.
+async fn set_branch(db: &Db, game: &GameRow, branch: Option<&str>) {
+    use gw_db::repo::profiles::{KIND_DEFAULT, ProfileRow};
+
+    let mut definition = json!({ "schema_version": 1 });
+    if let Some(branch) = branch {
+        definition["steam_branch"] = json!({ "windows": branch });
+    }
+    let repo = SqlProfileRepo::new(db.clone());
+    let current = SqlGameRepo::new(db.clone()).get(&game.id).await.unwrap();
+    let row = ProfileRow {
+        id: current.default_profile_id.clone().unwrap_or_else(new_id),
+        game_id: game.id.clone(),
+        name: "Default".into(),
+        kind: KIND_DEFAULT.into(),
+        origin: "native".into(),
+        owner_id: None,
+        schema_version: 1,
+        definition_json: definition.to_string(),
+        version: 1,
+        review_required: false,
+        allow_auto_delete: false,
+        created_at: "2026-01-01T00:00:00.000Z".into(),
+        updated_at: "2026-01-01T00:00:00.000Z".into(),
+    };
+    db.tx(move |tx| {
+        Box::pin(async move {
+            if current.default_profile_id.is_some() {
+                let version = repo.get_in(tx, &row.id).await?.version;
+                repo.update_in(tx, &row, version).await.map(drop)
+            } else {
+                repo.create_in(tx, &row).await
+            }
+        })
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_build_of_a_branch_is_what_its_servers_can_get() {
+    use gw_gamedef::Os;
+    use gw_server::catalog::steam::branches::SteamBranches;
+
+    with_each_backend(|db, _| async move {
+        let app = TestApp::new(db.clone());
+        let (owner, _) = app.user("owner", false).await;
+        let mock = Mock::default();
+        let set = |branch: &str, build: &str, password: bool| {
+            let mut branches = mock.branches.lock().unwrap();
+            branches.insert(branch.to_owned(), (build.to_owned(), password));
+        };
+        set("evrima", "500", false);
+        let steam = catalog(&db, &mock).await;
+        let game = game("steam", Some(80), "111");
+        add(&db, &game).await;
+        set_branch(&db, &game, Some("evrima")).await;
+        let games = SqlGameRepo::new(db.clone());
+        let owners: Vec<Arc<dyn ServerOwners>> = vec![Arc::new(Owners(vec![owner.id.clone()]))];
+        let check = async || {
+            let game = games.get(&game.id).await.unwrap();
+            steam.check_game(&game, &owners).await
+        };
+        let newest = async |os: Os| {
+            let game = games.get(&game.id).await.unwrap();
+            let branches = SteamBranches::of(&db, &game).await.unwrap();
+            branches.newest(os, &game.latest_version).await.unwrap()
+        };
+        let notes = async || {
+            let notes = SqlNotificationRepo::new(db.clone());
+            let notes = notes.list_for_user(&owner.id, false, None, 10).await;
+            let mut bodies: Vec<String> = notes.unwrap().into_iter().map(|n| n.body).collect();
+            bodies.sort();
+            bodies
+        };
+
+        assert_eq!(newest(Os::Windows).await, None, "no check found it yet");
+        assert_eq!(check().await.unwrap(), CheckOutcome::Unchanged);
+        assert_eq!(newest(Os::Windows).await.as_deref(), Some("500"));
+        assert_eq!(newest(Os::Linux).await.as_deref(), Some("111"));
+        assert_eq!(notes().await, Vec::<String>::new());
+
+        set("evrima", "501", false);
+        assert!(matches!(
+            check().await.unwrap(),
+            CheckOutcome::BranchUpdated(_)
+        ));
+        assert_eq!(newest(Os::Windows).await.as_deref(), Some("501"));
+        assert_eq!(games.get(&game.id).await.unwrap().latest_version, "111");
+        assert_eq!(notes().await.len(), 1);
+        assert!(
+            notes().await[0].contains("branch evrima"),
+            "{:?}",
+            notes().await
+        );
+
+        // Nobody can install a branch with a password, and one that is gone has no build.
+        for branch in ["closed", "gone"] {
+            set("closed", "9", true);
+            set_branch(&db, &game, Some(branch)).await;
+            let error = check().await.unwrap_err();
+            assert!(
+                matches!(error.downcast_ref(), Some(SteamError::Branch(b)) if b == branch),
+                "{error}"
+            );
+            assert_eq!(newest(Os::Windows).await, None);
+        }
+
+        // Only a system that ever had a branch has to be told to leave it.
+        let install = async |os: Os| {
+            let game = games.get(&game.id).await.unwrap();
+            let branches = SteamBranches::of(&db, &game).await.unwrap();
+            branches.for_install(os).await.unwrap()
+        };
+        set_branch(&db, &game, Some("evrima")).await;
+        assert_eq!(install(Os::Windows).await.as_deref(), Some("evrima"));
+        assert_eq!(install(Os::Linux).await, None);
+        set_branch(&db, &game, None).await;
+        assert_eq!(install(Os::Windows).await.as_deref(), Some("public"));
+        assert_eq!(install(Os::Linux).await, None);
+        assert_eq!(newest(Os::Windows).await.as_deref(), Some("111"));
     })
     .await;
 }

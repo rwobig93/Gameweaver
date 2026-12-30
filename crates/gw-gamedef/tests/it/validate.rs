@@ -970,6 +970,43 @@ fn a_profile_folder_stays_in_the_install_dir_and_owns_its_variables() {
 }
 
 #[test]
+fn a_steam_branch_is_one_plain_word_and_stays_on_the_server() {
+    let json = |branch: &str| {
+        serde_json::json!({ "schema_version": 1, "steam_branch": { "linux": branch } }).to_string()
+    };
+    for good in ["evrima", "linux_test", "v1.4-beta", "public"] {
+        assert_valid(&json(good));
+    }
+    let long = "b".repeat(65);
+    for bad in [
+        "",
+        "a b",
+        "a\nquit",
+        "-betapassword",
+        "a\"b",
+        "a;b",
+        "+quit",
+        ".x",
+        "\u{e9}",
+        &long,
+    ] {
+        assert_eq!(
+            codes(&json(bad)),
+            [("steam_branch.linux".to_owned(), IssueCode::InvalidValue)],
+            "{bad:?}"
+        );
+    }
+    let definition = Definition::from_json(&json("evrima")).expect("parses");
+    let overlay = ProfileOverlay::from_json(r#"{ "schema_version": 1 }"#).expect("parses");
+    let resolved = gw_gamedef::resolve(&definition, None, &overlay);
+    assert_eq!(resolved.steam_branch, definition.steam_branch);
+    // A host of any version takes the definition: it never sees the branch in it.
+    assert_eq!(resolved.to_definition().steam_branch, None);
+    let patch = r#"{ "schema_version": 1, "steam_branch": { "linux": "x" } }"#;
+    assert!(ProfileOverlay::from_json(patch).is_err());
+}
+
+#[test]
 fn a_token_comes_with_a_help_text_and_an_official_page() {
     let check = |spec: serde_json::Value| {
         let json = serde_json::json!({

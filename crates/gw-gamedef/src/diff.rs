@@ -171,6 +171,14 @@ pub fn overlay_between(base: &Definition, target: &Definition) -> Kept {
             "the profile folder of the game applies",
         ));
     }
+    if base.steam_branch.clone().unwrap_or_default()
+        != target.steam_branch.clone().unwrap_or_default()
+    {
+        lost.push(Difference::new(
+            "steam_branch",
+            "the Steam branch of the game applies",
+        ));
+    }
     if base.values != target.values {
         lost.push(Difference::new("values", "the values the game needs apply"));
     }

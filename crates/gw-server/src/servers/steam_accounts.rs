@@ -39,6 +39,7 @@ use super::ServerService;
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent, AuditOutcome};
 use crate::auth::{now, timestamp};
+use crate::catalog::steam::branches::SteamBranches;
 use crate::crypto::SecretBinding;
 use crate::error::ApiError;
 use crate::rbac::manage::audit_actor;
@@ -696,6 +697,10 @@ pub async fn resolve_source(
             login
         }
     };
+    let os = service.os_of(&server.host_id).await?;
+    let branches = SteamBranches::of(&service.db, &game).await;
+    let branch = branches.map_err(ApiError::internal)?.for_install(os).await;
+    let branch = branch.map_err(ApiError::internal)?;
     // Without a definition the host keeps the one it has.
     let definition = match service.host_state(&server).await {
         Ok(state) if !state.effective.issues.is_empty() => None,
@@ -712,7 +717,7 @@ pub async fn resolve_source(
                 service.repo().clone(),
                 server.id.clone(),
                 command_id.to_string(),
-                state.to_send(&server, service.os_of(&server.host_id).await?),
+                state.to_send(&server, os),
             );
             service
                 .db
@@ -731,7 +736,7 @@ pub async fn resolve_source(
     Ok(SteamSource {
         app_id,
         login,
-        branch: None,
+        branch,
         definition,
         size_estimate_bytes: None,
     })

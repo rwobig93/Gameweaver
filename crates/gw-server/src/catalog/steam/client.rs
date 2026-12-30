@@ -5,7 +5,7 @@
 //! steps of 60 seconds up to 300 seconds and retries a few times. Responses are parsed into
 //! small typed structures; text from Steam is cleaned and clipped before it is used.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use gw_common::net::{
@@ -37,6 +37,10 @@ const MAX_LIST_ENTRIES: usize = 16;
 const MAX_LIST_ENTRY: usize = 100;
 const MAX_URL: usize = 512;
 const MAX_BUILD_ID: usize = 20;
+/// Most branches read of one app; the largest games have a few hundred.
+const MAX_BRANCHES: usize = 2000;
+/// Name Steam gives the branch an app is installed from when nobody names one.
+pub const DEFAULT_BRANCH: &str = "public";
 /// Most apps [`SteamClient::store_images`] asks for in one request.
 pub const IMAGE_BATCH: usize = 50;
 /// Where the store image paths of an app live.
@@ -55,6 +59,9 @@ pub enum SteamError {
     /// Steam kept answering 429 after every pause.
     #[error("Steam kept rate limiting the requests")]
     RateLimited,
+    /// The branch of the game's profile is not one that everybody can install.
+    #[error("Steam lists no branch `{0}` that everybody can install")]
+    Branch(String),
     /// The answer is not what the endpoint documents.
     #[error("unexpected Steam response: {0}")]
     Unexpected(String),
@@ -111,6 +118,15 @@ pub struct StoreImages {
     pub hero: Option<String>,
 }
 
+/// One branch of an app.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SteamBranch {
+    /// Its newest build; empty when none is listed.
+    pub build_id: String,
+    /// Only people with the password can install it.
+    pub password: bool,
+}
+
 /// What the app info mirror says about an app.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AppInfo {
@@ -118,6 +134,8 @@ pub struct AppInfo {
     pub name: String,
     /// Build id of the public branch; empty when none is listed.
     pub build_id: String,
+    /// Every branch the mirror lists, by name.
+    pub branches: BTreeMap<String, SteamBranch>,
     /// App id of the base game named in `common.parent`; many server apps carry none.
     pub parent: Option<i64>,
 }
@@ -447,15 +465,27 @@ fn parse_app_info(body: &[u8], app_id: i64) -> Result<Option<AppInfo>, SteamErro
             .and_then(Value::as_str)
             .unwrap_or_default()
     };
-    let build_id = text(&["depots", "branches", "public", "buildid"]);
-    if !build_id.is_empty()
-        && (build_id.len() > MAX_BUILD_ID || !build_id.bytes().all(|b| b.is_ascii_digit()))
-    {
+    let is_build = |id: &str| id.len() <= MAX_BUILD_ID && id.bytes().all(|b| b.is_ascii_digit());
+    let build_id = text(&["depots", "branches", DEFAULT_BRANCH, "buildid"]);
+    if !is_build(build_id) {
         return Err(unexpected("the build id is not a number"));
     }
+    let listed = app.pointer("/depots/branches").and_then(Value::as_object);
+    let branches = listed
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, branch)| {
+            let field = |key: &str| branch.get(key).and_then(Value::as_str).unwrap_or_default();
+            let build_id = Some(field("buildid")).filter(|id| is_build(id))?.to_owned();
+            let password = !matches!(field("pwdrequired"), "" | "0");
+            Some((name.clone(), SteamBranch { build_id, password }))
+        })
+        .take(MAX_BRANCHES)
+        .collect();
     Ok(Some(AppInfo {
         name: clean_text(text(&["common", "name"]), MAX_APP_NAME, false),
         build_id: build_id.to_owned(),
+        branches,
         parent: text(&["common", "parent"])
             .parse::<i64>()
             .ok()
@@ -588,6 +618,17 @@ mod tests {
         let info = parse_app_info(body, 7).ok().flatten().unwrap_or_default();
         assert_eq!(info.build_id, "4711");
         assert_eq!(info.parent, None);
+        let branches = br#"{"status":"success","data":{"7":{"depots":{"branches":{
+            "public":{"buildid":"1"},"evrima":{"buildid":"22","timeupdated":"1"},
+            "closed":{"buildid":"3","pwdrequired":"1"},"odd":{"buildid":"x"},"none":4}}}}}"#;
+        let info = parse_app_info(branches, 7)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let branch = |name: &str| info.branches.get(name).map(|b| (&*b.build_id, b.password));
+        assert_eq!(branch("evrima"), Some(("22", false)));
+        assert_eq!(branch("closed"), Some(("3", true)));
+        assert_eq!((branch("odd"), branch("none")), (None, Some(("", false))));
         let child =
             br#"{"status":"success","data":{"7":{"common":{"type":"Tool","parent":"42"}}}}"#;
         let child = parse_app_info(child, 7).ok().flatten().unwrap_or_default();

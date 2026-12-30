@@ -60,6 +60,7 @@ fn default_definition() -> Value {
         "stop": { "method": "signal", "signal": "sigint", "graceful_timeout_secs": 60 },
         "archive_folder": { "linux": "*/Linux" },
         "profile_folder": { "windows": "profile", "linux": "profile" },
+        "steam_branch": { "linux": "linux_test" },
         "values": { "password": { "required": true, "generate": true } },
         "variables": { "mode": { "label": "Mode", "default": "pve" } },
         "ports": { "ports": [{ "role": "game", "protocol": "udp" }] }
@@ -265,7 +266,13 @@ async fn export_then_import_round_trips_to_an_equal_definition() {
 
         // Nothing of a definition gets lost: every part of it is written into both documents.
         let full = normalized(&default_definition());
-        for part in ["archive_folder", "profile_folder", "values", "variables"] {
+        for part in [
+            "archive_folder",
+            "profile_folder",
+            "steam_branch",
+            "values",
+            "variables",
+        ] {
             assert!(full[part].is_object(), "{part}");
         }
 
