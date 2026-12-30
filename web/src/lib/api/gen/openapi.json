@@ -19892,7 +19892,7 @@
 						"items": {
 							"type": "string"
 						},
-						"description": "Where the game keeps its files somewhere else from now on; the files of existing servers\nare not moved."
+						"description": "Where the game looks for its files somewhere else from now on, or that it comes from another\nSteam branch. The files of existing servers are not moved."
 					},
 					"profiles_changed": {
 						"type": "integer",
@@ -21221,7 +21221,7 @@
 					},
 					"update_needed": {
 						"type": "boolean",
-						"description": "The profile changed a part of the definition that this host gets with an install or update\nonly, so the server still runs with its previous profile as a whole. Update the server to\napply it."
+						"description": "The host does not get the current profile with a start, so the server still runs with its\nprevious one as a whole. Update the server to apply it. An update that is refused with\n`woven_too_old` waits for an update of the host's Woven."
 					},
 					"warnings": {
 						"type": "array",

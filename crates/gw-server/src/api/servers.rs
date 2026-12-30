@@ -1302,9 +1302,9 @@ pub struct EffectiveConfigView {
     /// Config items that stand in each other's way, so the next config apply may refuse one of
     /// them. Unlike an issue they stop nothing.
     warnings: Vec<IssueView>,
-    /// The profile changed a part of the definition that this host gets with an install or update
-    /// only, so the server still runs with its previous profile as a whole. Update the server to
-    /// apply it.
+    /// The host does not get the current profile with a start, so the server still runs with its
+    /// previous one as a whole. Update the server to apply it. An update that is refused with
+    /// `woven_too_old` waits for an update of the host's Woven.
     update_needed: bool,
     /// The profile changed how the server starts, and the next start applies it.
     applies_at_start: bool,
@@ -1335,7 +1335,7 @@ async fn effective_config(
     let servers = state.servers()?;
     let row = servers.authorized(&authz, &id, VIEW).await?;
     let state = servers.host_state(&row).await?;
-    let behind = ServerService::has_files(&row) && state.update_needed();
+    let behind = ServerService::has_files(&row) && state.is_held();
     let at_start = state.applies_at_start();
     let (update_needed, applies_at_start) = (behind && !at_start, behind && at_start);
     let effective = state.effective;

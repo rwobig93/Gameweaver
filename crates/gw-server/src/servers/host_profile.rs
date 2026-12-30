@@ -19,6 +19,10 @@
 //! values together with every start instead, and applies all of them or none. There the current
 //! profile waits for the next start only, and it does not matter what the host holds.
 //!
+//! A profile that needs a newer Woven than the host has does not reach that host at all, not even
+//! when only configuration files changed: the host keeps its whole old profile until it was
+//! updated. Without an old one the start is refused.
+//!
 //! The hash of the patches says nothing about a change of the game default, which a catalog
 //! update makes. So the server also remembers a hash of how the whole definition starts, stops
 //! and checks the game ([`definition_hash`]). Once that is known, it and the paths decide.
@@ -252,11 +256,11 @@ pub(super) enum StartWith {
 
 /// Whether the Woven of `host` is older than `wanted`. A host that never connected has no
 /// version to compare.
-fn is_older(host: &HostRow, wanted: &semver::Version) -> bool {
+pub(super) fn is_older(host: &HostRow, wanted: &semver::Version) -> bool {
     semver::Version::parse(&host.woven_version).is_ok_and(|own| !satisfies(&own, wanted))
 }
 
-fn woven_too_old(host: &HostRow, wanted: &semver::Version, what: &str) -> ApiError {
+pub(super) fn woven_too_old(host: &HostRow, wanted: &semver::Version, what: &str) -> ApiError {
     coded(
         StatusCode::CONFLICT,
         "woven_too_old",
@@ -320,9 +324,17 @@ pub struct HostState {
     pub archive_folder: String,
     /// The host has files of the server.
     pub has_files: bool,
+    /// The Woven version that the profile needs, when the host has an older one.
+    pub woven_wanted: Option<semver::Version>,
 }
 
 impl HostState {
+    /// Nothing of the current profile may be sent on its own: the host holds an older one, or its
+    /// Woven cannot run this one.
+    pub fn is_held(&self) -> bool {
+        self.update_needed() || self.woven_wanted.is_some()
+    }
+
     /// Whether the host holds an older profile: it waits for the next start when it takes the
     /// whole profile with one, else for an install or update.
     pub fn update_needed(&self) -> bool {
@@ -443,6 +455,7 @@ impl ServerService {
             starts_whole: takes_profiles && wanted.is_none(),
             archive_folder: archive_folder_on(&definition, manual, host_os(&host.os)),
             has_files: Self::has_files(row),
+            woven_wanted: wanted,
             game_default: layers.game_default.clone(),
             hash: layers.process_hash(&effective),
             definition: definition_hash(&effective.resolved),
@@ -661,13 +674,14 @@ impl ServerService {
 
     /// The configuration to send before a start, or `None` when the host keeps the whole old
     /// profile. A start is refused when it is not known which definition the host has, and when
-    /// the host never got a configuration and so has no old profile to start with.
+    /// the host never got a configuration and so has no old profile to start with. An older Woven
+    /// has to be updated first then.
     pub(super) async fn config_for_start(
         &self,
         row: &GameServerRow,
     ) -> Result<Option<EffectiveConfig>, ApiError> {
         let mut state = self.host_state(row).await?;
-        if !state.update_needed() {
+        if !state.is_held() {
             return Ok(Some(state.effective));
         }
         // The results may be stored and not looked at yet.
@@ -678,11 +692,22 @@ impl ServerService {
                 return Err(update_running());
             }
             state = self.host_state(row).await?;
-            if !state.update_needed() {
+            if !state.is_held() {
                 return Ok(Some(state.effective));
             }
         }
+        let too_old = async |state: &HostState| -> Result<(), ApiError> {
+            match &state.woven_wanted {
+                None => Ok(()),
+                Some(wanted) => Err(woven_too_old(
+                    &self.host(&row.host_id).await?,
+                    wanted,
+                    "the game",
+                )),
+            }
+        };
         if state.unknown() {
+            too_old(&state).await?;
             return Err(coded(
                 StatusCode::CONFLICT,
                 "profile_update_needed",
@@ -698,6 +723,7 @@ impl ServerService {
             state = self.host_state(row).await?;
         }
         if !state.host.host_configured {
+            too_old(&state).await?;
             return Err(coded(
                 StatusCode::CONFLICT,
                 "profile_update_needed",
@@ -707,8 +733,9 @@ impl ServerService {
         }
         tracing::info!(
             server = %row.id,
-            "the profile changed how the server starts; it runs with the previous profile until \
-             its next update"
+            woven_wanted = state.woven_wanted.as_ref().map(ToString::to_string),
+            "the host cannot take the changed profile yet; the server runs with the previous one \
+             until it, or an older Woven, is updated"
         );
         Ok(None)
     }

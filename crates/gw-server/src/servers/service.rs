@@ -1824,7 +1824,7 @@ impl ServerService {
             };
             let effective = layers.effective(&overlay);
             let state = self.host_state_of(next, &layers, effective).await?;
-            if state.update_needed() {
+            if state.is_held() {
                 return Ok(None);
             }
             self.config_command(CommandActor::of(authz), next, &state.effective, revision)

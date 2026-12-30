@@ -15,13 +15,46 @@ use std::sync::Arc;
 use gw_db::repo::game_servers::GameServerRow;
 use gw_protocol::command::CommandKind;
 use gw_protocol::launch::{LaunchValue, launch_values_hash};
+use semver::Version;
 use uuid::Uuid;
 
 use super::config::ConfigBuilder;
 use super::service::ServerService;
+use crate::catalog::collection::satisfies;
 use crate::error::ApiError;
 use crate::rbac::Authz;
 use crate::woven::commands::{CommandActor, NewCommand, PreparedCommand};
+
+/// The launch value that a Woven before [`TOKEN_WOVEN`] does not know. It drops the whole message
+/// with it, so the start behind it waits until the command expires.
+const GAME_TOKEN: &str = "game_token";
+const TOKEN_WOVEN: Version = Version::new(0, 3, 0);
+
+/// Whether a Woven of this version knows a token. One without a readable version does not.
+fn knows_token(woven_version: &str) -> bool {
+    Version::parse(woven_version).is_ok_and(|own| satisfies(&own, &TOKEN_WOVEN))
+}
+
+/// Takes the token out of `values` for a Woven that does not know it.
+fn drop_unknown(values: &mut Vec<LaunchValue>, woven_version: &str) {
+    if !knows_token(woven_version) {
+        values.retain(|value| value.name != GAME_TOKEN);
+    }
+}
+
+/// Takes the launch values out of `kind` that the connected Woven does not know. It can be older
+/// than the one the command was queued for.
+pub(crate) fn drop_unknown_values(kind: &mut CommandKind, woven_version: &str) {
+    match kind {
+        CommandKind::LaunchValuesSet { values, .. } => drop_unknown(values, woven_version),
+        CommandKind::ServerStart { profile, .. } | CommandKind::ServerRestart { profile, .. } => {
+            if let Some(profile) = profile {
+                drop_unknown(&mut profile.values, woven_version);
+            }
+        }
+        _ => {}
+    }
+}
 
 impl ServerService {
     fn launch_kind(row: &GameServerRow, values: Vec<LaunchValue>) -> Result<CommandKind, ApiError> {
@@ -31,14 +64,16 @@ impl ServerService {
         })
     }
 
-    /// The values `row` is launched with now.
+    /// The values `row` is launched with now, as far as the Woven of its host knows them.
     pub(super) async fn launch_values_of(
         &self,
         row: &GameServerRow,
     ) -> Result<Vec<LaunchValue>, ApiError> {
-        ConfigBuilder::new(Arc::clone(&self.secrets), 0)
+        let mut values = ConfigBuilder::new(Arc::clone(&self.secrets), 0)
             .launch_values(row)
-            .await
+            .await?;
+        drop_unknown(&mut values, &self.host(&row.host_id).await?.woven_version);
+        Ok(values)
     }
 
     async fn launch_kind_of(&self, row: &GameServerRow) -> Result<CommandKind, ApiError> {
@@ -62,9 +97,7 @@ impl ServerService {
     /// set it holds. It is derived from the passwords: compare it with
     /// [`gw_protocol::launch::hashes_match`], never log or store it.
     pub(super) async fn launch_hash(&self, row: &GameServerRow) -> Result<String, ApiError> {
-        let values = ConfigBuilder::new(Arc::clone(&self.secrets), 0)
-            .launch_values(row)
-            .await?;
+        let values = self.launch_values_of(row).await?;
         Ok(launch_values_hash(
             values
                 .iter()
@@ -91,7 +124,7 @@ impl ServerService {
             if self
                 .host_state(&fresh)
                 .await
-                .is_ok_and(|state| state.update_needed())
+                .is_ok_and(|state| state.is_held())
             {
                 return Ok(());
             }

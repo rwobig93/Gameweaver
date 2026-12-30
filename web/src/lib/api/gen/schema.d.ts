@@ -4364,8 +4364,8 @@ export interface components {
 			/** @description Differences that are lost. */
 			not_moved: components["schemas"]["NotMovedView"][];
 			/**
-			 * @description Where the game keeps its files somewhere else from now on; the files of existing servers
-			 *     are not moved.
+			 * @description Where the game looks for its files somewhere else from now on, or that it comes from another
+			 *     Steam branch. The files of existing servers are not moved.
 			 */
 			paths_changed: string[];
 			/**
@@ -5027,9 +5027,9 @@ export interface components {
 			/** @description The shared profile applied, if any. */
 			shared_profile_id: string | null;
 			/**
-			 * @description The profile changed a part of the definition that this host gets with an install or update
-			 *     only, so the server still runs with its previous profile as a whole. Update the server to
-			 *     apply it.
+			 * @description The host does not get the current profile with a start, so the server still runs with its
+			 *     previous one as a whole. Update the server to apply it. An update that is refused with
+			 *     `woven_too_old` waits for an update of the host's Woven.
 			 */
 			update_needed: boolean;
 			/**

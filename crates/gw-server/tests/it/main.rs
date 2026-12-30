@@ -72,6 +72,7 @@ mod notification_channels;
 mod notification_producers;
 mod notifications_api;
 mod oidc_api;
+mod older_woven;
 mod portable_api;
 mod profile_layers_api;
 mod profiles_api;

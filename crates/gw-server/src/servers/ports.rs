@@ -39,6 +39,7 @@ use uuid::Uuid;
 
 use super::create::{CreateContext, CreateEffect, HookError, HookFuture, ORDER_PORT_ALLOCATION};
 use super::events;
+use super::host_profile::woven_too_old;
 use super::service::{NO_DEFAULT_PROFILE, PatchOutcome, ServerService, scope_of};
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
@@ -1107,10 +1108,14 @@ impl ServerService {
         // that brings the whole profile brings the new ports too.
         if Self::has_files(row)
             && let Ok(state) = self.host_state(row).await
-            && state.update_needed()
+            && state.is_held()
             && state.host.host_configured
             && !(state.applies_at_start() && is_stopped(row))
         {
+            if let Some(wanted) = &state.woven_wanted {
+                let host = self.host(&row.host_id).await?;
+                return Err(woven_too_old(&host, wanted, "the game"));
+            }
             return Err(ApiError::Coded {
                 status: StatusCode::CONFLICT,
                 code: "profile_update_needed",

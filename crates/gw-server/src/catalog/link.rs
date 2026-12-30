@@ -153,8 +153,8 @@ pub struct Outcome {
     pub servers_with_new_issues: Vec<NewIssues>,
     /// Servers that need ports the entry adds and for which their host has none.
     pub missing_ports: Vec<MissingPorts>,
-    /// Where the game keeps files that are backed up, when the entry says something else from
-    /// now on. The files of existing servers are not moved.
+    /// Where the game looks for its files, and its Steam branch, when the entry says something else
+    /// from now on. The files of existing servers are not moved.
     pub paths_changed: Vec<String>,
     /// What no profile can keep, with what applies instead.
     pub not_moved: Vec<Difference>,

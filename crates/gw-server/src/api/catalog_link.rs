@@ -105,8 +105,8 @@ struct CatalogLinkView {
     servers_missing_ports: usize,
     /// Those of them the caller can see, at most 200.
     missing_ports: Vec<MissingPortsView>,
-    /// Where the game keeps its files somewhere else from now on; the files of existing servers
-    /// are not moved.
+    /// Where the game looks for its files somewhere else from now on, or that it comes from another
+    /// Steam branch. The files of existing servers are not moved.
     paths_changed: Vec<String>,
     /// Differences that are lost.
     not_moved: Vec<NotMovedView>,

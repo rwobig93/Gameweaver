@@ -86,6 +86,8 @@ On a host with an older Woven a start is not enough, and the server keeps starti
 
 If the update fails or is canceled, the server cannot be started (`profile_update_needed`). Choose **Update** again
 
+If the update is refused with `woven_too_old`, the game or your profile uses something that the Woven of the host does not know. Only an update of Woven helps. Until then the server starts with its previous settings, and changes of its settings, passwords and limits do not reach it either
+
 Changing a path does not move the files that are at the old one
 
 ## Import and export

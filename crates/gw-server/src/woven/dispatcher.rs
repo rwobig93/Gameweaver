@@ -34,6 +34,7 @@ use super::commands::{CommandService, after, at_text, lease, policy, stored_kind
 use super::hub::{Inbound, InboundKind, Outbound, SendError};
 use crate::auth::now;
 use crate::crypto::SecretBinding;
+use crate::servers::launch_values::drop_unknown_values;
 
 /// Queued commands read per host and query.
 const DISPATCH_BATCH: u32 = 64;
@@ -190,7 +191,7 @@ impl CommandService {
                 .await?;
             return Ok(Dispatched::Finished);
         }
-        let Some(kind) = self.resolve(row, kind).await? else {
+        let Some(mut kind) = self.resolve(row, kind).await? else {
             let missing = simple_finish(
                 states::FAILED,
                 "payload_unavailable",
@@ -200,6 +201,9 @@ impl CommandService {
                 .await?;
             return Ok(Dispatched::Finished);
         };
+        if let Some(presence) = self.hub.presence(&row.host_id) {
+            drop_unknown_values(&mut kind, &presence.hello.woven_version);
+        }
         // Both stamps are rounded the same way, so whole leases stay whole.
         let started = crate::auth::parse_timestamp(&stamp);
         let lease_secs = crate::auth::parse_timestamp(&lease_until)

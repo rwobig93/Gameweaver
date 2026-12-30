@@ -456,6 +456,10 @@ Woven stores the new definition together with the new files, once an install or 
 
 Options, `extra_args`, `primary`, new resources and the stall timeout also reach an older Woven with the definition only, but are not part of the hash: no configuration file belongs to them, so nothing is held back and they wait for the next install or update.
 
+#### A profile for a newer Woven
+
+An entry can raise its lowest Woven version, and a definition can use something the Woven of a host does not know (`entry::woven_for`). An update brings neither to such a host (409 `woven_too_old`), and a change of configuration files alone is no exception: nothing of the current profile is sent, `update_needed` is true and a start runs with what the host has. Only a server that was never configured, or one after a failed update, cannot start; the answer is 409 `woven_too_old` instead of `profile_update_needed`, also for a change of its ports.
+
 #### Another folder of the archive
 
 A definition that takes the files of a manual game from another folder (`archive_folder`) does not fit the files on the host, whatever its Woven can do. `game_servers` records the folder of the installed files, of the definition last sent and of the files kept for a rollback (`host_`, `sent_` and `previous_archive_folder`; empty is the whole archive).

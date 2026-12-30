@@ -179,7 +179,7 @@ async fn launch_values_appear_only_on_the_wire_to_the_host() {
             let world = setup(db.clone()).await;
             let (port, _handle) = serve(&world).await;
             let identity = Identity::enroll(&world, 43).await;
-            let mut woven = FakeWoven::connect(port, &identity, hello("0.1.0")).await;
+            let mut woven = FakeWoven::connect(port, &identity, hello("0.3.0")).await;
             let (status, created) = send(
                 &world,
                 Method::POST,

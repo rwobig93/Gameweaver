@@ -62,7 +62,8 @@ pub enum HeldReason {
     NewIssues,
     /// A server needs a port its host has none free for.
     MissingPorts,
-    /// The game keeps its files somewhere else, so somebody has to agree.
+    /// The game looks for its files somewhere else or comes from another Steam branch, so somebody
+    /// has to agree.
     PathsChanged,
     /// A rule of this server refuses the entry.
     Refused,
