@@ -559,11 +559,70 @@ fn fill(
     Ok((added, missing))
 }
 
-/// The ports a server gets because its game needs new ones.
+/// What the ports `server` has need for the transports `layout` gives their roles, where
+/// `before` gave them others: the allocations to give back, the ones to add, and the roles whose
+/// port another server holds for a new transport.
+fn respeak(
+    before: Option<&Layout>,
+    layout: &Layout,
+    server: &GameServerRow,
+    rows: &[PortAllocation],
+    taken: &mut Taken,
+    current: &BTreeMap<PortRole, u16>,
+) -> (Vec<PortAllocation>, Vec<PortAllocation>, Vec<PortRole>) {
+    let changed: BTreeMap<PortRole, u16> = current
+        .iter()
+        .filter(|(role, _)| {
+            let was = before.and_then(|b| b.member(**role)).map(|m| m.protocol);
+            layout
+                .member(**role)
+                .is_some_and(|m| Some(m.protocol) != was)
+        })
+        .map(|(role, port)| (*role, *port))
+        .collect();
+    let wanted = layout.rows(&server.host_id, &server.id, &changed);
+    let held: Vec<&PortAllocation> = rows.iter().filter(|r| r.server_id == server.id).collect();
+    let key = |row: &PortAllocation| {
+        Some((
+            u16::try_from(row.port).ok()?,
+            Transport::parse(&row.protocol)?,
+        ))
+    };
+    let released: Vec<PortAllocation> = held
+        .iter()
+        .filter(|row| changed.keys().any(|role| role_name(*role) == row.role))
+        .filter(|row| !wanted.contains(row))
+        .map(|row| (*row).clone())
+        .collect();
+    for at in released.iter().filter_map(key) {
+        taken.remove(&at);
+    }
+    let (mut added, mut missing) = (Vec::new(), Vec::new());
+    for row in wanted.into_iter().filter(|row| !held.contains(&row)) {
+        if key(&row).is_some_and(|at| taken.insert(at)) {
+            added.push(row);
+        } else {
+            missing.extend(changed.keys().find(|role| role_name(**role) == row.role));
+        }
+    }
+    missing.dedup();
+    (released, added, missing)
+}
+
+/// The ports a server gets because its game needs others.
 #[derive(Debug, Clone)]
 pub struct AddedPorts {
     server_id: String,
     ports: Ports,
+    released: Vec<PortAllocation>,
+    rows: Vec<PortAllocation>,
+}
+
+/// What is known about the ports of a host.
+#[derive(Debug)]
+struct HostPorts {
+    ranges: PortRanges,
+    taken: Taken,
     rows: Vec<PortAllocation>,
 }
 
@@ -571,7 +630,7 @@ pub struct AddedPorts {
 /// them in the same transaction.
 #[derive(Debug, Default)]
 pub struct PortFiller {
-    hosts: HashMap<String, (PortRanges, Taken)>,
+    hosts: HashMap<String, HostPorts>,
 }
 
 impl PortFiller {
@@ -588,13 +647,18 @@ impl PortFiller {
         let rows = SqlPortAllocationRepo::new(db.clone())
             .for_host_in(tx, host_id)
             .await?;
-        self.hosts
-            .insert(host_id.to_owned(), (ranges, taken_of(&rows, None)));
+        let host = HostPorts {
+            ranges,
+            taken: taken_of(&rows, None),
+            rows,
+        };
+        self.hosts.insert(host_id.to_owned(), host);
         Ok(())
     }
 
     /// The ports `server` gets when its definition changes from `before` to `after`, and the
-    /// names of the new roles that no port was found for.
+    /// names of the roles that no port was found for: new ones, and those that need another
+    /// transport on a port another server holds for it.
     pub fn fill(
         &mut self,
         server: &GameServerRow,
@@ -604,21 +668,37 @@ impl PortFiller {
         let Some(layout) = Layout::of(after)? else {
             return Ok((None, Vec::new()));
         };
-        let Some((ranges, taken)) = self.hosts.get_mut(&server.host_id) else {
+        let Some(host) = self.hosts.get_mut(&server.host_id) else {
             return Ok((None, Vec::new()));
         };
         let old = Layout::of(before).unwrap_or_default();
         let mut current = current_ports(server);
-        let (added, missing) = fill(old.as_ref(), &layout, ranges, taken, &current)?;
+        let (released, mut rows, mut missing) = respeak(
+            old.as_ref(),
+            &layout,
+            server,
+            &host.rows,
+            &mut host.taken,
+            &current,
+        );
+        let (added, lacking) = fill(
+            old.as_ref(),
+            &layout,
+            &host.ranges,
+            &mut host.taken,
+            &current,
+        )?;
+        missing.extend(lacking);
         let missing = missing.into_iter().map(role_name).collect();
-        if added.is_empty() {
+        rows.extend(layout.rows(&server.host_id, &server.id, &added));
+        if rows.is_empty() && released.is_empty() {
             return Ok((None, missing));
         }
-        let rows = layout.rows(&server.host_id, &server.id, &added);
         current.extend(added);
         let added = AddedPorts {
             server_id: server.id.clone(),
             ports: ports_of(&current),
+            released,
             rows,
         };
         Ok((Some(added), missing))
@@ -627,6 +707,9 @@ impl PortFiller {
     /// Store `added`. [`DbError::VersionConflict`] when another server got one of the ports.
     pub async fn store(tx: &mut Tx, db: &Db, added: &AddedPorts) -> Result<(), DbError> {
         let repo = SqlPortAllocationRepo::new(db.clone());
+        for row in &added.released {
+            repo.release_in(tx, row).await?;
+        }
         for row in &added.rows {
             if !repo.insert_in(tx, row).await? {
                 return Err(DbError::VersionConflict);

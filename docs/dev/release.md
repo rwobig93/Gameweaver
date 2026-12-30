@@ -36,6 +36,8 @@ Steps 4 and 5 are separate jobs, so a GitHub outage does not hold the GitLab rel
 
 `release:prepare` (`.gitlab/ci/release.yml`, stage `.pre`, `main` pushes only) runs `scripts/ci/release-prepare.sh`, which calls `scripts/ci/next-version.sh` and then `scripts/ci/release-notes.sh`. Both use [git-cliff](https://git-cliff.org) with `cliff.toml`; the version is pinned in `ci/tool-versions.env` and checked by the preflight (`git-cliff`). Nothing is committed back to `main`: the version comes from tags and commits, and `Cargo.toml` keeps `0.0.0`
 
+The job refuses a release whose built-in game catalog was not taken from a published one: `SEQUENCE` in `crates/gw-server/src/catalog/builtin.rs` must be above 0. A server compares it with its last copy, so without it the entries of the new release would not be used
+
 ### Version rules
 
 The base is the highest strict `vMAJOR.MINOR.PATCH` tag reachable from `HEAD`; pre-release tags and other tags are ignored. Every commit on `main` counts because merges are fast-forward only. With no release tag the first version is `0.1.0`

@@ -268,12 +268,39 @@ impl CatalogSync {
         }
     }
 
-    /// Fetch the catalog and apply it. An error means that no address gave a usable one; the
-    /// entries of the catalog in use were applied all the same.
+    /// Fetch the catalog and apply it. An error means that no address gave a usable one or that
+    /// games could not be updated; the entries of the catalog in use were applied to the others
+    /// all the same. Whatever happens, the next run knows what this one learned.
     pub async fn run(&self) -> anyhow::Result<SyncReport> {
-        let selection = Selection::of(self.settings.as_deref());
         let mut state = SyncState::load(&self.db).await?;
         state.last_run_at = Some(timestamp(now()));
+        let result = self.run_with(&mut state).await;
+        match &result {
+            Ok(report) => {
+                state.status = report.status;
+                state.message.clone_from(&report.message);
+                if let Some(names) = report.applied.failed_names() {
+                    state.message = format!("{}; could not update {names}", report.message);
+                }
+            }
+            Err(error) => {
+                tracing::error!(error = format!("{error:#}"), "the catalog sync broke off");
+                state.status = Status::Failed;
+                "the sync broke off with an internal error; its job run says why"
+                    .clone_into(&mut state.message);
+            }
+        }
+        let saved = state.save(&self.db).await;
+        let report = result?;
+        saved?;
+        if report.status == Status::Failed || !report.applied.failed.is_empty() {
+            anyhow::bail!("{report}");
+        }
+        Ok(report)
+    }
+
+    async fn run_with(&self, state: &mut SyncState) -> anyhow::Result<SyncReport> {
+        let selection = Selection::of(self.settings.as_deref());
         let mut report = match &selection {
             Selection::Off => SyncReport {
                 status: Status::Off,
@@ -298,13 +325,12 @@ impl CatalogSync {
                 }
             }
             Selection::Official(first) => {
-                state = state.for_scope(OFFICIAL);
-                self.official(*first, &mut state).await?
+                *state = std::mem::take(state).for_scope(OFFICIAL);
+                self.official(*first, state).await?
             }
             Selection::Custom(custom) => {
-                state = state.for_scope(&custom.scope());
-                self.custom(&custom.archive, &custom.trust, &mut state)
-                    .await?
+                *state = std::mem::take(state).for_scope(&custom.scope());
+                self.custom(&custom.archive, &custom.trust, state).await?
             }
         };
         if matches!(selection, Selection::Official(_) | Selection::Custom(_)) {
@@ -318,14 +344,8 @@ impl CatalogSync {
                 {
                     images.request_run();
                 }
-                self.tell_waiting(&report.applied, &mut state).await;
+                self.tell_waiting(&report.applied, state).await;
             }
-        }
-        state.status = report.status;
-        state.message.clone_from(&report.message);
-        state.save(&self.db).await?;
-        if report.status == Status::Failed {
-            anyhow::bail!("{report}");
         }
         Ok(report)
     }
@@ -449,13 +469,25 @@ impl CatalogSync {
         let mut known = state.site(site, url);
         known.checked_at = Some(timestamp(now()));
         let copy = self.store.copy(scope, trust).await?;
-        // Without the copy the answer "unchanged" would leave the server without content.
-        let etag = known.etag.clone().filter(|_| copy.is_some());
+        // "Unchanged" is of use only while the copy on disk is the one the tag was sent with.
+        let same = |copy: &Arc<Catalog>| copy.edition().digest == known.digest;
+        let etag = known
+            .etag
+            .clone()
+            .filter(|_| copy.as_ref().is_some_and(same));
         let keys = self.store.keys(trust)?;
         let accepted = match &keys {
             Some(keys) => self.accepted(scope, keys).await?,
             None => None,
         };
+        // After a restore the database can be older than the copy on disk.
+        let highest = copy
+            .as_ref()
+            .map(|copy| copy.edition())
+            .filter(|e| !e.key_id.is_empty())
+            .filter(|e| accepted.as_ref().is_none_or(|(a, _)| e.newer_than(a)))
+            .map(|e| (e.clone(), e.digest.clone()))
+            .or(accepted);
         let answer = fetch::fetch(self.builder.clone(), site, url, etag.as_deref()).await;
         let found = match answer {
             Ok(Answer::Unchanged) => {
@@ -465,7 +497,7 @@ impl CatalogSync {
                     .unwrap_or_default();
                 let edition = known.edition(rank);
                 known.error.clear();
-                match &accepted {
+                match &highest {
                     Some((highest, _)) if highest.newer_than(&edition) => Found::Older(edition),
                     _ => Found::Same(edition),
                 }
@@ -473,7 +505,7 @@ impl CatalogSync {
             Ok(Answer::Missing) => Found::Missing,
             Ok(Answer::Archive { bytes, etag }) => {
                 let found = self
-                    .take(scope, trust, bytes, copy.as_deref(), accepted)
+                    .take(scope, trust, bytes, copy.as_deref(), highest)
                     .await?;
                 if let Some(edition) = found.edition() {
                     known.has(edition, etag);
@@ -496,14 +528,15 @@ impl CatalogSync {
         Ok(found)
     }
 
-    /// Check `archive` and use it when it is newer than what was accepted before.
+    /// Check `archive` and use it when it is newer than `highest`, the highest publish known
+    /// with its digest.
     async fn take(
         &self,
         scope: &str,
         trust: &Trust,
         archive: Vec<u8>,
         copy: Option<&Catalog>,
-        accepted: Option<(Edition, String)>,
+        highest: Option<(Edition, String)>,
     ) -> anyhow::Result<Found> {
         let candidate = match self.store.unpack(scope, trust, archive).await? {
             Ok(candidate) => candidate,
@@ -525,7 +558,7 @@ impl CatalogSync {
         };
         let edition = candidate.catalog.edition().clone();
         let in_use = copy.is_some_and(|c| c.edition().digest == edition.digest);
-        let found = match accepted {
+        let found = match highest {
             _ if in_use => Found::Same(edition.clone()),
             Some((highest, _)) if highest.newer_than(&edition) => Found::Older(edition.clone()),
             Some((highest, digest))
@@ -538,12 +571,12 @@ impl CatalogSync {
             }
             _ => Found::Newer(edition.clone()),
         };
-        if !matches!(found, Found::Newer(_)) {
+        if matches!(found, Found::Newer(_)) {
+            self.store.install(candidate, trust).await?;
+        } else {
             self.store.reject(candidate).await;
-            return Ok(found);
         }
-        self.store.install(candidate, trust).await?;
-        if !edition.key_id.is_empty() {
+        if found.usable() && !edition.key_id.is_empty() {
             SqlCatalogRepo::new(self.db.clone())
                 .accept(&CatalogTrustRow {
                     scope: scope.to_owned(),
@@ -707,7 +740,9 @@ impl CatalogSync {
     /// Tell admins about updates that wait, once for each version of an entry.
     async fn tell_waiting(&self, applied: &Applied, state: &mut SyncState) {
         let subject = |game: &str| format!("game:{game}");
-        let waiting: Vec<String> = applied.held.iter().map(|h| subject(&h.game_id)).collect();
+        let held = applied.held.iter().map(|h| &h.game_id);
+        let failed = applied.failed.iter().map(|f| &f.game_id);
+        let waiting: Vec<String> = held.chain(failed).map(|id| subject(id)).collect();
         state
             .told
             .retain(|key, _| !key.starts_with("game:") || waiting.contains(key));

@@ -397,6 +397,8 @@ async fn woven_updates_follow_the_reported_version_or_expire() {
             let sent = woven.command().await;
             assert_eq!(sent.lease_secs, 15 * 60);
             woven.ack(sent.command_id).await;
+            // A later result can be stored before an ack that was sent first.
+            rig.state(&first.id, states::ACKED).await;
             // A restart report is expected while Woven updates itself; it changes nothing.
             let marker = rig
                 .enqueue(

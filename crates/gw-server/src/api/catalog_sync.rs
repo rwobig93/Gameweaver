@@ -358,7 +358,10 @@ async fn accept(
     let cause = if manager.is_linked() {
         Cause::Update
     } else {
-        Cause::Link { owner: None }
+        Cause::Link {
+            owner: None,
+            unasked: true,
+        }
     };
     let attempt = Applier::new(db, state.settings.as_deref(), &state.auth)?
         .attempt(&game, &entry.link_target(), cause, None, true)

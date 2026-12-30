@@ -29,7 +29,7 @@ use crate::catalog::games::{MAX_NAME, Slug, list_json};
 use crate::catalog::images::GameImages;
 use crate::catalog::link::{LinkTarget, Links};
 use crate::catalog::profiles::{DEFAULT_MAX_FILE_BYTES, ProfileRules};
-use crate::catalog::repo_sync::store::CatalogStore;
+use crate::catalog::repo_sync::store::{CatalogStore, Selection};
 use crate::catalog::source::GameSource;
 use crate::catalog::systems::Systems;
 use crate::jobs::registry::JobDeps;
@@ -343,9 +343,12 @@ impl SteamCatalog {
             stopped = stopped.or(out.stopped);
             candidates = out.kept;
         }
+        // With the catalog off only an admin links a game.
+        let off = Selection::of(self.settings.as_deref()) == Selection::Off;
         for candidate in candidates {
             let entry = catalog
                 .as_ref()
+                .filter(|_| !off)
                 .and_then(|c| c.by_server_app(candidate.known.server_app_id))
                 .map(CatalogGame::link_target);
             match self.import(&repo, &candidate, entry).await {
@@ -407,7 +410,7 @@ impl SteamCatalog {
     }
 
     /// Add the game of `candidate`; a slug clash is resolved with the server app id. It follows
-    /// `entry` when the catalog has one, else it gets an empty default profile.
+    /// `entry` when there is one, else it gets an empty default profile.
     async fn import(
         &self,
         repo: &SqlGameRepo,

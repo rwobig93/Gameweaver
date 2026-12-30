@@ -414,6 +414,18 @@ impl Source {
         self.catalog().await.edition().sequence
     }
 
+    /// Change the database behind the server's back.
+    pub async fn sql(&self, statement: &'static str) {
+        match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query(statement).execute(&p.writer).await.unwrap();
+            }
+            Db::Postgres(p) => {
+                sqlx::query(statement).execute(&p.pool).await.unwrap();
+            }
+        }
+    }
+
     /// Titles of what the admin was told, the newest first.
     pub async fn notices(&self) -> Vec<String> {
         let notes = Notifier::new(self.db.clone(), Arc::clone(&self.world.app.state.events))

@@ -159,6 +159,35 @@ fn deleted_files_are_removed_and_missing_ones_are_fine() {
 }
 
 #[test]
+fn a_deleted_file_that_cannot_be_put_back_is_not_reported_as_restored() {
+    let (dir, root) = root();
+    let deleted = |path: &str| ConfigFile {
+        path: path.into(),
+        ..edit(ConfigFormat::Deleted, ConfigMode::Merge, Vec::new())
+    };
+    std::fs::create_dir(dir.path().join("folder")).unwrap();
+    let attempt = |first: &str| {
+        ConfigApply::default()
+            .apply_all(&root, &[deleted(first), deleted("folder")])
+            .unwrap_err()
+    };
+    std::fs::write(dir.path().join("small.cfg"), "kept").unwrap();
+    assert!(attempt("small.cfg").restored);
+    assert_eq!(read(&dir, "small.cfg"), "kept");
+    assert!(attempt("missing.cfg").restored, "nothing was deleted");
+
+    let big = std::fs::File::create(dir.path().join("big.cfg")).unwrap();
+    big.set_len(MAX_DOCUMENT_BYTES as u64 + 1).unwrap();
+    drop(big);
+    assert!(!attempt("big.cfg").restored);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("small.cfg", dir.path().join("link.cfg")).unwrap();
+        assert!(!attempt("link.cfg").restored);
+    }
+}
+
+#[test]
 fn the_size_cap_applies_to_the_existing_file_and_the_result() {
     let (dir, root) = root();
     std::fs::write(dir.path().join("big.ini"), "x".repeat(200)).unwrap();

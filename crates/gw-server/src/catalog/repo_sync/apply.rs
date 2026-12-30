@@ -159,6 +159,17 @@ impl Held {
     }
 }
 
+/// A game that an internal error kept from its entry; the next run tries again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// The game.
+    pub game_id: String,
+    /// Its name.
+    pub game_name: String,
+    /// What went wrong.
+    pub reason: String,
+}
+
 /// What a run did with the games.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Applied {
@@ -172,12 +183,31 @@ pub struct Applied {
     pub busy: usize,
     /// Entries that wait.
     pub held: Vec<Held>,
+    /// Games with an internal error.
+    pub failed: Vec<Failure>,
 }
 
 impl Applied {
     /// Games that changed.
     pub const fn changed(&self) -> usize {
         self.linked + self.updated
+    }
+
+    /// The names of the games with an internal error, when there are any.
+    pub fn failed_names(&self) -> Option<String> {
+        let failed = self.failed.iter().take(MAX_NAMED);
+        let names: Vec<String> = failed.map(|f| label(&f.game_name)).collect();
+        (!names.is_empty()).then(|| crate::audit::summary::list(&names))
+    }
+
+    fn fail(&mut self, game: &GameRow, error: &anyhow::Error) {
+        let reason = format!("{error:#}");
+        tracing::error!(game = %game.id, reason, "a game cannot get its catalog entry");
+        self.failed.push(Failure {
+            game_id: game.id.clone(),
+            game_name: game.name.clone(),
+            reason,
+        });
     }
 }
 
@@ -193,6 +223,12 @@ impl fmt::Display for Applied {
         )?;
         if self.busy > 0 {
             write!(f, ", postponed: {}", self.busy)?;
+        }
+        if !self.failed.is_empty() {
+            write!(f, ", failed: {}", self.failed.len())?;
+        }
+        for failure in self.failed.iter().take(MAX_NAMED) {
+            write!(f, "; {}: {}", label(&failure.game_name), failure.reason)?;
         }
         Ok(())
     }
@@ -287,7 +323,7 @@ impl Applier {
     }
 
     /// Bring every entry of `catalog` to the game that follows it, and link the games that may
-    /// follow one.
+    /// follow one. An internal error with one game does not hold the others back.
     pub async fn run(&self, catalog: &Catalog) -> anyhow::Result<Applied> {
         let mut applied = Applied::default();
         let managers: BTreeMap<String, GameManager> =
@@ -305,49 +341,83 @@ impl Applier {
             .map(|row| (row.game_id.clone(), row))
             .collect();
         let unlinked: BTreeSet<String> = self.games.unlinked().await?.into_iter().collect();
-        for game in every_game(&self.games).await? {
-            let record = records.get(&game.id);
-            match managers.get(&game.id) {
+        let games = every_game(&self.games).await?;
+        for game in &games {
+            let done = match managers.get(&game.id) {
                 Some(manager) if manager.managed_by == MANAGED_CATALOG => {
                     let entry = manager
                         .catalog_entry_id
                         .as_deref()
                         .and_then(|id| catalog.get(id));
-                    if let Some(entry) = entry
-                        && record.is_none_or(|r| r.applied_digest != entry.digest())
+                    match entry {
+                        Some(entry)
+                            if records
+                                .get(&game.id)
+                                .is_none_or(|r| r.applied_digest != entry.digest()) =>
+                        {
+                            self.step(game, entry, Cause::Update, None, &mut applied)
+                                .await
+                        }
+                        _ => Ok(()),
+                    }
+                }
+                Some(_) => Ok(()),
+                None => match entry_of(catalog, game) {
+                    Some(entry)
+                        if !taken.contains(entry.id()) && entry.link_target().fits(game) =>
                     {
-                        let version = None;
-                        self.step(&game, entry, Cause::Update, version, &mut applied)
-                            .await?;
+                        self.link(
+                            game,
+                            entry,
+                            unlinked.contains(&game.id),
+                            &mut taken,
+                            &mut applied,
+                        )
+                        .await
                     }
-                }
-                Some(_) => {}
-                None => {
-                    let Some(entry) = entry_of(catalog, &game) else {
-                        continue;
-                    };
-                    if taken.contains(entry.id()) || !entry.link_target().fits(&game) {
-                        continue;
-                    }
-                    let (untouched, version) = self.untouched(&game, entry).await?;
-                    if unlinked.contains(&game.id) || !(untouched || self.overwrite) {
-                        applied.left += 1;
-                        continue;
-                    }
-                    taken.insert(entry.id().to_owned());
-                    let cause = Cause::Link { owner: None };
-                    self.step(&game, entry, cause, Some(version), &mut applied)
-                        .await?;
-                }
+                    _ => Ok(()),
+                },
+            };
+            if let Err(error) = done {
+                applied.fail(game, &error);
             }
         }
-        let waiting: BTreeSet<&str> = applied.held.iter().map(|h| h.game_id.as_str()).collect();
-        for record in records.values() {
-            if !record.held_digest.is_empty() && !waiting.contains(record.game_id.as_str()) {
-                self.release(&record.game_id).await?;
+        let open: BTreeSet<String> = (applied.held.iter().map(|h| h.game_id.clone()))
+            .chain(applied.failed.iter().map(|f| f.game_id.clone()))
+            .collect();
+        for game in &games {
+            if records
+                .get(&game.id)
+                .is_some_and(|r| !r.held_digest.is_empty())
+                && !open.contains(&game.id)
+                && let Err(error) = self.release(&game.id).await
+            {
+                applied.fail(game, &error);
             }
         }
         Ok(applied)
+    }
+
+    /// Link `game` to `entry` unless somebody edited or unlinked it.
+    async fn link(
+        &self,
+        game: &GameRow,
+        entry: &CatalogGame,
+        unlinked: bool,
+        taken: &mut BTreeSet<String>,
+        applied: &mut Applied,
+    ) -> anyhow::Result<()> {
+        let (untouched, version) = self.untouched(game, entry).await?;
+        if unlinked || !(untouched || self.overwrite) {
+            applied.left += 1;
+            return Ok(());
+        }
+        taken.insert(entry.id().to_owned());
+        let cause = Cause::Link {
+            owner: None,
+            unasked: true,
+        };
+        self.step(game, entry, cause, Some(version), applied).await
     }
 
     /// Whether nobody edited `game`, and the version of its default profile that says so.
@@ -448,8 +518,9 @@ impl Applier {
                         problems: vec![error.to_string()],
                     }],
                 };
-                self.hold(&held).await?;
+                let stored = self.hold(&held).await;
                 applied.held.push(held);
+                stored?;
             }
         }
         Ok(())

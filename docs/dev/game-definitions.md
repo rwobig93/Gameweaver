@@ -257,12 +257,14 @@ A profile without these patches has the empty `host_profile_hash`. The graceful 
 
 The job `catalog.sync` (daily, `crates/gw-server/src/catalog/repo_sync/`) brings the published [catalog repository](#catalog-repository) to the server:
 
-1. Fetch the archive of the branch `stable` from the chosen public address, with its `ETag`. When it gives nothing usable, ask the other one. A custom source has no second address
+1. Fetch the archive of the branch `stable` from the chosen public address, with its `ETag` while the copy on disk is the one that tag came with. When it gives nothing usable, ask the other one. A custom source has no second address
 2. Unpack it beside the copy in use, within limits, check the signature of `index.json`, then every file against the index
-3. Compare its `sequence` with the highest one accepted from this source with this key. An older one is ignored, and so is every catalog signed with the current key once the next key was accepted
+3. Compare its `sequence` with the highest one accepted from this source with this key, or with that of the copy on disk when it is higher (after a restore of the database). An older one is ignored, and so is every catalog signed with the current key once the next key was accepted
 4. Check each entry. One that this server cannot use is skipped with its reason; the others stay usable
 5. Keep the copy in `catalog/` of the data directory. It is checked again on every read
-6. Apply the entries to the games, one transaction per game
+6. Apply the entries to the games, one transaction per game. An internal error with one game does not hold the others back; the run then ends as failed and names the game
+
+A custom source is a repository or an archive. For `github.com`, `/<owner>/<repository>/archive/<ref>.tar.gz` is asked at `codeload.github.com`, where GitHub would redirect it to; its other downloads are refused, because redirects to another host are not followed.
 
 The catalog in use (`CatalogStore::current`) is the last good copy or the one compiled in, whichever was published later. So an upgrade of an offline server brings newer entries. The limits are in [security.md](security.md#catalog-untrusted-input).
 
@@ -282,7 +284,8 @@ Admins get one notice, not one per run: after 3 failed runs in a row, when the n
 
 - A game that follows the catalog gets every newer version of its entry.
 - A game without an entry is linked by itself only when it was never edited: its default profile is empty or equals what an earlier release added (`catalog/released/`), and one entry fits it. With `catalog.overwrite_edited` edited games are linked too, with their edits in the profile **Local changes**.
-- A game that follows an upstream, or that somebody unlinked, is left alone.
+- A game that follows an upstream, or that somebody unlinked, is left alone. This also holds when it was unlinked while the run was going on.
+- With `catalog.source` = `off` no game is linked by itself, not even a new one of the Steam sync. Admins can still link a game by hand.
 
 An entry sets the definition, the systems, the Steam ids and the version check. Its name, description, images and lists change only while the game still has what the last version of the entry said (`catalog/follow.rs`).
 
@@ -293,7 +296,7 @@ An entry sets the definition, the systems, the Steam ids and the version check. 
 | Reason | When | How to go on |
 | --- | --- | --- |
 | `new_issues` | A server would get an issue it does not have | Change the profile that causes it |
-| `missing_ports` | The host has no free port for a new role | Assign one, or widen the port range |
+| `missing_ports` | The host has no free port for a new role, or another server holds the port of a role for a protocol the role speaks from now on | Assign one, or widen the port range |
 | `paths_changed` | Files the server already has would be looked for elsewhere | Move the files, then accept the update |
 | `refused` | A rule refuses the entry | See the details |
 
@@ -320,7 +323,7 @@ An entry is one dedicated server app with its game, the systems it runs on and, 
 3. Server info (`api.steamcmd.net`): the public build. Trouble here is noted and holds nothing up
 4. Store page (`store.steampowered.com`): description, developers, publishers and genres, asked once per game. A game without a page is added without them
 
-A new game with a catalog entry for its server app is linked to it. Any other gets an empty `default` profile.
+A new game with a catalog entry for its server app is linked to it, unless `catalog.source` is `off`. Any other gets an empty `default` profile.
 
 - A run fails when a source limits the requests or fails 5 times in a row. It adds the games that passed until then, and the reason is the message of the job run. `POST /api/v1/catalog/steam/sync` starts a run of the same job, so its result shows there too
 - Failed games (`failures.rs`) are tried again by the next run, and after 7 days once they failed 3 times. `GET` and `DELETE /api/v1/catalog/steam/failures` list and reset them

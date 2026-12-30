@@ -85,7 +85,10 @@ async fn start(
         .map_err(runtime_error)?
         .is_alive()
     {
-        let held = profile.is_some_and(|p| StartProfiles::holds(server, &p));
+        let held = match profile {
+            Some(profile) => profiles.holds(server, &profile).await,
+            None => false,
+        };
         return Ok(held.then_some(ResultData::ProfileHeld));
     }
     let answer = if let Some(profile) = profile {

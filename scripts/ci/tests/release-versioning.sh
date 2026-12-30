@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests of scripts/ci/next-version.sh and scripts/ci/release-notes.sh against throwaway git
-# repositories built from conventional commits. Needs git and git-cliff; no network.
+# Tests of scripts/ci/next-version.sh, scripts/ci/release-notes.sh and scripts/ci/release-prepare.sh
+# against throwaway git repositories built from conventional commits. Needs git and git-cliff; no network.
 #
 # Usage: scripts/ci/tests/release-versioning.sh
 # Exit: 0 all passed; 1 a check failed.
@@ -9,6 +9,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 
 readonly NEXT="$GW_ROOT/scripts/ci/next-version.sh"
 readonly NOTES="$GW_ROOT/scripts/ci/release-notes.sh"
+readonly PREPARE="$GW_ROOT/scripts/ci/release-prepare.sh"
 
 require_cmd git
 git cliff --version >/dev/null 2>&1 || die "missing required command: git-cliff"
@@ -268,6 +269,30 @@ expect_in "upgrade notes section" "$text" "## Upgrade notes"
 expect_in "upgrade note is listed and escaped" "$text" "- Set data_dir before upgrading &lt;now>"
 head_line="$(head -n 1 <<<"$text")"
 expect_eq "upgrade notes come first" "$head_line" "## Upgrade notes"
+
+# a release needs a built-in game catalog that was published
+prepare() { GW_REPO="$1" GW_OUT_DIR="$1/.out" bash "$PREPARE" --no-fetch 2>&1; }
+repo="$(new_repo catalog)"
+commit "$repo" "docs: nothing to release"
+git -C "$repo" tag v0.1.0
+if OUT="$(prepare "$repo")"; then pass; else fail "nothing to release needs no catalog: $OUT"; fi
+commit "$repo" "feat: first"
+builtin="$repo/crates/gw-server/src/catalog/builtin.rs"
+mkdir -p "$(dirname "$builtin")"
+for line in "" "const SEQUENCE: u64 = 0;" "const SEQUENCE: u64 = ;"; do
+    printf '%s\n' "$line" >"$builtin"
+    if OUT="$(prepare "$repo")"; then
+        fail "a catalog with '$line' must be refused"
+    else
+        expect_in "the reason for '$line'" "$OUT" "the built-in game catalog has no sequence"
+    fi
+done
+printf '%s\n' "const SEQUENCE: u64 = 12;" >"$builtin"
+if OUT="$(prepare "$repo")"; then pass; else fail "a published catalog is accepted: $OUT"; fi
+expect_eq "its version" "$(cat "$repo/.out/VERSION")" "0.2.0"
+# the constant the check reads is the one the server is built with
+expect_eq "the constant is found" "$(grep -c '^const SEQUENCE: u64 = [0-9_]*;$' \
+    "$GW_ROOT/crates/gw-server/src/catalog/builtin.rs")" "1"
 
 # a shallow clone is refused
 repo="$(new_repo shallow-src)"

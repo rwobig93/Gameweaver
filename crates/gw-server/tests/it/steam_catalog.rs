@@ -316,6 +316,47 @@ async fn a_game_with_a_catalog_entry_follows_it_and_the_list_comes_from_the_cata
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_catalog_that_is_off_links_no_game_by_itself() {
+    use crate::catalog_source::{SERVER, VALHEIM, built_in, document};
+    use gw_server::catalog::repo_sync::store::CatalogStore;
+    with_each_backend(|db, _| async move {
+        let mock = Mock::default();
+        let dir = tempfile::tempdir().unwrap();
+        let (_world, settings) = woven_support::rig(db.clone()).await;
+        let off = [("catalog.source".to_owned(), json!("off"))].into();
+        settings
+            .apply(settings.prepare(&off).unwrap(), None)
+            .await
+            .unwrap();
+        let store =
+            CatalogStore::new(dir.path()).with_build(SERVER, built_in(1, &[document(VALHEIM)]));
+        let valheim: Vec<Entry> = SERVERS
+            .iter()
+            .filter(|(id, ..)| *id == 896_660)
+            .copied()
+            .collect();
+        let steam = SteamCatalog::new(
+            db.clone(),
+            Some(settings),
+            Arc::new(EventBus::default()),
+            client(&mock).await,
+        )
+        .with_servers(list(&valheim))
+        .with_catalog(Some(Arc::new(store)));
+        let report = steam.sync(&CancellationToken::new()).await.unwrap();
+        assert_eq!(report.imported, 1, "{report}");
+
+        let games = SqlGameRepo::new(db.clone());
+        let game = all_games(&db).await.remove(0);
+        assert_eq!(game.slug, "valheim");
+        assert!(!games.manager(&game.id).await.unwrap().is_linked());
+        assert!(!games.unlinked().await.unwrap().contains(&game.id));
+        assert!(game.default_profile_id.is_some(), "it has an editable one");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_sync_adds_one_game_per_listed_server() {
     with_each_backend(|db, _| async move {
         let mock = Mock::default();

@@ -224,6 +224,25 @@ repo_suite!(port_allocation_repo_suite, |db: Db| async move {
         Err(DbError::Conflict)
     ));
 
+    // One transport of a port can be given back; another server's stays.
+    for other in [
+        allocation(&host_id, 27016, "udp", &one, "query"),
+        allocation(&host_id, 27016, "udp", &two, "query"),
+    ] {
+        let write = repo.clone();
+        tx(&db, move |tx| {
+            Box::pin(async move { write.release_in(tx, &other).await })
+        })
+        .await
+        .expect("release one");
+    }
+    assert_eq!(repo.for_host(&host_id).await.expect("host").len(), 2);
+    assert!(
+        insert(&db, allocation(&host_id, 27016, "udp", &two, "query"))
+            .await
+            .expect("free again")
+    );
+
     let mine = repo.for_server(&one).await.expect("server");
     assert_eq!(
         mine.iter()

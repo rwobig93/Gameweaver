@@ -3,7 +3,8 @@
 //!
 //! A step that fails puts everything back, so the server still starts the way it did before. A
 //! crash of Woven in between is different: what was meant to apply is kept sealed until all of
-//! it is in place, and the next start of the server finishes it first.
+//! it is in place, and the next start of the server finishes it first. Until then the files are
+//! a mix that nothing puts back, so no failure on the way forgets the profile.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -74,37 +75,79 @@ impl StartProfiles {
         self
     }
 
-    /// Whether the host already holds the definition of `profile` for `server`.
-    pub fn holds(server: &ServerRecord, profile: &StartProfile) -> bool {
-        parse(profile)
-            .and_then(|new| serde_json::to_string(&new).map_err(|e| e.to_string()))
-            .is_ok_and(|json| json == server.definition_json)
+    /// Whether the host already holds all of `profile` for `server`: the definition, the files
+    /// and the values.
+    pub async fn holds(&self, server: &ServerRecord, profile: &StartProfile) -> bool {
+        let definition =
+            parse(profile).and_then(|new| serde_json::to_string(&new).map_err(|e| e.to_string()));
+        if !definition.is_ok_and(|json| json == server.definition_json) {
+            return false;
+        }
+        let stored = LaunchValueStore::new(&self.state)
+            .get(&server.server_id)
+            .await;
+        if stored.ok().flatten().unwrap_or_default() != StoredValues::from_wire(&profile.values) {
+            return false;
+        }
+        let (config, dir) = (self.config.clone(), server.install_dir.clone());
+        let files = profile.files.clone();
+        tokio::task::spawn_blocking(move || {
+            Confined::open_root(&dir).is_ok_and(|root| config.in_place(&root, &files))
+        })
+        .await
+        .unwrap_or(false)
     }
 
-    /// Apply `profile` to the stopped `server`.
+    /// Apply `profile` to the stopped `server`. Over a profile that a crash interrupted no
+    /// failure leaves the host with a whole one.
     pub async fn apply(
         &self,
         server: &ServerRecord,
         profile: &StartProfile,
     ) -> Result<(), CommandError> {
-        let definition = parse(profile).map_err(|e| not_applied(&e))?;
+        let name = start_profile_name(&server.server_id);
+        let interrupted = self
+            .state
+            .local_secrets
+            .get(&name)
+            .await
+            .map_err(|e| incomplete(&e.to_string()))?
+            .is_some();
+        let refused = |reason: &str| {
+            if interrupted {
+                incomplete(reason)
+            } else {
+                not_applied(reason)
+            }
+        };
+        let definition = parse(profile).map_err(|e| refused(&e))?;
         gw_gamedef::validate_definition(&definition)
-            .map_err(|e| not_applied(&format!("the game definition: {e}")))?;
+            .map_err(|e| refused(&format!("the game definition: {e}")))?;
         let before = server.definition::<Definition>().ok();
         if before.is_none_or(|old| old.requires != definition.requires) {
             check_java(&definition, self.java.as_ref(), &*self.probe)
                 .await
-                .map_err(|e| not_applied(&e.to_string()))?;
+                .map_err(|e| refused(&e.to_string()))?;
         }
         let pending = serde_json::to_vec(profile)
             .map(Zeroizing::new)
-            .map_err(|e| not_applied(&e.to_string()))?;
+            .map_err(|e| refused(&e.to_string()))?;
         self.state
             .local_secrets
-            .put(&start_profile_name(&server.server_id), &pending)
+            .put(&name, &pending)
             .await
-            .map_err(|e| not_applied(&e.to_string()))?;
-        self.carry_out(server, &definition, profile.clone()).await
+            .map_err(|e| refused(&e.to_string()))?;
+        match self.carry_out(server, &definition, profile.clone()).await {
+            Err(failed) if failed.files_as_before && !interrupted => {
+                self.state
+                    .local_secrets
+                    .delete(&name)
+                    .await
+                    .map_err(|e| incomplete(&e.to_string()))?;
+                Err(not_applied(&failed.reason))
+            }
+            other => other.map_err(|failed| incomplete(&failed.reason)),
+        }
     }
 
     /// Finish a profile that a crash interrupted, before anything starts `server_id`.
@@ -123,8 +166,7 @@ impl StartProfiles {
         tracing::info!(server = %server_id, "finishing a profile that was applied in part");
         self.carry_out(&server, &definition, profile)
             .await
-            // What was there before the crash is not known any more.
-            .map_err(|e| incomplete(&e.message))
+            .map_err(|failed| incomplete(&failed.reason))
     }
 
     async fn carry_out(
@@ -132,47 +174,41 @@ impl StartProfiles {
         server: &ServerRecord,
         definition: &Definition,
         profile: StartProfile,
-    ) -> Result<(), CommandError> {
+    ) -> Result<(), Failed> {
+        let failed = |reason: String, files_as_before| Failed {
+            reason,
+            files_as_before,
+        };
         let id = &server.server_id;
-        let json = serde_json::to_string(definition).map_err(|e| not_applied(&e.to_string()))?;
+        let json = serde_json::to_string(definition).map_err(|e| failed(e.to_string(), true))?;
         let values = StoredValues::from_wire(&profile.values);
         let (config, dir) = (self.config.clone(), server.install_dir.clone());
-        let written = tokio::task::spawn_blocking(move || {
-            let root = Confined::open_root(&dir).map_err(|e| (e.to_string(), true))?;
+        let outcomes = tokio::task::spawn_blocking(move || {
+            let root = Confined::open_root(&dir).map_err(|e| failed(e.to_string(), true))?;
             config
                 .apply_all(&root, &profile.files)
-                .map_err(|failed| (failed.error.message, failed.restored))
+                .map_err(|e| failed(e.error.message, e.restored))
         })
         .await
-        .map_err(|_| incomplete("the file task crashed"))?;
-        let outcomes = match written {
-            Ok(outcomes) => outcomes,
-            Err((reason, true)) => {
-                self.forget(id)
-                    .await
-                    .map_err(|e| incomplete(&e.to_string()))?;
-                return Err(not_applied(&reason));
-            }
-            Err((reason, false)) => return Err(incomplete(&reason)),
-        };
+        .map_err(|_| failed("the file task crashed".to_owned(), false))??;
         LaunchValueStore::new(&self.state)
             .put(id, &values)
             .await
-            .map_err(|e| incomplete(&e.to_string()))?;
+            .map_err(|e| failed(e.to_string(), false))?;
         self.state
             .servers
             .set_profile(id, &json, &aggregate_hash(&outcomes), unix_now())
             .await
-            .map_err(|e| incomplete(&e.to_string()))?;
+            .map_err(|e| failed(e.to_string(), false))?;
         Ok(())
     }
+}
 
-    async fn forget(&self, server_id: &str) -> Result<(), StateError> {
-        self.state
-            .local_secrets
-            .delete(&start_profile_name(server_id))
-            .await
-    }
+/// Why a profile is not in place.
+struct Failed {
+    reason: String,
+    /// Every file is as it was before this attempt.
+    files_as_before: bool,
 }
 
 fn parse(profile: &StartProfile) -> Result<Definition, String> {
@@ -294,13 +330,13 @@ mod tests {
         let rig = Rig::new().await;
         assert_eq!(rig.holds().await, all("-old", "old"));
         let new = profile("-newer", vec![file("a.cfg", "new"), file("sub/c.cfg", "c")]);
-        assert!(!StartProfiles::holds(&rig.server().await, &new));
+        assert!(!rig.profiles.holds(&rig.server().await, &new).await);
         rig.profiles.apply(&rig.server().await, &new).await.unwrap();
         assert_eq!(rig.holds().await, all("-newer", "new"));
         assert_eq!(rig.read("sub/c.cfg").as_deref(), Some("c"));
         assert!(!rig.pending().await);
         let server = rig.server().await;
-        assert!(StartProfiles::holds(&server, &new));
+        assert!(rig.profiles.holds(&server, &new).await);
         assert_ne!(server.config_hash, "");
     }
 
@@ -323,6 +359,60 @@ mod tests {
             assert_eq!(rig.read("fresh.cfg"), None, "{bad}");
             assert!(!rig.pending().await, "nothing is left to finish");
         }
+    }
+
+    /// Woven stopped after the first file of a profile, whose second one cannot be written.
+    async fn interrupted() -> Rig {
+        let rig = Rig::new().await;
+        let new = profile("-newer", vec![file("a.cfg", "new"), file("b.cfg", "new")]);
+        rig.state
+            .local_secrets
+            .put(&start_profile_name(ID), &serde_json::to_vec(&new).unwrap())
+            .await
+            .unwrap();
+        std::fs::write(rig.install.path().join("a.cfg"), "new").unwrap();
+        std::fs::remove_file(rig.install.path().join("b.cfg")).unwrap();
+        std::fs::create_dir(rig.install.path().join("b.cfg")).unwrap();
+        rig
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_profile_that_cannot_be_finished_stays_to_be_finished() {
+        let rig = interrupted().await;
+        for _ in 0..2 {
+            let error = rig.profiles.finish(ID).await.unwrap_err();
+            assert_eq!(error.code, codes::INCOMPLETE, "{error:?}");
+            assert!(rig.pending().await, "no start may take the mixed files");
+        }
+        std::fs::remove_dir(rig.install.path().join("b.cfg")).unwrap();
+        rig.profiles.finish(ID).await.unwrap();
+        assert_eq!(rig.holds().await, all("-newer", "new"));
+        assert_eq!(rig.read("b.cfg").as_deref(), Some("new"));
+        assert!(!rig.pending().await);
+    }
+
+    #[tokio::test]
+    async fn a_profile_that_fails_over_an_interrupted_one_does_not_count_as_put_back() {
+        let bad_file = profile("-third", vec![file("a.cfg", "3"), file("b.cfg", "3")]);
+        let mut bad_definition = profile("-third", vec![file("a.cfg", "3")]);
+        bad_definition.definition["from_the_future"] = json!(true);
+        for new in [bad_file, bad_definition] {
+            let rig = interrupted().await;
+            let error = rig
+                .profiles
+                .apply(&rig.server().await, &new)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, codes::INCOMPLETE, "{error:?}");
+            assert!(rig.pending().await);
+        }
+        // One that can be applied replaces it.
+        let rig = interrupted().await;
+        std::fs::remove_dir(rig.install.path().join("b.cfg")).unwrap();
+        let new = profile("-third", vec![file("a.cfg", "3"), file("b.cfg", "3")]);
+        rig.profiles.apply(&rig.server().await, &new).await.unwrap();
+        assert_eq!(rig.holds().await, all("-third", "3"));
+        assert!(!rig.pending().await);
     }
 
     #[tokio::test]

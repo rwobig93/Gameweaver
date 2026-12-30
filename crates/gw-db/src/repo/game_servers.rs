@@ -548,11 +548,12 @@ pub trait GameServerRepo: Send + Sync {
     ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// The commands that carry a definition and whose result is not known.
     fn profiles_in_transit(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
-    /// The servers of a host whose start or restart brings a definition and is not finished.
+    /// The servers of a host whose start or restart brings a definition and is not finished,
+    /// each with the command.
     fn starts_in_transit(
         &self,
         host_id: &str,
-    ) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
+    ) -> impl Future<Output = Result<Vec<(String, String)>, DbError>> + Send;
     /// Delete a server; [`DbError::NotFound`] when unknown.
     fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Ids of the games at least one server runs.
@@ -665,7 +666,7 @@ mod sql {
         "SELECT id FROM game_servers WHERE sent_profile_command_id = $1";
     pub const PROFILES_IN_TRANSIT: &str = "SELECT sent_profile_command_id FROM game_servers \
         WHERE sent_profile_command_id IS NOT NULL ORDER BY sent_profile_command_id";
-    pub const STARTS_IN_TRANSIT: &str = "SELECT s.id FROM game_servers s \
+    pub const STARTS_IN_TRANSIT: &str = "SELECT s.id, c.id FROM game_servers s \
         JOIN commands c ON c.id = s.sent_profile_command_id WHERE s.host_id = $1 \
         AND c.kind IN ('server_start', 'server_restart') \
         AND c.state IN ('queued', 'dispatched', 'acked', 'running') ORDER BY s.id";
@@ -1065,8 +1066,8 @@ impl GameServerRepo for SqlGameServerRepo {
         .await?))
     }
 
-    async fn starts_in_transit(&self, host_id: &str) -> Result<Vec<String>, DbError> {
-        Ok(read!(&self.db, |pool| sqlx::query_scalar(
+    async fn starts_in_transit(&self, host_id: &str) -> Result<Vec<(String, String)>, DbError> {
+        Ok(read!(&self.db, |pool| sqlx::query_as(
             sql::STARTS_IN_TRANSIT
         )
         .bind(host_id)

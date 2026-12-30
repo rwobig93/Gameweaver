@@ -488,14 +488,24 @@ fn command_kind() -> BoxedStrategy<CommandKind> {
             .prop_map(|(command_id, code)| CommandKind::SteamGuardCode { command_id, code }),
         (
             proptest::collection::vec(
-                (id.clone(), any::<bool>(), any::<u64>(), any::<bool>()).prop_map(
-                    |(server_id, running, config_revision, start_pending)| DesiredServer {
-                        server_id,
-                        running,
-                        config_revision,
-                        start_pending,
-                    }
-                ),
+                (
+                    id.clone(),
+                    any::<bool>(),
+                    any::<u64>(),
+                    any::<bool>(),
+                    proptest::option::of(id.clone())
+                )
+                    .prop_map(
+                        |(server_id, running, config_revision, start_pending, start_command)| {
+                            DesiredServer {
+                                server_id,
+                                running,
+                                config_revision,
+                                start_pending,
+                                start_command,
+                            }
+                        }
+                    ),
                 0..4
             ),
             any::<u64>()
@@ -1012,6 +1022,7 @@ fn a_start_without_a_profile_reads_and_writes_as_before() {
     let text = format!(r#"{{"server_id":"{id}","running":true,"config_revision":1}}"#);
     let desired: DesiredServer = serde_json::from_str(&text).unwrap();
     assert!(!desired.start_pending);
+    assert_eq!(desired.start_command, None);
     assert_eq!(serde_json::to_string(&desired).unwrap(), text);
     let held = serde_json::to_string(&ResultData::ProfileHeld).unwrap();
     let back: ResultData = serde_json::from_str(&held).unwrap();
@@ -1253,6 +1264,7 @@ fn desired_state_sync_defaults_to_no_order() {
                 running: true,
                 config_revision: 4,
                 start_pending: false,
+                start_command: None,
             }],
             generation: 0,
         }

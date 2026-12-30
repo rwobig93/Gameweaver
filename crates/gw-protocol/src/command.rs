@@ -679,6 +679,10 @@ pub struct DesiredServer {
     /// server with what it has. An older Woven does not wait.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub start_pending: bool,
+    /// The command of that start. A sync can arrive after it, and Woven does not wait for a
+    /// start that has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_command: Option<Uuid>,
 }
 
 impl Validate for Command {

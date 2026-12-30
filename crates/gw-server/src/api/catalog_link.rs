@@ -222,7 +222,10 @@ async fn preview(
         .replace_default(
             &game,
             &target,
-            Cause::Link { owner: None },
+            Cause::Link {
+                owner: None,
+                unasked: false,
+            },
             true,
             Box::new(|_| Ok(())),
         )
@@ -283,6 +286,7 @@ async fn link(
             &target,
             Cause::Link {
                 owner: authz.account_id().map(str::to_owned),
+                unasked: false,
             },
             false,
             Box::new(move |outcome| {

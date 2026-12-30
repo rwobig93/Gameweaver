@@ -1410,6 +1410,19 @@ mod start_profile {
         let result = run(&rig, start("-two")).await;
         assert_eq!((result.outcome, result.data), (Outcome::Succeeded, None));
         assert_eq!((fake.starts(id), config().contains("-one")), (1, true));
+        // The definition alone is not the profile: its files and values count as well.
+        let (mut file, mut value) = (profile("-one"), profile("-one"));
+        file.files[0].content = "-three".to_owned().into();
+        value.values = vec![LaunchValue::new("rcon_password", "another")];
+        for other in [file, value] {
+            let kind = CommandKind::ServerStart {
+                server_id: id,
+                profile: Some(Box::new(other)),
+            };
+            let result = run(&rig, kind).await;
+            assert_eq!((result.outcome, result.data), (Outcome::Succeeded, None));
+            assert_eq!((fake.starts(id), config().contains("-one")), (1, true));
+        }
 
         let restart = CommandKind::ServerRestart {
             server_id: id,

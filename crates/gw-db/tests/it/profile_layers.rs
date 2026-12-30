@@ -463,15 +463,16 @@ async fn a_start_brings_the_files_too_and_is_known_while_it_is_on_its_way() {
         .into_iter()
         .enumerate()
         {
+            let mut commands = Vec::new();
             for server in [&server, &elsewhere] {
                 let id = command(&db, server, kind, state).await;
                 sent(&db, server, &id, &format!("h{n}"))
                     .await
                     .expect("sent");
+                commands.push(id);
             }
-            let found = on_its_way().await;
-            assert_eq!(found.len(), usize::from(counts), "{kind} {state}");
-            assert!(found.iter().all(|id| *id == server));
+            let wanted = counts.then(|| (server.clone(), commands[0].clone()));
+            assert_eq!(on_its_way().await, Vec::from_iter(wanted), "{kind} {state}");
             run(&db, "UPDATE commands SET state = 'succeeded'", &[])
                 .await
                 .expect("finished");

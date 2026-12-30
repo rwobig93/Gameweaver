@@ -51,6 +51,12 @@ pub trait PortAllocationRepo: Send + Sync {
         tx: &mut Tx,
         allocation: &PortAllocation,
     ) -> impl Future<Output = Result<bool, DbError>> + Send;
+    /// Remove `allocation`; one that is not stored like that changes nothing.
+    fn release_in(
+        &self,
+        tx: &mut Tx,
+        allocation: &PortAllocation,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Remove every allocation of `server_id`; returns how many.
     fn delete_for_server_in(
         &self,
@@ -97,6 +103,8 @@ mod sql {
         FROM port_allocations WHERE server_id = $1 ORDER BY role, protocol";
     pub const INSERT: &str = "INSERT INTO port_allocations (host_id, port, protocol, server_id, role) \
         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING";
+    pub const RELEASE: &str = "DELETE FROM port_allocations WHERE host_id = $1 AND port = $2 \
+        AND protocol = $3 AND server_id = $4 AND role = $5";
     pub const DELETE_FOR_SERVER: &str = "DELETE FROM port_allocations WHERE server_id = $1";
     pub const ASSIGN: &str = "UPDATE game_servers SET game_port = $2, peer_port = $3, \
         query_port = $4, rcon_port = $5 WHERE id = $1";
@@ -171,6 +179,19 @@ impl PortAllocationRepo for SqlPortAllocationRepo {
             .await?
             .rows_affected());
         Ok(affected > 0)
+    }
+
+    async fn release_in(&self, tx: &mut Tx, a: &PortAllocation) -> Result<(), DbError> {
+        in_tx!(tx, |c| sqlx::query(sql::RELEASE)
+            .bind(&a.host_id)
+            .bind(a.port)
+            .bind(&a.protocol)
+            .bind(&a.server_id)
+            .bind(&a.role)
+            .execute(c)
+            .await?
+            .rows_affected());
+        Ok(())
     }
 
     async fn delete_for_server_in(&self, tx: &mut Tx, server_id: &str) -> Result<u64, DbError> {

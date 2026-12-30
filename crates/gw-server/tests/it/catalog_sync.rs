@@ -14,6 +14,7 @@ use std::path::Path;
 
 use gw_common::net::HostAllowlist;
 use gw_db::Db;
+use gw_db::repo::catalog::{CatalogRepo, SqlCatalogRepo};
 use gw_server::catalog::collection::CatalogGame;
 use gw_server::catalog::repo_sync::state::Status;
 use gw_server::catalog::repo_sync::store::CatalogStore;
@@ -243,6 +244,66 @@ async fn an_old_catalog_cannot_be_played_back() {
         let reason = source.fails().await;
         assert!(reason.contains("other content"), "{reason}");
         assert_eq!(source.sequence().await, 0);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restored_database_brings_no_older_catalog_back() {
+    with_each_backend(|db, _| async move {
+        let source = source(&db).await;
+        let records = SqlCatalogRepo::new(db.clone());
+        let (old, new) = (Publish::new(5), Publish::new(10));
+        source.publish("github", &old);
+        source.run().await;
+        let trust = records.trust("official").await.unwrap().remove(0);
+        let state = records.sync_state().await.unwrap().unwrap();
+        source.publish("github", &new);
+        source.run().await;
+
+        source.sql("DELETE FROM catalog_trust").await;
+        assert!(records.accept(&trust).await.unwrap());
+        records.set_sync_state(&state, "later").await.unwrap();
+        // The copy on disk is newer than the database knows, and the source lags behind it.
+        for lagging in [&old, &Publish::new(7)] {
+            source.publish("github", lagging);
+            let report = source.run().await;
+            assert_eq!(report.status, Status::Behind, "{report}");
+            assert_eq!(source.sequence().await, 10);
+        }
+        source.publish("github", &new);
+        let report = source.run().await;
+        assert_eq!(report.status, Status::Current, "{report}");
+        let trust = records.trust("official").await.unwrap();
+        assert_eq!(trust[0].sequence, 10, "the database knows it again");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restored_data_directory_gets_the_newest_catalog_again() {
+    with_each_backend(|db, _| async move {
+        let mut source = source(&db).await;
+        let place = source.world.app.dir.path().join("catalog/official");
+        let (copy, saved) = (
+            place.join("copy"),
+            source.world.app.dir.path().join("saved"),
+        );
+        source.publish("github", &Publish::new(5));
+        source.run().await;
+        std::fs::rename(&copy, &saved).unwrap();
+        source.publish("github", &Publish::new(10));
+        source.run().await;
+        assert_eq!(source.sequence().await, 10);
+
+        std::fs::remove_dir_all(&copy).unwrap();
+        std::fs::rename(&saved, &copy).unwrap();
+        source.restart(built_in(0, &[document(MINECRAFT)]));
+        assert_eq!(source.sequence().await, 5);
+        let report = source.run().await;
+        assert_eq!(report.status, Status::Current, "{report}");
+        assert_eq!(source.sequence().await, 10);
+        assert_eq!(source.forge.asked("github"), (3, 0));
     })
     .await;
 }

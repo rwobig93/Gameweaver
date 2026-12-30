@@ -6,7 +6,7 @@
 //! and send the host its desired state, so Woven keeps a running server running, also after
 //! a host reboot, within its crash restart limit.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -1883,7 +1883,12 @@ impl DesiredStateSource for ServerSources {
             let mut query = GameServerQuery::all();
             query.host_id = Some(host_id.to_owned());
             let rows = self.repo.list(&query).await?;
-            let starting = self.repo.starts_in_transit(host_id).await?;
+            let starting: HashMap<String, String> = self
+                .repo
+                .starts_in_transit(host_id)
+                .await?
+                .into_iter()
+                .collect();
             Ok(rows
                 .into_iter()
                 .filter_map(|row| {
@@ -1892,7 +1897,10 @@ impl DesiredStateSource for ServerSources {
                         running: row.desired_state == DESIRED_RUNNING
                             && row.delete_requested_at.is_none(),
                         config_revision: u64::try_from(row.config_revision).unwrap_or(0),
-                        start_pending: starting.contains(&row.id),
+                        start_pending: starting.contains_key(&row.id),
+                        start_command: starting
+                            .get(&row.id)
+                            .and_then(|id| Uuid::parse_str(id).ok()),
                     })
                 })
                 .collect())

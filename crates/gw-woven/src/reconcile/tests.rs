@@ -570,6 +570,7 @@ async fn a_desired_state_change_from_the_server_applies_within_one_loop() {
             running: true,
             config_revision: 1,
             start_pending: false,
+            start_command: None,
         }],
         generation: 10,
     });
@@ -610,6 +611,7 @@ async fn a_start_the_server_announced_is_waited_for_and_not_for_ever() {
             running: true,
             config_revision: 1,
             start_pending,
+            start_command: None,
         }]
     };
     let sync = async |generation, start_pending| {
@@ -636,6 +638,7 @@ async fn a_start_the_server_announced_is_waited_for_and_not_for_ever() {
             running: true,
             config_revision: 1,
             start_pending,
+            start_command: None,
         }]
     };
     rig.reconciler
@@ -652,6 +655,179 @@ async fn a_start_the_server_announced_is_waited_for_and_not_for_ever() {
     assert_eq!(rig.runtime.starts(other), 1, "the start does not come");
 }
 
+/// The commands of the server in order, over the real gate.
+struct Commands {
+    exec: Exec,
+    stop: CancellationToken,
+}
+
+impl Commands {
+    /// An update stops the game and takes `update_secs`; a start starts it.
+    async fn new(rig: &Rig, update_secs: i64) -> Self {
+        let mut registry = HandlerRegistry::new();
+        for kind in ["server_update", "server_start"] {
+            let (runtime, clock) = (Arc::clone(&rig.runtime), Arc::clone(&rig.clock));
+            registry.register_fn(kind, move |ctx, command: CommandKind| {
+                let (runtime, clock) = (Arc::clone(&runtime), Arc::clone(&clock));
+                async move {
+                    let id = command.server_id().unwrap().to_string();
+                    let server = ctx.state().servers.get(&id).await.unwrap().unwrap();
+                    if kind == "server_start" {
+                        runtime.start(&server).await.unwrap();
+                    } else {
+                        runtime.stop(&server, Duration::ZERO).await.unwrap();
+                        clock.0.fetch_add(update_secs, Ordering::SeqCst);
+                    }
+                    Ok(None)
+                }
+            });
+        }
+        rig.reconciler.install(&mut registry);
+        let stop = CancellationToken::new();
+        let exec = rig.exec(registry, &stop).await;
+        Self { exec, stop }
+    }
+
+    /// Run `kind` as the command `id` to its end.
+    async fn run(&self, rig: &Rig, id: Uuid, kind: CommandKind) {
+        let (_, mut frame) = command(kind);
+        if let SessionEvent::Frame { envelope, .. } = &mut frame
+            && let Body::Command(command) = &mut envelope.body
+        {
+            command.command_id = id;
+        }
+        self.exec.on_event(frame).await;
+        until("the result", async || {
+            rig.bodies()
+                .await
+                .iter()
+                .any(|b| matches!(b, Body::Result(r) if r.command_id == id))
+        })
+        .await;
+    }
+
+    async fn close(self) {
+        self.stop.cancel();
+        self.exec.shutdown().await;
+    }
+}
+
+fn update_of(server_id: Uuid) -> CommandKind {
+    CommandKind::ServerUpdate {
+        server_id,
+        branch: None,
+        validate: false,
+        manual: None,
+    }
+}
+
+fn start_of(server_id: Uuid) -> CommandKind {
+    CommandKind::ServerStart {
+        server_id,
+        profile: None,
+    }
+}
+
+/// Tell the host that `server_id` should run and that the start `command` is on its way.
+async fn announce(rig: &Rig, server_id: Uuid, command: Uuid, generation: u64) {
+    let wanted = DesiredServer {
+        server_id,
+        running: true,
+        config_revision: 1,
+        start_pending: true,
+        start_command: Some(command),
+    };
+    rig.reconciler
+        .apply_desired(&[wanted], generation)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_update_longer_than_the_wait_does_not_use_it_up() {
+    let rig = Rig::new().await;
+    let id = server_id(1);
+    let (update, start) = (Uuid::from_u128(10), Uuid::from_u128(11));
+    rig.server(id, DESIRED_RUNNING, "running").await;
+    rig.runtime.already_running(id);
+    rig.reconciler.boot(Some("boot-a")).await.unwrap();
+    let commands = Commands::new(&rig, START_EXPECTED_SECS + 1).await;
+
+    announce(&rig, id, start, 10).await;
+    rig.reconciler.pass().await.unwrap();
+    commands.run(&rig, update, update_of(id)).await;
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 0, "the start comes right after it");
+    rig.advance(START_EXPECTED_SECS - 1);
+    announce(&rig, id, start, 11).await;
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 0);
+    // It does not come, so the server runs with what the host has.
+    rig.advance(1);
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 1);
+    commands.close().await;
+}
+
+#[tokio::test]
+async fn a_late_word_of_a_start_that_has_ended_holds_no_restart_back() {
+    let rig = Rig::new().await;
+    let id = server_id(1);
+    let (start, next) = (Uuid::from_u128(11), Uuid::from_u128(12));
+    rig.server(id, DESIRED_STOPPED, "stopped").await;
+    rig.reconciler.boot(Some("boot-a")).await.unwrap();
+    let commands = Commands::new(&rig, 0).await;
+    announce(&rig, id, start, 10).await;
+    commands.run(&rig, start, start_of(id)).await;
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 1);
+
+    // The word comes while the server runs, then after its crash.
+    announce(&rig, id, start, 11).await;
+    rig.runtime.crash(id, None);
+    rig.reconciler.pass().await.unwrap();
+    rig.advance(5);
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 2);
+    rig.reconciler.pass().await.unwrap();
+    rig.runtime.crash(id, None);
+    rig.reconciler.pass().await.unwrap();
+    announce(&rig, id, start, 12).await;
+    rig.advance(15);
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 3);
+    commands.close().await;
+
+    // Woven remembers it after its own restart, and the next start is another one.
+    let rig = rig.restart_woven().await;
+    let record = rig.record(id).await;
+    let stopped = async || {
+        rig.runtime.stop(&record, Duration::ZERO).await.unwrap();
+        rig.reconciler.pass().await.unwrap();
+        rig.runtime.starts(id)
+    };
+    announce(&rig, id, start, 13).await;
+    assert_eq!(stopped().await, 4);
+    announce(&rig, id, next, 14).await;
+    assert_eq!(stopped().await, 4);
+}
+
+#[tokio::test]
+async fn a_crash_before_the_announced_update_is_restarted_as_ever() {
+    let rig = Rig::new().await;
+    let id = server_id(1);
+    rig.server(id, DESIRED_RUNNING, "running").await;
+    rig.runtime.already_running(id);
+    rig.reconciler.boot(Some("boot-a")).await.unwrap();
+    announce(&rig, id, Uuid::from_u128(11), 10).await;
+    rig.reconciler.pass().await.unwrap();
+    rig.runtime.crash(id, None);
+    rig.reconciler.pass().await.unwrap();
+    rig.advance(5);
+    rig.reconciler.pass().await.unwrap();
+    assert_eq!(rig.runtime.starts(id), 1);
+}
+
 #[tokio::test]
 async fn an_older_sync_is_ignored_and_unknown_servers_are_skipped() {
     let rig = Rig::new().await;
@@ -662,6 +838,7 @@ async fn an_older_sync_is_ignored_and_unknown_servers_are_skipped() {
         running,
         config_revision: 1,
         start_pending: false,
+        start_command: None,
     };
     let stranger = DesiredServer {
         server_id: server_id(9),
@@ -818,6 +995,7 @@ async fn a_host_reboot_does_not_restart_a_server_the_restart_limit_stopped() {
                 running: true,
                 config_revision: 1,
                 start_pending: false,
+                start_command: None,
             }],
             0,
         )

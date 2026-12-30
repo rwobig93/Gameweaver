@@ -148,6 +148,7 @@ impl ConfigApply {
         let mut before: Vec<(String, Option<Vec<u8>>)> = Vec::new();
         let mut outcomes = Vec::with_capacity(files.len());
         let mut result = Ok(());
+        let mut restored = true;
         for file in first.into_iter().chain(last) {
             let kept = validate_relative(&file.path).ok().and_then(|rel| {
                 let old = read_existing(root, &rel, MAX_DOCUMENT_BYTES as u64).ok()?;
@@ -155,10 +156,9 @@ impl ConfigApply {
             });
             match self.apply_file(root, file) {
                 Ok(outcome) => {
-                    if outcome.changed
-                        && let Some(kept) = kept
-                    {
-                        before.push(kept);
+                    if outcome.changed {
+                        restored &= kept.is_some();
+                        before.extend(kept);
                     }
                     outcomes.push(outcome);
                 }
@@ -173,7 +173,6 @@ impl ConfigApply {
         let Err(error) = result else {
             return Ok(outcomes);
         };
-        let mut restored = true;
         for (rel, old) in before.iter().rev() {
             if let Err(reason) = self.put_back(root, rel, old.as_deref()) {
                 tracing::warn!(%reason, path = %rel, "cannot put a configuration file back");
@@ -181,6 +180,13 @@ impl ConfigApply {
             }
         }
         Err(FailedApply { error, restored })
+    }
+
+    /// Whether applying `files` would change nothing. Blocking.
+    pub(super) fn in_place(&self, root: &Confined, files: &[ConfigFile]) -> bool {
+        files
+            .iter()
+            .all(|file| self.plan_file(root, file).is_ok_and(|p| !p.changed))
     }
 
     fn put_back(&self, root: &Confined, rel: &str, old: Option<&[u8]>) -> Result<(), String> {
@@ -200,31 +206,25 @@ impl ConfigApply {
         }
     }
 
-    fn apply_file(&self, root: &Confined, file: &ConfigFile) -> Result<FileOutcome, CommandError> {
+    /// What applying `file` comes to; nothing is changed yet.
+    fn plan_file(&self, root: &Confined, file: &ConfigFile) -> Result<Planned, CommandError> {
         let rel = validate_relative(&file.path).map_err(|e| fs_error(&FsError::from(e)))?;
         let edit = file.edit.as_ref();
         let cap = edit
             .and_then(|e| e.max_bytes)
             .unwrap_or(self.default_max_bytes)
             .min(MAX_DOCUMENT_BYTES as u64);
-        let resource = edit.and_then(|e| e.resource.clone());
-        let restart_required = edit.is_some_and(|e| e.restart_required);
 
         if edit.is_some_and(|e| e.format == ConfigFormat::Deleted) {
             let changed = match root.kind(&rel).map_err(|e| fs_error(&e))? {
                 None => false,
                 Some(EntryKind::Dir) => return Err(fs_error(&FsError::IsDirectory { path: rel })),
-                Some(_) => {
-                    root.remove(&rel).map_err(|e| fs_error(&e))?;
-                    true
-                }
+                Some(_) => true,
             };
-            return Ok(FileOutcome {
-                path: rel,
-                resource,
-                sha256: None,
+            return Ok(Planned {
+                rel,
+                text: None,
                 changed,
-                restart_required,
             });
         }
 
@@ -236,25 +236,38 @@ impl ConfigApply {
         if new_text.len() as u64 > cap {
             return Err(too_large(&rel, cap));
         }
-        let changed = existing.as_deref() != Some(new_text.as_bytes());
-        if changed {
-            if let Some((parent, _)) = rel.rsplit_once('/') {
-                root.create_dir_all(parent).map_err(|e| fs_error(&e))?;
+        Ok(Planned {
+            changed: existing.as_deref() != Some(new_text.as_bytes()),
+            rel,
+            text: Some(new_text),
+        })
+    }
+
+    fn apply_file(&self, root: &Confined, file: &ConfigFile) -> Result<FileOutcome, CommandError> {
+        let Planned { rel, text, changed } = self.plan_file(root, file)?;
+        match &text {
+            _ if !changed => {}
+            None => root.remove(&rel).map_err(|e| fs_error(&e))?,
+            Some(text) => {
+                if let Some((parent, _)) = rel.rsplit_once('/') {
+                    root.create_dir_all(parent).map_err(|e| fs_error(&e))?;
+                }
+                atomic::write(root, &rel, text.as_bytes()).map_err(|e| fs_error(&e))?;
+                self.hand_back.hand_back(root, &rel).map_err(|e| {
+                    CommandError::new(
+                        "ownership_failed",
+                        format!("could not hand `{rel}` to the game account: {}", e.kind()),
+                    )
+                })?;
             }
-            atomic::write(root, &rel, new_text.as_bytes()).map_err(|e| fs_error(&e))?;
-            self.hand_back.hand_back(root, &rel).map_err(|e| {
-                CommandError::new(
-                    "ownership_failed",
-                    format!("could not hand `{rel}` to the game account: {}", e.kind()),
-                )
-            })?;
         }
+        let edit = file.edit.as_ref();
         Ok(FileOutcome {
-            sha256: Some(sha256_hex(new_text.as_bytes())),
+            sha256: text.map(|text| sha256_hex(text.as_bytes())),
             path: rel,
-            resource,
+            resource: edit.and_then(|e| e.resource.clone()),
             changed,
-            restart_required,
+            restart_required: edit.is_some_and(|e| e.restart_required),
         })
     }
 }
@@ -298,6 +311,16 @@ fn render_edit(
         _ => None,
     };
     formats::apply(content, existing, &items, mode).map_err(|e| format_error(rel, &e))
+}
+
+/// What applying one file comes to.
+struct Planned {
+    /// Validated path relative to the install directory.
+    rel: String,
+    /// The whole new content; `None` when the file goes away.
+    text: Option<String>,
+    /// The file on disk is not like that yet.
+    changed: bool,
 }
 
 /// A failed [`ConfigApply::apply_all`].

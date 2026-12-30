@@ -9,8 +9,8 @@
 //! effective configuration is the same or changed with the default only, as with any edit of a
 //! default. [`restamp`] keeps the record of `servers::host_profile` in step.
 //!
-//! No layer can hold ports, so a server gets ports for the roles the new definition adds in the
-//! same transaction, as far as its host has free ones.
+//! No layer can hold ports, so a server gets ports for the roles the new definition adds, and the
+//! transports a role speaks from now on, in the same transaction, as far as its host has free ones.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -119,6 +119,8 @@ pub enum Cause {
     Link {
         /// Owner of the new shared profile.
         owner: Option<String>,
+        /// Nobody asked for it, so a game that somebody unlinked stays as it is.
+        unasked: bool,
     },
     /// The entry changed; the game already follows it.
     Update,
@@ -368,7 +370,7 @@ impl Plan {
         outcome.not_moved.truncate(MAX_LISTED);
 
         let shared = match (&beneath, cause) {
-            (Some(overlay), Cause::Link { owner }) => {
+            (Some(overlay), Cause::Link { owner, .. }) => {
                 let json = document(overlay)?;
                 rules.parse_overlay(&serde_json::from_str(&json).map_err(ApiError::internal)?)?;
                 Some(ProfileRow {
@@ -676,7 +678,10 @@ impl Links {
         game: &GameRow,
         target: &LinkTarget,
     ) -> Result<Result<Outcome, ApiError>, DbError> {
-        let cause = Cause::Link { owner: None };
+        let cause = Cause::Link {
+            owner: None,
+            unasked: true,
+        };
         self.replace_in(tx, game, target, &cause, false, Box::new(|_| Ok(())))
             .await
     }
@@ -707,6 +712,13 @@ impl Links {
                 )));
             }
             _ => {}
+        }
+        if matches!(cause, Cause::Link { unasked: true, .. })
+            && self.games.unlinked_in(tx, &game.id).await?
+        {
+            return Ok(Err(ApiError::Conflict(
+                "somebody unlinked the game meanwhile".into(),
+            )));
         }
         let before = self.snapshot(tx, &game.id).await?;
         // Nothing is written yet, so an error may end the transaction normally.

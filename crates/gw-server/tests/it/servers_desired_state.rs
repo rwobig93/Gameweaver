@@ -37,6 +37,7 @@ fn desired(n: u128, running: bool) -> DesiredServer {
         running,
         config_revision: 1,
         start_pending: false,
+        start_command: None,
     }
 }
 

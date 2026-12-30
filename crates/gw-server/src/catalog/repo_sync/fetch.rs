@@ -98,11 +98,14 @@ pub fn custom_archive(url: &str, branch: &str) -> Result<String, String> {
     let host = parsed.host_str().unwrap_or_default();
     let path = parsed.path().trim_matches('/');
     if is_archive(path) {
+        if is_github(host) {
+            return github_archive(path).ok_or_else(|| GITHUB_ADDRESS.to_owned());
+        }
         return Ok(url.to_owned());
     }
     let path = path.strip_suffix(".git").unwrap_or(path);
     let mut encoded_branch = String::new();
-    if host.eq_ignore_ascii_case("github.com") {
+    if is_github(host) {
         for (i, part) in branch.split('/').enumerate() {
             if i > 0 {
                 encoded_branch.push('/');
@@ -124,6 +127,26 @@ pub fn custom_archive(url: &str, branch: &str) -> Result<String, String> {
     ))
 }
 
+const GITHUB_ADDRESS: &str = "must be https://github.com/<owner>/<repository>, with the branch in \
+     catalog.custom_branch; GitHub redirects its other downloads to another host, which is not \
+     followed";
+
+fn is_github(host: &str) -> bool {
+    ["github.com", "www.github.com"]
+        .iter()
+        .any(|known| host.eq_ignore_ascii_case(known))
+}
+
+/// Where GitHub redirects the archive address `<owner>/<repository>/archive/<ref>.tar.gz` to.
+fn github_archive(path: &str) -> Option<String> {
+    let (repository, reference) = path.split_once("/archive/")?;
+    let reference = reference
+        .strip_suffix(".tar.gz")
+        .filter(|r| !r.is_empty())?;
+    (repository.split('/').count() == 2)
+        .then(|| format!("https://codeload.github.com/{repository}/tar.gz/{reference}"))
+}
+
 fn is_archive(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
     [".tar.gz", ".tgz"].iter().any(|end| path.ends_with(end))
@@ -140,10 +163,19 @@ pub fn check_custom_url(value: &str) -> Result<(), String> {
     let path = url.path().trim_matches('/');
     let parts: Vec<&str> = path.split('/').collect();
     let plain = !path.contains('%') && parts.iter().all(|p| !p.is_empty());
-    let github = url
-        .host_str()
-        .is_some_and(|h| h.eq_ignore_ascii_case("github.com"));
-    if is_archive(path) || (plain && parts.len() >= 2 && (!github || parts.len() == 2)) {
+    if url.host_str().is_some_and(is_github) {
+        let known = if is_archive(path) {
+            github_archive(path).is_some()
+        } else {
+            parts.len() == 2
+        };
+        return if plain && known {
+            Ok(())
+        } else {
+            Err(GITHUB_ADDRESS.to_owned())
+        };
+    }
+    if is_archive(path) || (plain && parts.len() >= 2) {
         Ok(())
     } else {
         Err(
@@ -284,7 +316,7 @@ mod tests {
                 "https://codeload.github.com/me/my-catalog/tar.gz/refs/heads/feat/x",
             ),
             (
-                "https://github.com/me/my-catalog.git",
+                "https://www.github.com/me/my-catalog.git",
                 "stable",
                 "https://codeload.github.com/me/my-catalog/tar.gz/refs/heads/stable",
             ),
@@ -302,6 +334,43 @@ mod tests {
             assert!(check_custom_url(url).is_ok(), "{url}");
             assert_eq!(custom_archive(url, branch).as_deref(), Ok(archive));
         }
+    }
+
+    /// GitHub answers these with a redirect to another host, which is not followed.
+    #[test]
+    fn an_archive_address_of_github_becomes_the_one_it_redirects_to() {
+        for (path, archive) in [
+            (
+                "archive/refs/heads/feat/x.tar.gz",
+                "tar.gz/refs/heads/feat/x",
+            ),
+            ("archive/refs/tags/v1.tar.gz", "tar.gz/refs/tags/v1"),
+            ("archive/v1.2.0.tar.gz", "tar.gz/v1.2.0"),
+        ] {
+            let url = format!("https://github.com/me/my-catalog/{path}");
+            assert_eq!(check_custom_url(&url), Ok(()));
+            assert_eq!(
+                custom_archive(&url, "stable"),
+                Ok(format!(
+                    "https://codeload.github.com/me/my-catalog/{archive}"
+                ))
+            );
+        }
+        for path in [
+            "releases/download/v1/catalog.tar.gz",
+            "archive/v1.tgz",
+            "archive/.tar.gz",
+            "raw/main/catalog.tar.gz",
+        ] {
+            let url = format!("https://github.com/me/my-catalog/{path}");
+            let reason = check_custom_url(&url).unwrap_err();
+            assert!(
+                reason.contains("https://github.com/<owner>/<repository>"),
+                "{reason}"
+            );
+        }
+        let direct = "https://codeload.github.com/me/my-catalog/tar.gz/refs/heads/x.tar.gz";
+        assert_eq!(custom_archive(direct, "stable").as_deref(), Ok(direct));
     }
 
     #[test]

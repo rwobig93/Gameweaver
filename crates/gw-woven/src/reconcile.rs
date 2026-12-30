@@ -41,7 +41,7 @@ use crate::runtime::{ActualState, AttachOutcome, Condition, Runtime, RuntimeErro
 use crate::state::{Outbox, OutboxClass, ServerRecord, StateError, StateStore, unix_now};
 
 /// How long a start the server announced is waited for before the host starts the game with the
-/// profile it has.
+/// profile it has. The time counts from the end of the server's last command before that start.
 const START_EXPECTED_SECS: i64 = 600;
 /// Stored desired state of a server that should run.
 pub const DESIRED_RUNNING: &str = "running";
@@ -280,6 +280,24 @@ enum Sink {
     Writer(OutboxWriter),
 }
 
+/// The starts that bring a new profile, by server.
+#[derive(Debug, Default)]
+struct Starts {
+    /// The ones on their way.
+    expected: HashMap<Uuid, Expected>,
+    /// The last start or restart that ended. A sync that was sent before the end may still name it.
+    ended: HashMap<Uuid, Uuid>,
+}
+
+/// A start on its way.
+#[derive(Debug, Clone, Copy)]
+struct Expected {
+    command: Option<Uuid>,
+    /// Until when it is waited for. `None` while the server runs: if the game ends by itself it
+    /// is restarted as ever, and only the end of a command begins the wait.
+    until: Option<i64>,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Drift {
     since: i64,
@@ -298,8 +316,7 @@ struct Inner {
     user: Mutex<HashSet<Uuid>>,
     conditions: Mutex<HashMap<Uuid, Seen>>,
     newest_sync: tokio::sync::Mutex<u64>,
-    /// Servers whose start is on its way, with the time until which it is waited for.
-    expected: Mutex<HashMap<Uuid, i64>>,
+    starts: Mutex<Starts>,
 }
 
 /// The last reported condition and degraded launch steps of a live server.
@@ -350,7 +367,7 @@ impl Reconciler {
                 user: Mutex::new(HashSet::new()),
                 conditions: Mutex::new(HashMap::new()),
                 newest_sync: tokio::sync::Mutex::new(0),
-                expected: Mutex::new(HashMap::new()),
+                starts: Mutex::default(),
             }),
         }
     }
@@ -584,6 +601,9 @@ impl Reconciler {
         let by_user = locked(&self.inner.user).remove(&id);
         let observed = if by_user { Reason::User } else { start_reason };
         if actual.is_alive() {
+            if let Some(expected) = locked(&self.inner.starts).expected.get_mut(&id) {
+                expected.until = None;
+            }
             let condition = self.inner.runtime.condition(id);
             let degraded = self.inner.runtime.degraded_steps(id);
             let changed = {
@@ -655,14 +675,41 @@ impl Reconciler {
 
     /// Whether the server said that a start with a new profile is on its way.
     fn start_expected(&self, id: Uuid, now: i64) -> bool {
-        let mut expected = locked(&self.inner.expected);
-        match expected.get(&id) {
-            Some(until) if now < *until => true,
-            Some(_) => {
-                expected.remove(&id);
-                false
+        locked(&self.inner.starts)
+            .expected
+            .get(&id)
+            .and_then(|expected| expected.until)
+            .is_some_and(|until| now < until)
+    }
+
+    /// Take from `desired` whether a start is on its way; `ended` says that it has ended.
+    fn note_start(&self, desired: &DesiredServer, ended: bool, now: i64) {
+        let (id, command) = (desired.server_id, desired.start_command);
+        let mut starts = locked(&self.inner.starts);
+        // The ids of a server's commands grow in the order they run.
+        let ended = ended || command.is_some_and(|c| starts.ended.get(&id) >= Some(&c));
+        if ended || !desired.running || !desired.start_pending {
+            starts.expected.remove(&id);
+        } else if starts.expected.get(&id).map(|e| e.command) != Some(command) {
+            let until = Some(now + START_EXPECTED_SECS);
+            starts.expected.insert(id, Expected { command, until });
+        }
+    }
+
+    /// A command that kept `server` to itself has ended; `start` is its id when it was a start.
+    fn command_ended(&self, server: Uuid, start: Option<Uuid>) {
+        let mut starts = locked(&self.inner.starts);
+        let Some(start) = start else {
+            if let Some(expected) = starts.expected.get_mut(&server) {
+                expected.until = Some(self.inner.clock.now() + START_EXPECTED_SECS);
             }
-            None => false,
+            return;
+        };
+        starts.ended.insert(server, start);
+        if let Some(expected) = starts.expected.get(&server)
+            && expected.command.is_none_or(|command| command <= start)
+        {
+            starts.expected.remove(&server);
         }
     }
 
@@ -853,16 +900,15 @@ impl Reconciler {
         let mut report = SyncReport::default();
         for desired in servers {
             let id = desired.server_id.to_string();
-            {
-                let mut expected = locked(&self.inner.expected);
-                if desired.running && desired.start_pending {
-                    expected
-                        .entry(desired.server_id)
-                        .or_insert(now + START_EXPECTED_SECS);
-                } else {
-                    expected.remove(&desired.server_id);
-                }
-            }
+            let ended = match desired.start_command {
+                Some(command) => state
+                    .journal
+                    .get(&command.to_string())
+                    .await?
+                    .is_some_and(|entry| entry.status.is_terminal()),
+                None => false,
+            };
+            self.note_start(desired, ended, now);
             let value = if desired.running {
                 DESIRED_RUNNING
             } else {
@@ -894,7 +940,7 @@ impl Reconciler {
         } else {
             DESIRED_STOPPED
         };
-        locked(&self.inner.expected).remove(&server_id);
+        locked(&self.inner.starts).expected.remove(&server_id);
         let known = state.servers.set_desired(&id, value, now).await?.is_some();
         if known {
             state.reconcile.release(&id, now).await?;
@@ -1056,6 +1102,19 @@ const fn intent_of(kind: &CommandKind) -> Option<bool> {
     }
 }
 
+/// Notes the end of a command, also when its task is aborted.
+struct Ending {
+    reconciler: Reconciler,
+    server: Uuid,
+    start: Option<Uuid>,
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.reconciler.command_ended(self.server, self.start);
+    }
+}
+
 /// A handler run under the server's lock (when `exclusive`) after recording the intent of
 /// its command.
 struct Gated {
@@ -1079,6 +1138,12 @@ impl Handler for Gated {
                 },
                 None => None,
             };
+            // Dropped before the lock, so the next pass knows of it.
+            let _ending = server.filter(|_| exclusive).map(|server| Ending {
+                reconciler: reconciler.clone(),
+                server,
+                start: (intent_of(&kind) == Some(true)).then(|| ctx.command_id()),
+            });
             ctx.touch();
             if let (Some(id), Some(running)) = (server, intent_of(&kind)) {
                 reconciler
