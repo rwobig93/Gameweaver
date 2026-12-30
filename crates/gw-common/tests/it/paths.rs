@@ -282,6 +282,31 @@ fn confined_reads_writes_lists_renames_and_removes() {
     assert!(fx.root.exists(), "the root itself stays");
 }
 
+#[test]
+fn find_files_names_regular_files_up_to_a_limit() {
+    let fx = Fixture::new();
+    let c = fx.confined();
+    c.create_dir_all("a/b.txt").unwrap();
+    for name in ["c.txt", "d.txt", "e.md"] {
+        c.create(&format!("a/{name}")).unwrap();
+    }
+    let find = |rel: &str, limit: usize| {
+        let (mut names, all) = c.find_files(rel, limit, |n| n.ends_with(".txt"))?;
+        names.sort();
+        Ok::<_, FsError>((names, all))
+    };
+    let files = vec!["c.txt".to_owned(), "d.txt".to_owned()];
+    assert_eq!(find("a", 5).unwrap(), (files.clone(), true));
+    assert_eq!(
+        find("a", 4).unwrap(),
+        (files, true),
+        "the directory is none"
+    );
+    assert!(!find("a", 3).unwrap().1);
+    assert_eq!(find("a", 0).unwrap(), (Vec::new(), false));
+    assert!(find("missing", 5).is_err());
+}
+
 // ---------------------------------------------------------------------------------------------
 // Confined: link and junction escapes
 
@@ -301,6 +326,9 @@ fn symlink_inside_root_pointing_outside_is_refused() {
     }
     let c = fx.confined();
     let owner = current_owner(&fx.outside.join("secret.txt"));
+    let any = |_: &str| true;
+    assert!(c.find_files("out", 9, any).is_err());
+    assert_eq!(c.find_files("", 9, any).unwrap(), (Vec::new(), true));
     assert!(c.open_read("out/secret.txt").is_err());
     assert!(c.open_read("secret-link.txt").is_err());
     assert!(c.create("out/new.txt").is_err());

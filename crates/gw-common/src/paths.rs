@@ -587,6 +587,34 @@ mod confined {
             Ok(out)
         }
 
+        /// Names of the regular files in the directory `rel` (`""` for the root) that `wanted`
+        /// takes, and whether these are all: only the first `limit` entries are read. Links and
+        /// directories are left out.
+        pub fn find_files(
+            &self,
+            rel: &str,
+            limit: usize,
+            wanted: impl Fn(&str) -> bool,
+        ) -> Result<(Vec<String>, bool), FsError> {
+            let (dir, rel) = self.dir_or_root(rel)?;
+            let mut names = Vec::new();
+            let entries = dir.entries().map_err(|e| FsError::io(&rel, e))?;
+            for (read, entry) in entries.enumerate() {
+                if read == limit {
+                    return Ok((names, false));
+                }
+                let entry = entry.map_err(|e| FsError::io(&rel, e))?.file_name();
+                let name = entry.to_string_lossy();
+                if wanted(&name) {
+                    let found = probe(&dir, &entry).map_err(|e| FsError::io(&rel, e))?;
+                    if found.kind == EntryKind::File {
+                        names.push(name.into_owned());
+                    }
+                }
+            }
+            Ok((names, true))
+        }
+
         /// Removes `rel`: a file, a link (as a link, never its target) or a directory tree.
         /// Directory contents are removed entry by entry without following links. The root
         /// itself is never removed.

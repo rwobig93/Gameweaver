@@ -597,7 +597,13 @@ fn file_times_are_kept_only_when_asked_for_and_only_when_they_are_past() {
             let meta = fs::metadata(fx.root.join("out").join(path)).unwrap();
             meta.modified().unwrap()
         };
-        for path in ["saves", "saves/none", "saves/later", "saves/far", "saves/broken"] {
+        for path in [
+            "saves",
+            "saves/none",
+            "saves/later",
+            "saves/far",
+            "saves/broken",
+        ] {
             assert!((before..after).contains(&time(path)), "{path}");
         }
         let stored = SystemTime::UNIX_EPOCH + Duration::from_secs(past);
