@@ -17,6 +17,7 @@
 //!    Files that no install placed stay.
 //! 6. Optionally the server runs once so the game writes its default files.
 
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,7 +32,7 @@ use uuid::Uuid;
 
 use super::discovery::Discovery;
 use super::download::{Downloader, SourceFactory};
-use super::merge::{self, Merged, STAGING_DIR, SavePaths};
+use super::merge::{self, Merged, STAGING_DIR, SavePaths, Staged};
 use super::requirements::{self, CommandJavaProbe, JavaProbe};
 use super::{
     InstallEnv, InstallError, Layout, ManualPlan, ProgressSink, hash_algorithm, is_reserved,
@@ -205,7 +206,11 @@ impl ManualInstaller {
     }
 
     /// Put the files an update replaced back. The server must be stopped.
-    pub async fn rollback(&self, server_id: Uuid) -> Result<(), InstallError> {
+    pub async fn rollback(
+        &self,
+        server_id: Uuid,
+        sink: &dyn ProgressSink,
+    ) -> Result<(), InstallError> {
         let id = server_id.to_string();
         let record = self
             .state
@@ -215,13 +220,14 @@ impl ManualInstaller {
             .ok_or(InstallError::NoPrevious)?;
         self.stop_for_install(&record, false).await?;
         let dir = PathBuf::from(&record.install_dir);
-        let version = blocking(move || {
+        let back = blocking(move || {
             let install = Confined::open_root(&dir)?;
             merge::restore_previous(&install)
         })
         .await?;
+        report_kept(&back.merged, &id, sink).await;
         let mut restored = record;
-        restored.build_version = version;
+        restored.build_version = back.version;
         restored.updated_at = unix_now();
         self.state.servers.upsert(&restored).await?;
         // Only now: until the version is recorded the rollback can be repeated.
@@ -382,6 +388,7 @@ impl ManualInstaller {
         let placed = {
             let (staging, install) = (Arc::clone(staging), Arc::clone(install));
             let (rel, command, layout) = (artifact_rel, command.to_owned(), plan.layout.clone());
+            let artifact_sha256 = sha256.clone();
             let (contents, version) = (contents(record)?, plan.version.clone());
             let expected = Digest::from_hex(hash_algorithm(artifact.hash_kind), &artifact.hash)
                 .map_err(|e| InstallError::InvalidPlan(e.to_string()))?;
@@ -393,6 +400,7 @@ impl ManualInstaller {
                     file,
                     &layout,
                     &expected,
+                    &artifact_sha256,
                     max_download,
                     &command,
                     &contents,
@@ -452,11 +460,15 @@ impl ManualInstaller {
             self.env
                 .hand_back(std::path::Path::new(&record.install_dir))?;
         }
+        if plan.discovery.as_ref().is_some_and(|d| d.enabled) {
+            // Only the last message of an activity is kept.
+            report_kept(&placed, &record.server_id, sink).await;
+        }
 
         Ok(ManualInstalled {
             build_version: plan.version.clone(),
             artifact_sha256: sha256,
-            previous_kept: true,
+            previous_kept: placed.previous,
             discovered_files,
         })
     }
@@ -486,22 +498,50 @@ fn verify_staged(staging: &Confined, rel: &str, expected: &Digest) -> Result<Str
     Ok(hash::digest_reader(file, HashAlgorithm::Sha256)?.to_hex())
 }
 
-/// Says what an install left alone that its user may look for.
+/// Most files that one message names.
+const MAX_NAMED: usize = 3;
+
+/// `files` for a message: how many, and the first of them.
+fn named(files: &[String]) -> String {
+    let first = files.iter().take(MAX_NAMED).cloned().collect::<Vec<_>>();
+    let more = files.len() - first.len();
+    let more = if more == 0 {
+        String::new()
+    } else {
+        format!(" and {more} more")
+    };
+    format!("{}{more}", first.join(", "))
+}
+
+/// Says what an install or a rollback did with files that somebody may look for. It is one
+/// message, since an activity shows only its last one. Where moved files are comes first, so a
+/// message that is cut off still says it.
 async fn report_kept(merged: &Merged, server: &str, sink: &dyn ProgressSink) {
-    if let Some(first) = merged.kept.first() {
-        let count = merged.kept.len();
-        tracing::info!(%server, count, %first, "the install kept files in save and backup paths");
-        let message = format!(
-            "kept {count} files in the save and backup folders that changed or were there before, such as {first}"
-        );
-        sink.report("placing", None, &message).await;
+    let mut parts = Vec::new();
+    if !merged.moved.is_empty() {
+        let count = merged.moved.len();
+        tracing::info!(%server, count, files = %named(&merged.moved), "moved changed files away");
+        parts.push(format!(
+            "files changed or added on this host are now in {}",
+            named(&merged.moved)
+        ));
     }
     if let Some(dir) = &merged.set_aside {
         tracing::warn!(%server, %dir, "kept folders that an older Woven replaced");
-        let message = format!(
-            "folders that an earlier update replaced, with any saves in them, are now in {dir}"
-        );
-        sink.report("placing", None, &message).await;
+        parts.push(format!(
+            "files that an earlier update replaced, with any saves in them, are now in {dir}"
+        ));
+    }
+    if !merged.kept.is_empty() {
+        let count = merged.kept.len();
+        tracing::info!(%server, count, files = %named(&merged.kept), "left changed files in place");
+        parts.push(format!(
+            "changed files left as they are: {}",
+            named(&merged.kept)
+        ));
+    }
+    if !parts.is_empty() {
+        sink.report("placing", None, &parts.join("; ")).await;
     }
 }
 
@@ -574,6 +614,7 @@ fn place(
     mut file: std::fs::File,
     layout: &Layout,
     expected: &Digest,
+    artifact_sha256: &str,
     max_download: u64,
     command: &str,
     contents: &Contents,
@@ -582,16 +623,16 @@ fn place(
     version: &str,
 ) -> Result<Merged, InstallError> {
     let recovered = merge::recover(install, installed_version.as_deref())?;
-    let installed_version = match recovered {
-        Some(recovered) => recovered.version,
-        None => installed_version,
+    let (installed_version, undone) = match recovered {
+        Some(recovered) => (recovered.version, recovered.merged),
+        None => (installed_version, Merged::default()),
     };
     install.create_dir_all(STAGING_DIR)?;
     let stage = format!("{STAGING_DIR}/{command}");
     if install.kind(&stage)?.is_some() {
         install.remove(&stage)?;
     }
-    let root = match layout {
+    let (root, hashes) = match layout {
         Layout::Binary { path } => {
             let path = validate_relative(path).map_err(FsError::from)?;
             let staged = format!("{stage}/{path}");
@@ -609,7 +650,8 @@ fn place(
             if contents.programs.contains(&path) {
                 allow_running(install, &staged)?;
             }
-            stage
+            let hashes = HashMap::from([(path, artifact_sha256.to_owned())]);
+            (stage, hashes)
         }
         Layout::Archive {
             strip_components,
@@ -629,13 +671,13 @@ fn place(
                 links: LinkPolicy::Reject,
                 strip_components: usize::try_from(*strip_components).unwrap_or(usize::MAX),
             };
-            archive::extract(&mut file, kind, install, &stage, &options)?;
+            let (_, hashes) = archive::extract_hashed(&mut file, kind, install, &stage, &options)?;
             if install.sub(&stage)?.list_dir("")?.is_empty() {
                 return Err(InstallError::EmptyArchive);
             }
             let root = match &contents.folder {
                 Some(folder) => find_folder(install, &stage, folder)?,
-                None => stage,
+                None => stage.clone(),
             };
             let entries = install.sub(&root)?.list_dir("")?;
             if entries.is_empty() {
@@ -647,10 +689,30 @@ fn place(
             for program in &contents.programs {
                 allow_running(install, &format!("{root}/{program}"))?;
             }
-            root
+            // The hashes have the paths of the whole archive.
+            let folder = root.strip_prefix(&stage).unwrap_or_default();
+            let folder = folder.trim_start_matches('/').to_owned();
+            let below = |path: &str| -> Option<String> {
+                if folder.is_empty() {
+                    return Some(path.to_owned());
+                }
+                let rest = path.strip_prefix(&folder)?.strip_prefix('/')?;
+                Some(rest.to_owned())
+            };
+            let hashes = hashes
+                .iter()
+                .filter_map(|(path, hash)| Some((below(path)?, hash.to_hex())))
+                .collect();
+            (root, hashes)
         }
     };
-    merge::merge(install, &root, saves, installed_version, version)
+    let staged = Staged {
+        root: &root,
+        hashes,
+    };
+    let mut merged = merge::merge(install, &staged, saves, installed_version, version)?;
+    merged.add(undone);
+    Ok(merged)
 }
 
 fn read_up_to(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {

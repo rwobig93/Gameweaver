@@ -1613,12 +1613,26 @@ async fn a_command_with_a_manual_plan_reaches_the_manual_installer() {
     );
     assert_eq!(steam.load(Ordering::SeqCst), 1);
 
-    // The rollback removes what the first install added.
+    // There is no version to go back to: a rollback of the first install would remove the game.
+    let first_only = command(CommandKind::ServerRollback { server_id: server });
+    rig.send(&first_only).await;
+    assert_eq!(
+        failed_code(&rig.result(first_only.command_id).await),
+        "no_previous"
+    );
+    assert_eq!(std::fs::read(&jar).unwrap(), data);
+
+    let second = install(Some(plan("other.jar")));
+    rig.send(&second).await;
+    let result = rig.result(second.command_id).await;
+    assert_eq!(result.outcome, Outcome::Succeeded, "{result:?}");
+    assert!(!jar.exists());
+
     let rollback = command(CommandKind::ServerRollback { server_id: server });
     rig.send(&rollback).await;
     let result = rig.result(rollback.command_id).await;
     assert_eq!(result.outcome, Outcome::Succeeded, "{result:?}");
-    assert!(!jar.exists());
+    assert_eq!(std::fs::read(&jar).unwrap(), data);
     // The result names no version, so the inventory goes out before it.
     let listed = rig
         .link

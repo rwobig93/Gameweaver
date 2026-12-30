@@ -115,18 +115,23 @@ Servers of a manual game install the current file. [Update and roll back](game-s
 
 An update works file by file:
 
-- Files of the new version replace the old ones. Files that the last version brought and the new one lacks go away
+- Files of the new version replace the old ones. Files that the last version brought and the new one lacks go away, unless they changed
 - Everything else stays, such as worlds, saves, logs and mods, in every folder
-- In the save and backup folders of the game definition, a file that changed since the last install stays, even if the new version has one with the same name. The activity then says which files were kept. To get the file of the new version, delete yours before the update
-- A file you changed anywhere else, such as a settings file that comes with the game, is replaced if the new version has it. Your copy waits in `.gameweaver/previous/files` until the next update
+- In the save and backup folders of the game definition, a file that changed since the last install stays, even if the new version has one with the same name. To get the file of the new version, delete yours before the update
+- A file that changed anywhere else, such as a settings file that comes with the game, is replaced if the new version has it. Your copy moves to a numbered folder in `.gameweaver/kept` in the server's folder
 
-One previous version is kept. A roll back puts its files back and leaves files that were created since the update alone
+The activity of the update names the first of the files that stayed and of those that moved, with their new place. No update or roll back deletes anything in `.gameweaver/kept`. Delete the folders in it when you no longer need them, because every update can add one
+
+One previous version is kept. A roll back puts its files back, also those the update moved to `.gameweaver/kept`. What was created since the update stays. If the game or you changed a file since the update and the old one comes back to its place, a save stays as it is, and any other file moves to `.gameweaver/kept` first. After the first install there is no previous version, so a roll back is refused
 
 ### After an update from an older Woven
 
 Woven 0.2.0 and older replaced folders as a whole. If a game saves inside its program folder, one update moved the saves away. The next update with a newer Woven puts everything that was moved into `.gameweaver/kept/1` in the server's folder and never deletes it. Look there for missing saves, copy them back while the server is stopped, then delete the folder
 
-The first update after that cannot tell which files the last version brought, so files the new version no longer has stay. Existing files in save and backup folders stay too
+The first update after that cannot tell which files the last version brought or whether you changed them:
+
+- Files the new version no longer has stay, and so do existing files in save and backup folders
+- Any other file the new version has is replaced. The old one is only in `.gameweaver/previous/files` until the next update. If you changed files that come with the game, copy them before you update again
 
 ### When an install fails
 
@@ -147,7 +152,8 @@ The first update after that cannot tell which files the last version brought, so
 | `install_too_many_files` | The version has more files than Woven can keep a list of |
 | `server_running` | Stop the server first |
 | `rollback_layout_changed` | The last update moved the server files to other folders. Restore a [backup](backups.md) instead |
-| `rollback_unsupported`, `server_not_installed`, `no_previous` | There is nothing to roll back |
+| `rollback_unsupported`, `server_not_installed` | There is nothing to roll back |
+| `no_previous` | There is no version before this one. If there was one and the host has Woven 0.2.0 or older, [update Woven](updates.md#woven-updates-for-hosts) first |
 
 ## API
 

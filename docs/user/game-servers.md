@@ -43,7 +43,7 @@ The header shows the address players connect to, with a copy button. Steam games
 2. Choose whether to take a backup first and, for Steam games, to verify the game files
 3. Confirm. A running server is stopped for the update
 
-To undo the last update of a manual game, stop the server and choose **Roll back** on the **Overview** tab. Steam games cannot be rolled back
+To undo the last update of a manual game, stop the server and choose **Roll back** on the **Overview** tab. Changed files are [kept](manual-games.md#install-update-and-roll-back-on-a-host). Steam games and a game that was never updated cannot be rolled back
 
 ## Change settings
 

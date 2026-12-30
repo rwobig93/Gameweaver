@@ -281,7 +281,8 @@ impl Handler for RollbackManual {
                 ));
             };
             // Not cancelable: a rollback stopped half way would leave a mix of both versions.
-            let rollback = installer.rollback(server_id);
+            let sink = ContextSink(&ctx);
+            let rollback = installer.rollback(server_id, &sink);
             let mut rollback = std::pin::pin!(rollback);
             loop {
                 tokio::select! {

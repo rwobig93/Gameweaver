@@ -9,8 +9,8 @@ use gw_common::paths::Confined;
 use gw_gamedef::Definition;
 
 use super::{
-    INSTALLED_LIST, InstallError, MANIFEST, Merged, PREVIOUS_DIR, STAGING_DIR, SavePaths, discard,
-    merge, recover, restore_previous,
+    INSTALLED_LIST, InstallError, KEPT_DIR, MANIFEST, Merged, PREVIOUS_DIR, PREVIOUS_FILES,
+    STAGING_DIR, SavePaths, Staged, discard, merge, recover, restore_previous, sha256_of,
 };
 
 thread_local! {
@@ -83,9 +83,9 @@ impl Server {
         files: &[(&str, &str)],
     ) -> Result<Merged, InstallError> {
         let recovered = recover(&self.install, from)?;
-        let from = match recovered {
-            Some(recovered) => recovered.version,
-            None => from.map(str::to_owned),
+        let (from, undone) = match recovered {
+            Some(recovered) => (recovered.version, recovered.merged),
+            None => (from.map(str::to_owned), Merged::default()),
         };
         let stage = format!("{STAGING_DIR}/{to}");
         if self.install.kind(&stage)?.is_some() {
@@ -98,13 +98,32 @@ impl Server {
                 None => self.write(&format!("{stage}/{path}"), content),
             }
         }
-        merge(&self.install, &stage, &self.saves, from, to)
+        // Of the others the merge takes the hash itself.
+        let known = files.iter().filter(|(path, _)| !path.ends_with('/'));
+        let hashes = known
+            .step_by(2)
+            .map(|(path, _)| {
+                let sha256 = sha256_of(&self.install, &format!("{stage}/{path}")).unwrap();
+                ((*path).to_owned(), sha256)
+            })
+            .collect();
+        let staged = Staged {
+            root: &stage,
+            hashes,
+        };
+        let mut merged = merge(&self.install, &staged, &self.saves, from, to)?;
+        merged.add(undone);
+        Ok(merged)
     }
 
     fn rollback(&self) -> Result<Option<String>, InstallError> {
-        let version = restore_previous(&self.install)?;
+        Ok(self.roll_back()?.0)
+    }
+
+    fn roll_back(&self) -> Result<(Option<String>, Merged), InstallError> {
+        let back = restore_previous(&self.install)?;
         discard(&self.install)?;
-        Ok(version)
+        Ok((back.version, back.merged))
     }
 
     fn files(&self) -> Files {
@@ -222,13 +241,11 @@ fn an_interruption_at_any_step_is_undone_by_a_rollback_and_by_the_next_update() 
             break;
         }
         match server.rollback() {
-            // The update had not begun, so this is the rollback of the first install.
-            Ok(None) => assert_eq!(server.read("game/server"), None),
             Ok(version) => {
                 assert_eq!(version.as_deref(), Some("1"));
                 assert_eq!(server.files(), before, "rollback after {steps} steps");
             }
-            // The files of the version before were gone already, and nothing had changed yet.
+            // Nothing had changed yet, and there is no version before the first install.
             Err(error) => {
                 assert_eq!(error.code(), "no_previous");
                 assert_eq!(server.files(), before, "no rollback after {steps} steps");
@@ -447,6 +464,12 @@ fn a_hostile_list_reaches_nothing_outside() {
             manifest.as_object_mut().unwrap().extend(lists);
             server.write(MANIFEST, &manifest.to_string());
         };
+        manifest(serde_json::json!({ "hashes": { bad: "00" } }));
+        assert!(server.rollback().is_err(), "hashes {bad}");
+        for dir in [bad, ".gameweaver/kept/..", ".gameweaver/kept/1/../../x"] {
+            manifest(serde_json::json!({ "set_aside": { "dir": dir, "files": ["game/x"] } }));
+            assert!(server.rollback().is_err(), "{dir}");
+        }
         for field in ["replaced", "added", "folders", "emptied"] {
             manifest(serde_json::json!({ field: [bad] }));
             assert!(server.rollback().is_err(), "{field} {bad}");
@@ -548,4 +571,336 @@ fn a_linked_file_is_replaced_as_a_link() {
     server.rollback().unwrap();
     assert_eq!(std::fs::read_link(&link).unwrap(), outside);
     server.outside_is_untouched();
+}
+
+/// One file and what happens to it.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy)]
+struct Case {
+    number: u8,
+    /// Shipped by the first version.
+    old: bool,
+    /// Shipped by the second version, with other content.
+    new: bool,
+    /// Somebody wrote it before the update; else it is as the first version placed it, if at all.
+    changed: bool,
+    /// The game writes it after the update, also where the update left no file.
+    written: bool,
+    /// In a save path.
+    save: bool,
+    /// Shipped by the third version, with other content again.
+    third: bool,
+}
+
+const BEFORE: &str = "written before the update";
+const AFTER: &str = "written after the update";
+
+impl Case {
+    const fn of(number: u8) -> Self {
+        const fn bit(number: u8, bit: u8) -> bool {
+            number & (1 << bit) != 0
+        }
+        Self {
+            number,
+            old: bit(number, 0),
+            new: bit(number, 1),
+            changed: bit(number, 2),
+            written: bit(number, 3),
+            save: bit(number, 4),
+            third: bit(number, 5),
+        }
+    }
+
+    fn path(self) -> String {
+        let folder = if self.save { "game/saves" } else { "game" };
+        format!("{folder}/part{:02}", self.number)
+    }
+
+    /// The update took the file away or put another one in its place.
+    const fn moves(self, list: bool) -> bool {
+        let own = self.old && !self.changed;
+        (self.old || self.changed) && !self.save && (self.new || (own && list))
+    }
+}
+
+/// A server that has one file for every combination, with what is known about its first install.
+struct Scene {
+    server: Server,
+    cases: Vec<Case>,
+    /// The first version was installed by a Woven that keeps a list.
+    list: bool,
+}
+
+/// What somebody wrote and may expect to find.
+type Writes = Vec<(Case, &'static str)>;
+
+impl Scene {
+    /// The first version with what was written to it.
+    fn new(list: bool, cases: &[Case]) -> Self {
+        let server = Server::new();
+        let scene = Self {
+            server,
+            cases: cases.to_vec(),
+            list,
+        };
+        scene.update(None, 1);
+        if !list {
+            std::fs::remove_file(scene.server.install.root().join(INSTALLED_LIST)).unwrap();
+            as_first_format(&scene.server, None, &[], &["game"]);
+        }
+        for case in scene.cases.iter().filter(|case| case.changed) {
+            scene.server.write(&case.path(), BEFORE);
+        }
+        scene
+    }
+
+    fn update(&self, from: Option<&str>, to: usize) -> Merged {
+        let (name, content) = [("1", "v1"), ("2", "v2"), ("3", "v3")][to - 1];
+        let cases = self.cases.iter();
+        let shipped = cases.filter(|case| [case.old, case.new, case.third][to - 1]);
+        let paths: Vec<String> = shipped.map(|case| case.path()).collect();
+        let mut files = vec![("game/server", content)];
+        files.extend(paths.iter().map(|path| (path.as_str(), content)));
+        self.server.install(from, name, &files).unwrap()
+    }
+
+    fn holds(&self, case: Case, content: &str) -> bool {
+        self.server.read(&case.path()).as_deref() == Some(content)
+    }
+
+    /// Lets the game write; returns everything written so far. What it wrote over is its own.
+    fn play(&self) -> Writes {
+        let mut writes = Writes::new();
+        for case in self.cases.iter().copied() {
+            if case.changed && !(case.written && self.holds(case, BEFORE)) {
+                writes.push((case, BEFORE));
+            }
+            if case.written {
+                self.server.write(&case.path(), AFTER);
+                writes.push((case, AFTER));
+            }
+        }
+        writes
+    }
+
+    /// The only files that may be lost, when a version ships them again: there is no list of the
+    /// first version, so it is not known whether they are its own. They wait for a rollback until
+    /// the next update.
+    const fn is_unknown(&self, case: Case) -> bool {
+        !self.list && !case.save
+    }
+
+    /// Everything written is at its place or in the folder that is never emptied, and `told`
+    /// names a file that is not at its place.
+    fn check(&self, when: &str, writes: &Writes, told: Option<&Merged>) {
+        let kept = self.kept();
+        for (case, content) in writes {
+            if self.holds(*case, content) {
+                continue;
+            }
+            let path = case.path();
+            assert!(
+                kept.iter()
+                    .any(|(at, found)| at.ends_with(&path) && found == content),
+                "{when}, list {}: `{content}` is gone: {case:?} {kept:?}",
+                self.list
+            );
+            if let Some(told) = told {
+                assert!(
+                    told.moved.iter().any(|at| at.ends_with(&path)),
+                    "{when}, list {}: nobody is told: {case:?} {told:?}",
+                    self.list
+                );
+            }
+        }
+    }
+
+    /// What lies in the folder for files that nobody may delete, with its content.
+    fn kept(&self) -> Vec<(String, String)> {
+        let install = &self.server.install;
+        let mut files = Vec::new();
+        if install.kind(KEPT_DIR).unwrap().is_some() {
+            super::files_below(install, KEPT_DIR, "", &mut |path, kind| {
+                if kind == gw_common::fs_meta::EntryKind::File {
+                    let content = self.server.read(&format!("{KEPT_DIR}/{path}")).unwrap();
+                    files.push((path, content));
+                }
+                Ok(())
+            })
+            .unwrap();
+        }
+        files
+    }
+}
+
+/// Gameweaver deletes and replaces only what it can prove to be a file it placed itself and that
+/// nobody changed since. Everything else stays, or moves to a folder that is never emptied and is
+/// named.
+#[test]
+fn no_file_that_somebody_wrote_is_ever_lost() {
+    let cases: Vec<Case> = (0..64).map(Case::of).collect();
+    for list in [true, false] {
+        // The third install empties the previous directory of the second.
+        let scene = Scene::new(list, &cases);
+        let told = scene.update(Some("1"), 2);
+        let mut lost = 0;
+        for case in cases.iter().copied().filter(|case| case.changed) {
+            if scene.is_unknown(case) && case.new {
+                // Still there for a rollback, and gone with the next update.
+                let previous = format!("{PREVIOUS_FILES}/{}", case.path());
+                let waits = scene.server.read(&previous);
+                assert_eq!(waits.as_deref(), Some(BEFORE), "{case:?}");
+                lost += 1;
+            } else {
+                scene.check("update", &vec![(case, BEFORE)], Some(&told));
+            }
+            // In the saves what somebody wrote wins, elsewhere the file of the new version.
+            assert_eq!(
+                scene.holds(case, BEFORE),
+                case.save || !case.new,
+                "{case:?}"
+            );
+        }
+        assert_eq!(lost, if list { 0 } else { 8 }, "changed and shipped again");
+        let mut writes = scene.play();
+        writes
+            .retain(|(case, content)| !(scene.is_unknown(*case) && case.new && *content == BEFORE));
+        scene.update(Some("2"), 3);
+        scene.update(Some("3"), 3);
+        scene.check("second update", &writes, None);
+
+        // A rollback gives exactly what was there, apart from what was written since.
+        let scene = Scene::new(list, &cases);
+        let first = scene.server.files();
+        scene.update(Some("1"), 2);
+        let mut writes = scene.play();
+        let (version, told) = scene.server.roll_back().unwrap();
+        assert_eq!(version.as_deref(), Some("1"));
+        scene.check("rollback", &writes, Some(&told));
+        let after = scene.server.files();
+        for case in cases.iter().copied() {
+            if case.written {
+                assert_eq!(scene.holds(case, AFTER), !case.moves(list), "{case:?}");
+            } else {
+                let path = case.path();
+                assert_eq!(after.get(&path), first.get(&path), "{case:?}");
+            }
+        }
+        // And neither does the update after it lose anything.
+        scene.update(Some("1"), 2);
+        scene.update(Some("2"), 3);
+        scene.update(Some("3"), 3);
+        writes.retain(|(case, _)| !(scene.is_unknown(*case) && (case.new || case.third)));
+        scene.check("update after a rollback", &writes, None);
+
+        // The update that nobody recorded is undone by the next one.
+        let scene = Scene::new(list, &cases);
+        scene.update(Some("1"), 2);
+        let mut writes = scene.play();
+        writes.retain(|(case, content)| {
+            // What the undone update moved for the game to write is known not to be its own.
+            let back = *content == BEFORE || !case.moves(list);
+            !(scene.is_unknown(*case) && case.third && back)
+        });
+        let told = scene.update(Some("1"), 3);
+        scene.check("undone update", &writes, Some(&told));
+    }
+}
+
+/// The same when Woven dies before any step of an update or a rollback.
+#[test]
+fn an_interruption_loses_no_file_that_somebody_wrote() {
+    /// Everything that can end after `steps` changes; false when nothing did.
+    fn end_after(steps: usize, list: bool) -> bool {
+        let cases: Vec<Case> = (0..32).map(Case::of).collect();
+        let roll_back = |scene: &Scene| match scene.server.rollback() {
+            Ok(version) => assert_eq!(version.as_deref(), Some("1")),
+            Err(error) => assert_eq!(error.code(), "no_previous"),
+        };
+
+        let scene = Scene::new(list, &cases);
+        let updated = interrupted(steps, || scene.update(Some("1"), 2)).is_some();
+        let mut writes = scene.play();
+        scene.update(Some("1"), 2);
+        writes.retain(|(case, _)| !(scene.is_unknown(*case) && case.new));
+        scene.check("update again", &writes, None);
+
+        let scene = Scene::new(list, &cases);
+        interrupted(steps, || scene.update(Some("1"), 2));
+        let writes = scene.play();
+        roll_back(&scene);
+        scene.check("rollback of a part", &writes, None);
+
+        let scene = Scene::new(list, &cases);
+        scene.update(Some("1"), 2);
+        let writes = scene.play();
+        let undone = interrupted(steps, || roll_back(&scene)).is_some();
+        roll_back(&scene);
+        scene.check("rollback again", &writes, None);
+        !(updated && undone)
+    }
+
+    const THREADS: usize = 8;
+    const MOST: usize = 200;
+    for list in [true, false] {
+        std::thread::scope(|scope| {
+            for first in 0..THREADS {
+                scope.spawn(move || {
+                    let mut steps = (first..MOST).step_by(THREADS);
+                    assert!(steps.any(|steps| !end_after(steps, list)), "it never ends");
+                });
+            }
+        });
+    }
+}
+
+#[test]
+fn a_changed_file_where_a_folder_was_makes_room_for_a_rollback() {
+    let server = played();
+    let before = server.files();
+    server.install(Some("1"), "2", V2).unwrap();
+    server.write("game/assets", "mine");
+    let (_, merged) = server.roll_back().unwrap();
+    assert_eq!(merged.moved, [".gameweaver/kept/1/game/assets"]);
+    assert_eq!(server.read(&merged.moved[0]).as_deref(), Some("mine"));
+    assert_eq!(server.files(), before);
+}
+
+#[test]
+fn there_is_no_rollback_of_a_first_install() {
+    let server = played();
+    let before = server.files();
+    for _ in 0..2 {
+        let error = server.rollback().unwrap_err();
+        assert_eq!(error.code(), "no_previous");
+        assert_eq!(server.files(), before);
+    }
+    // Nor of one by an older Woven.
+    as_first_format(&server, None, &[], &["game", "manifest.json"]);
+    assert_eq!(server.rollback().unwrap_err().code(), "no_previous");
+    assert_eq!(server.files(), before);
+}
+
+/// Without a list that can be read nothing counts as installed, so nothing is deleted.
+#[test]
+fn a_broken_list_proves_nothing() {
+    let server = played();
+    server.write(INSTALLED_LIST, "{");
+    let merged = server.install(Some("1"), "2", &V2[..1]).unwrap();
+    assert_eq!(merged.moved, [".gameweaver/kept/1/game/server"]);
+    let old = server.read(&merged.moved[0]);
+    assert_eq!(old.as_deref(), Some("v1"));
+    assert_eq!(server.read("game/old/a.lib").as_deref(), Some("a1"));
+}
+
+/// The first install puts nothing of its own over files that are there already.
+#[test]
+fn a_first_install_keeps_what_it_finds() {
+    let server = Server::new();
+    server.write("game/server", "found");
+    let merged = server.install(None, "1", V1).unwrap();
+    assert_eq!(merged.moved, [".gameweaver/kept/1/game/server"]);
+    assert_eq!(server.read(&merged.moved[0]).as_deref(), Some("found"));
+    server.install(Some("1"), "2", V2).unwrap();
+    assert_eq!(server.read(&merged.moved[0]).as_deref(), Some("found"));
 }

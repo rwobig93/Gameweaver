@@ -211,11 +211,13 @@ impl JavaProbe for FixedJava {
 #[derive(Default)]
 struct Recording {
     phases: Mutex<Vec<String>>,
+    last: Mutex<String>,
 }
 
 impl ProgressSink for Recording {
-    fn report<'a>(&'a self, phase: &'a str, _: Option<u8>, _: &'a str) -> BoxFuture<'a, ()> {
+    fn report<'a>(&'a self, phase: &'a str, _: Option<u8>, text: &'a str) -> BoxFuture<'a, ()> {
         self.phases.lock().unwrap().push(phase.to_owned());
+        text.clone_into(&mut self.last.lock().unwrap());
         Box::pin(std::future::ready(()))
     }
 
@@ -802,7 +804,7 @@ async fn an_update_keeps_the_previous_files_and_a_rollback_restores_them() {
     assert_eq!(rig.record().await.build_version.as_deref(), Some("2.0"));
 
     let installer = rig.installer(&MemorySource::new(b""));
-    installer.rollback(rig.server).await.unwrap();
+    installer.rollback(rig.server, &NoProgress).await.unwrap();
 
     assert_eq!(read_file(&dir, "server.jar"), "v1");
     assert_eq!(read_file(&dir, "lib/core.txt"), "core1");
@@ -811,8 +813,88 @@ async fn an_update_keeps_the_previous_files_and_a_rollback_restores_them() {
     assert_eq!(read_file(&dir, "world/level.dat"), "saved game");
     assert_eq!(rig.record().await.build_version.as_deref(), Some("1.0"));
 
-    let again = installer.rollback(rig.server).await.unwrap_err();
+    let again = installer
+        .rollback(rig.server, &NoProgress)
+        .await
+        .unwrap_err();
     assert_eq!(again.code(), "no_previous");
+}
+
+/// An activity shows only its last message.
+#[tokio::test]
+async fn the_last_message_says_where_changed_files_are() {
+    let rig = Rig::new().await;
+    let v1 = zip_of(&[("server.jar", b"v1"), ("a.ini", b"1"), ("b.ini", b"1")]);
+    install_version(&rig, "1", &v1).await;
+    let dir = rig.install_dir();
+    std::fs::write(dir.join("a.ini"), "mine").unwrap();
+    std::fs::write(dir.join("b.ini"), "mine").unwrap();
+
+    let v2 = zip_of(&[("server.jar", b"v2"), ("a.ini", b"2")]);
+    let mut plan = rig.plan(&v2, archive_layout());
+    plan.version = "2".into();
+    plan.discovery = Some(DiscoverySpec {
+        enabled: true,
+        delay_secs: 1,
+        stop_after: true,
+    });
+    let sink = Recording::default();
+    let installer = rig.installer(&MemorySource::new(&v2));
+    let definition = Definition::empty();
+    let install = installer.install(Uuid::new_v4(), &plan, &definition, &sink);
+    install.await.unwrap();
+    assert_eq!(
+        *sink.last.lock().unwrap(),
+        "files changed or added on this host are now in .gameweaver/kept/1/a.ini; \
+         changed files left as they are: b.ini"
+    );
+    assert_eq!(read_file(&dir, ".gameweaver/kept/1/a.ini"), "mine");
+    assert_eq!(read_file(&dir, "b.ini"), "mine");
+
+    std::fs::write(dir.join("server.jar"), "patched").unwrap();
+    installer.rollback(rig.server, &sink).await.unwrap();
+    assert_eq!(
+        *sink.last.lock().unwrap(),
+        "files changed or added on this host are now in .gameweaver/kept/2/server.jar"
+    );
+    assert_eq!(read_file(&dir, "a.ini"), "mine");
+    assert_eq!(read_file(&dir, "server.jar"), "v1");
+}
+
+/// The hashes are taken while the files are unpacked, below the folder of the archive.
+#[tokio::test]
+async fn the_list_has_the_hash_of_every_installed_file() {
+    let rig = Rig::new().await;
+    let listed = || -> std::collections::BTreeMap<String, String> {
+        let text = read_file(&rig.install_dir(), ".gameweaver/installed.json");
+        let list: serde_json::Value = serde_json::from_str(&text).unwrap();
+        serde_json::from_value(list["files"].clone()).unwrap()
+    };
+
+    let zip = zip_of(&[
+        ("top/readme", b"left out"),
+        ("top/linux/server", b"s"),
+        ("top/linux/lib/a", b"a"),
+    ]);
+    let definition: Definition = serde_json::from_value(serde_json::json!({
+        "schema_version": 1,
+        "archive_folder": { "windows": "*/linux", "linux": "*/linux" },
+    }))
+    .unwrap();
+    let plan = rig.plan(&zip, archive_layout());
+    let installer = rig.installer(&MemorySource::new(&zip));
+    let first = installer.install(Uuid::new_v4(), &plan, &definition, &NoProgress);
+    first.await.unwrap();
+    let expected = [("lib/a", sha256_hex(b"a")), ("server", sha256_hex(b"s"))];
+    assert_eq!(listed(), expected.map(|(k, v)| (k.to_owned(), v)).into());
+
+    let layout = Layout::Binary {
+        path: "bin/server".into(),
+    };
+    let plan = rig.plan(b"one file", layout);
+    install(&rig, b"one file", &plan).await.unwrap();
+    let expected = [("bin/server".to_owned(), sha256_hex(b"one file"))];
+    assert_eq!(listed(), expected.into());
 }
 
 #[tokio::test]

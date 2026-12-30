@@ -231,7 +231,7 @@ export function OverviewTab({ server, game, access, onUpdate }: OverviewTabProps
 								}
 								targetName={server.name}
 								verb="Roll back"
-								consequences="The files the last install or update replaced are put back. The server must be stopped."
+								consequences="The files of the version before the last update are put back. Files that changed since stay or move to .gameweaver/kept in the folder of the server. The server must be stopped."
 								onConfirm={() => rollback.mutateAsync()}
 							/>
 						) : null}

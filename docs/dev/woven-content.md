@@ -35,35 +35,40 @@ Flow: validate plan, acceptance, Java, definition; stop a running server through
 
 Placement: a binary is copied with `AtomicFile::create_verified` (hashed again as it is written); an archive goes through `archive::extract` into `.gameweaver/staging/<command id>` (links rejected, `max_extracted_bytes` of the plan, default ten times the download cap, entry and ratio caps from `gw-common`). On Linux each file that a launch step runs directly (no interpreter) then gets execute bits if it is part of the artifact and has none (`Confined::make_executable`: no link in the path, no second hard link); all other modes stay as the archive has them. The files of the archive, or of the folder `archive_folder` names for this system (`archive_folder_missing` without it), are then merged into the server directory. `.gameweaver` is reserved: archives cannot write there.
 
-Merge (`merge.rs`): the plan is complete before anything changes, so a refusal leaves everything as it was.
+Merge (`merge.rs`): the plan is complete before anything changes, so a refusal leaves everything as it was. A file is only ever deleted when it is proven to be one that an install placed and that nobody changed since.
 
 | File of the server | New version has it | New version lacks it |
 | --- | --- | --- |
-| placed by the last install | replaced | set aside |
-| in a save or backup path and not exactly what the last install placed | stays | stays |
-| not placed by an install | replaced | stays |
+| proven, or the same as the one of the new version | replaced, old one to `previous` | to `previous` |
+| any other, in a save or backup path | stays | stays |
+| any other, elsewhere | replaced, old one to `kept` | stays |
+| any other, elsewhere, without a list | replaced, old one to `previous` | stays |
 
-- Replaced and set aside files move to `.gameweaver/previous/files/`. Folders that this leaves empty go too
-- `.gameweaver/installed.json` lists the files the last install placed, with the SHA-256 of those in save and backup paths. These are the paths of the `save_data`, `save_path_root` and `backup_path` resources of the old and the new definition. Other changed files are not detected. Without a hash, a file there counts as changed, unless it equals the one of the new version
-- Without a list nothing is set aside. That is the case after an install by Woven 0.2.0 or older, which leaves a manifest without `format`, and when the list cannot be read
-- The previous directory of such a Woven can hold saves, because it replaced top folders as a whole. It moves to `.gameweaver/kept/<n>` instead of being deleted. A rollback of such a manifest moves the folders of the newer version there
-- A folder in the way of a file must hold only files of the last install, and a file in the way of a folder must not be a changed save (`install_path_conflict`)
+- `previous` is `.gameweaver/previous/files/`, which the next install empties. `kept` is `.gameweaver/kept/<n>/`, a new folder for every install or rollback that needs one, which Woven never empties. Folders that this leaves empty go too
+- `.gameweaver/installed.json` lists the files the last install placed, with the SHA-256 of each. A file is proven when it is listed with the hash it has now. The hashes are taken while an archive is unpacked (`archive::extract_hashed`); a single file has the one of the artifact. An update reads the listed files on the host once to compare them, and a rollback the placed ones
+- Save and backup paths are those of the `save_data`, `save_path_root` and `backup_path` resources of the old and the new definition
+- There is no list after an install by Woven 0.2.0 or older, which leaves a manifest without `format`. Its replaced files go to `previous`, so a changed one outside the save and backup paths is gone after the second update. A list that cannot be read proves nothing, and neither does a first install into a folder with files: what is replaced then goes to `kept`
+- The activity names what stayed although it changed, and the new place of what moved to `kept`. It is one message, sent last, because an activity shows only its last one
+- The previous directory of such a Woven can hold saves, because it replaced top folders as a whole. It moves to `.gameweaver/kept/<n>` instead of being deleted. A rollback of such a manifest moves everything the newer version put in place there
+- A folder in the way of a file must hold only files of the last install and no changed save, and a file in the way of a folder must not be a changed save (`install_path_conflict`)
 - Links are never followed: a link in place of a file is replaced as a link, one in place of a folder stops the install (`install_linked_folder`), and one in a save or backup path stays, with the shipped files below it left out
 - The file system decides whether two spellings are one name. Existing folders keep theirs, and a rollback restores the old spelling of files
 
-`previous/manifest.json` is written before the first change and marked `placed` after the last. It lists the replaced and added files, the created and emptied folders and the hashes of the placed saves, so every step can be undone from any point. The next install undoes an unfinished one first, also when the files were placed and the version was not recorded. A rollback marks it unfinished again, so it can be repeated until its version is recorded. It leaves placed saves that changed since alone. An older Woven refuses the manifest.
+`previous/manifest.json` is written before the first change and marked `placed` after the last. It lists the replaced files, those in `kept`, the created and emptied folders, the save paths and the hash of every placed file, so every step can be undone from any point. The next install undoes an unfinished one first, also when the files were placed and the version was not recorded. A rollback marks it unfinished again, so it can be repeated until its version is recorded. An older Woven refuses the manifest.
 
-The game account can write all of this. List and manifest are read up to 32 MiB (`install_too_many_files` when a version needs more), every path in them passes `validate_relative` and stays out of `.gameweaver`, and access goes through `Confined`.
+Undoing an install, for a rollback or after an interruption, follows the same rule. It deletes placed files that are unchanged and brings back what is in `previous` and in the `kept` folder of that install. Whatever was written since stays where it is, unless an old file comes back to that place: then a save stays, the old file is dropped, and anything else moves to a new `kept` folder first.
+
+The game account can write all of this. List and manifest are read up to 32 MiB (`install_too_many_files` when a version needs more; that is about 100,000 files with paths of 130 characters), every path in them passes `validate_relative` and stays out of `.gameweaver`, and access goes through `Confined`.
 
 Discovery (`DiscoverySpec`: `enabled`, `delay_secs` 1 to 600, default 20, `stop_after`): list the files, `Runtime::start`, wait until `status` is running (or the server exits, or the delay passes), `Runtime::stop` when `stop_after`, list again. A launch that fails is reported as progress and does not fail the install; a canceled command does.
 
 `src/install/tests.rs` covers a tampered file (nothing in the install dir, staging deleted), resume and the three-attempt limit, the size cap, zip-slip, absolute and drive entries, symlink entries, a decompression bomb, the plan's extracted-size cap, the reserved directory, update and rollback, a failed update, `stop_first`, acceptance and Java refusals before any work, the discovery delay with a paused clock, `Range` resume over HTTP, a source that ignores the range, and vendor redirects to a host outside the list or to a private address (nothing written).
 
-`src/install/merge_tests.rs` covers the merge: an interruption before every single step of an update and of a rollback, saves that changed, servers without a list, manifests of older versions, conflicts, links, hostile lists and other spellings on Windows.
+`src/install/merge_tests.rs` covers the merge: every combination of a file (shipped by the old or new version, changed, in a save path, written after the update, with or without a list) through an update, a second one, a rollback and an interruption before every single step, saves that changed, servers without a list, manifests of older versions, conflicts, links, hostile lists and other spellings on Windows.
 
 Plan: the server sends the plan in the `manual` field of `server_install` and `server_update` ([protocol](protocol.md#manual-install-plan)). `CommandPlans` validates it again, parses its definition and turns it into a `ManualPlan` (`invalid_plan` otherwise); an update takes the game id from the local `servers` row. `ManualInstaller::install` writes that row (game id, build version and definition) before anything is downloaded, which is what the runtime launches from. `install_manual::register_for_host` builds the installer from the enrollment (server URL, client identity loaded per request), the isolation config, `<state_dir>/staging` and the configured Java; without an enrollment it registers nothing.
 
-Rollback: `server_rollback` calls `ManualInstaller::rollback`, which refuses a running server and answers `no_previous` when no previous files are kept. It is not cancelable once started, since a half-restored directory is worse than either version. Its result names no version, so the handler queues an inventory before it, which tells the server the build that is back.
+Rollback: `server_rollback` calls `ManualInstaller::rollback`, which refuses a running server and answers `no_previous` when no previous files are kept or when they are those of before the first install, which would remove the game. For Woven 0.2.0 and older, which does remove it, the server refuses the rollback with the same code unless an update or two installs are on record. It is not cancelable once started, since a half-restored directory is worse than either version. Its result names no version, so the handler queues an inventory before it, which tells the server the build that is back.
 
 `exec/tests.rs` sends real commands through the executor: an invalid plan fails with `invalid_plan` before any file is written, a valid one installs and stores the definition, a command without a plan reaches the handler registered before, and a rollback restores the previous files once.
 
