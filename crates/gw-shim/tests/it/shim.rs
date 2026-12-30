@@ -6,6 +6,7 @@ use crate::support;
 use std::time::{Duration, Instant};
 
 use gw_shim::protocol::{ExitReason, StopMode};
+use gw_shim::spec::{StopSignal, StopSpec};
 use gw_woven::runtime::ipc_server::ShimEvent;
 use support::{Launch, alive, stop_signal, stop_stdin, wait_until};
 
@@ -156,21 +157,30 @@ async fn a_shutdown_signal_runs_the_stdin_stop_spec_once() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shutdown_signal_runs_the_signal_stop_spec_once() {
-    let launch = Launch::new().await;
-    launch.write_spec(&launch.spec(&[], stop_signal(10)));
-    let mut shim = launch.start_shim();
-    assert!(wait_until(LONG, || launch.game_pid_from_log().is_some()).await);
-    shim.game_pids.push(launch.game_pid_from_log().unwrap());
-    shim.shutdown_signal();
-    assert_eq!(shim.wait_exit(LONG).await, Some(0));
-    let expected = if cfg!(windows) {
-        "ctrl_break"
-    } else {
-        "signal term"
-    };
-    assert_eq!(launch.stop_count(), vec![expected.to_owned()]);
-    let record = launch.last_exit().expect("last-exit.json");
-    assert_eq!(record.reason, ExitReason::Shutdown);
+    for (signal, on_linux) in [
+        (StopSignal::Sigterm, "signal term"),
+        (StopSignal::Sigint, "signal int"),
+    ] {
+        let launch = Launch::new().await;
+        let stop = StopSpec {
+            signal,
+            ..stop_signal(10)
+        };
+        launch.write_spec(&launch.spec(&[], stop));
+        let mut shim = launch.start_shim();
+        assert!(wait_until(LONG, || launch.game_pid_from_log().is_some()).await);
+        shim.game_pids.push(launch.game_pid_from_log().unwrap());
+        shim.shutdown_signal();
+        assert_eq!(shim.wait_exit(LONG).await, Some(0));
+        let expected = if cfg!(windows) {
+            "ctrl_break"
+        } else {
+            on_linux
+        };
+        assert_eq!(launch.stop_count(), vec![expected.to_owned()]);
+        let record = launch.last_exit().expect("last-exit.json");
+        assert_eq!(record.reason, ExitReason::Shutdown);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

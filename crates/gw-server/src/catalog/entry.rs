@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use gw_gamedef::{
-    ConfigItem, ContentType, Definition, Interpreter, ItemId, Os, Placeholder, formats,
+    ConfigItem, ContentType, Definition, Interpreter, ItemId, Os, Placeholder, StopSignal, formats,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -96,6 +96,12 @@ const FEATURES: &[Feature] = &[
             let mut steps = definition.launch.iter();
             steps.any(|step| step.interpreter == Some(Interpreter::Dotnet))
         }),
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
+    // A game that stops on SIGINT.
+    Feature {
+        used: Used::Definition(|definition| definition.stop.signal != StopSignal::default()),
         server: "0.3.0",
         woven: "0.3.0",
     },

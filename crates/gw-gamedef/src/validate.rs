@@ -14,7 +14,7 @@ use crate::model::{
     ContentType, Definition, Interpreter, ItemPatch, LaunchPatch, LaunchStep,
     OVERLAY_SCHEMA_VERSION, Os, PortRole, ProfileOverlay, QueryProtocol, ReadinessCheck, Resource,
     ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION, StepDefinition, StopMethod,
-    StopPatch,
+    StopPatch, StopSignal,
 };
 use crate::placeholders::{Escape, Placeholder, Segment, Template};
 use crate::values::{MAX_HELP_BYTES, ValueSpec, is_page_address};
@@ -738,13 +738,26 @@ fn check_process_patch(c: &mut Collector, loc: &str, patch: &LaunchPatch) {
 
 fn check_stop_patch(c: &mut Collector, stop: &StopPatch) {
     match stop.method {
-        Some(method) => check_stop_method(c, method, stop.command.as_deref()),
-        None if stop.command.is_some() => c.push(
-            "stop.command",
-            IssueCode::InvalidValue,
-            "a stop command needs its method",
+        Some(method) => check_stop_method(
+            c,
+            method,
+            stop.command.as_deref(),
+            stop.signal.unwrap_or_default(),
         ),
-        None => {}
+        None => {
+            for (field, is_set) in [
+                ("command", stop.command.is_some()),
+                ("signal", stop.signal.is_some()),
+            ] {
+                if is_set {
+                    c.push(
+                        format!("stop.{field}"),
+                        IssueCode::InvalidValue,
+                        format!("a stop {field} needs its method"),
+                    );
+                }
+            }
+        }
     }
     if let Some(secs) = stop.graceful_timeout_secs {
         check_graceful_timeout(c, secs);
@@ -1424,7 +1437,19 @@ fn fold_case(path: &str, os: Os) -> String {
     }
 }
 
-fn check_stop_method(c: &mut Collector, method: StopMethod, command: Option<&str>) {
+fn check_stop_method(
+    c: &mut Collector,
+    method: StopMethod,
+    command: Option<&str>,
+    signal: StopSignal,
+) {
+    if method == StopMethod::Stdin && signal != StopSignal::default() {
+        c.push(
+            "stop.signal",
+            IssueCode::InvalidValue,
+            "the stdin method sends no signal",
+        );
+    }
     match (method, command) {
         (StopMethod::Signal, Some(_)) => {
             c.push(
@@ -1465,7 +1490,12 @@ fn check_graceful_timeout(c: &mut Collector, secs: u32) {
 }
 
 fn check_runtime_specs(c: &mut Collector, def: &Definition) {
-    check_stop_method(c, def.stop.method, def.stop.command.as_deref());
+    check_stop_method(
+        c,
+        def.stop.method,
+        def.stop.command.as_deref(),
+        def.stop.signal,
+    );
     check_graceful_timeout(c, def.stop.graceful_timeout_secs);
 
     let mut roles = BTreeMap::new();

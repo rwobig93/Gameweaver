@@ -14,9 +14,11 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use gw_gamedef::{
     Definition, Interpreter, Os, PlaceholderValues, PortRole, Program, QueryProtocol, QuerySpec,
-    ReadinessCheck, StopMethod, build_launch, primary_index,
+    ReadinessCheck, StopMethod, StopSignal, build_launch, primary_index,
 };
-use gw_shim::spec::{StopMethod as ShimStopMethod, StopSpec as ShimStopSpec};
+use gw_shim::spec::{
+    StopMethod as ShimStopMethod, StopSignal as ShimStopSignal, StopSpec as ShimStopSpec,
+};
 
 use super::readiness::{LogPattern, ReadinessPlan, ReadyCheck};
 use crate::state::ServerRecord;
@@ -366,6 +368,7 @@ pub fn build_set(
             stop: ShimStopSpec {
                 method: ShimStopMethod::Signal,
                 command: None,
+                signal: ShimStopSignal::default(),
                 graceful_timeout_secs,
             },
         });
@@ -402,6 +405,10 @@ fn primary_plan(
     let stop = ShimStopSpec {
         method,
         command: stop_command,
+        signal: match definition.stop.signal {
+            StopSignal::Sigterm => ShimStopSignal::Sigterm,
+            StopSignal::Sigint => ShimStopSignal::Sigint,
+        },
         graceful_timeout_secs: definition.stop.graceful_timeout_secs,
     };
 
@@ -677,6 +684,29 @@ mod tests {
         assert_eq!(set.steps[0].stop.command, None);
         assert_eq!(set.steps[0].stop.graceful_timeout_secs, 20);
         assert_eq!(set.others().count(), 2);
+
+        let signal = |stop: serde_json::Value| {
+            let steps = serde_json::json!([
+                {"key": "game", "executable": "game", "primary": true},
+                {"key": "db", "executable": "db"},
+            ]);
+            let set = plan_set(&definition(steps, serde_json::json!({ "stop": stop })));
+            let mut signals = set.steps.iter().map(|s| (s.index, s.stop.signal));
+            (signals.next().unwrap(), signals.next().unwrap())
+        };
+        // The signal of the profile is for the game, also after a stop command over RCON.
+        for stop in [
+            serde_json::json!({"method": "signal", "signal": "sigint"}),
+            serde_json::json!({"method": "rcon", "command": "quit", "signal": "sigint"}),
+        ] {
+            assert_eq!(
+                signal(stop),
+                (
+                    (None, ShimStopSignal::Sigint),
+                    (Some(1), ShimStopSignal::Sigterm)
+                )
+            );
+        }
 
         let marked = definition(
             serde_json::json!([

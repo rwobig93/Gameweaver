@@ -4,7 +4,7 @@
 
 use gw_gamedef::resolve::WarningCode;
 use gw_gamedef::{
-    Definition, ItemId, Layer, ProfileOverlay, Resolved, resolve, validate_definition,
+    Definition, ItemId, Layer, ProfileOverlay, Resolved, StopSignal, resolve, validate_definition,
     validate_overlay,
 };
 
@@ -347,6 +347,30 @@ fn process_patches_replace_their_part_with_provenance() {
     assert_eq!(ini.path_linux_provenance, Layer::SharedProfile);
     assert_eq!(ini.path_windows_provenance, Layer::GameDefault);
     validate_definition(&resolved.to_definition()).expect("resolved definition is valid");
+}
+
+#[test]
+fn the_stop_signal_goes_with_the_stop_method() {
+    let mut game = game_default();
+    game.stop.signal = StopSignal::Sigint;
+    let nothing = ProfileOverlay::default();
+    let own = |stop: &str| {
+        overlay(&format!(
+            r#"{{ "schema_version": 2, "stop": {{ {stop} }} }}"#
+        ))
+    };
+    let signal = |own: &ProfileOverlay| resolve(&game, None, own).stop.signal;
+    assert_eq!(signal(&nothing), StopSignal::Sigint);
+    assert_eq!(
+        signal(&own(r#""graceful_timeout_secs": 90"#)),
+        StopSignal::Sigint
+    );
+    // A method of its own never keeps the signal of the layer beneath.
+    assert_eq!(signal(&own(r#""method": "signal""#)), StopSignal::Sigterm);
+    let console = own(r#""method": "stdin", "command": "quit""#);
+    let resolved = resolve(&game, None, &console);
+    assert_eq!(resolved.stop.signal, StopSignal::Sigterm);
+    validate_definition(&resolved.to_definition()).expect("valid");
 }
 
 #[test]

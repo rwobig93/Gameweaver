@@ -11,7 +11,7 @@ use crate::launch::launch_order;
 use crate::model::{
     ConfigItem, Definition, ItemId, ItemPatch, LaunchPatch, LaunchStep, Os, PortRole,
     ProfileOverlay, ProgramPatch, QueryProtocol, QuerySpec, ReadinessPatch, Resource, ResourceFile,
-    ResourcePatch, StepDefinition, StopPatch,
+    ResourcePatch, StepDefinition, StopPatch, StopSignal,
 };
 use crate::resolve::resolve;
 
@@ -118,10 +118,11 @@ pub fn overlay_between(base: &Definition, target: &Definition) -> Kept {
     overlay.readiness = (readiness != ReadinessPatch::default()).then_some(readiness);
 
     let (old, new) = (&base.stop, &target.stop);
-    let method = old.method != new.method || old.command != new.command;
+    let method = old.method != new.method || old.command != new.command || old.signal != new.signal;
     let stop = StopPatch {
         method: method.then_some(new.method),
         command: new.command.clone().filter(|_| method),
+        signal: (method && new.signal != StopSignal::default()).then_some(new.signal),
         graceful_timeout_secs: (old.graceful_timeout_secs != new.graceful_timeout_secs)
             .then_some(new.graceful_timeout_secs),
     };
@@ -446,6 +447,7 @@ impl ProfileOverlay {
                 Some(StopPatch {
                     method: method.method,
                     command: method.command.clone(),
+                    signal: method.signal,
                     graceful_timeout_secs: top
                         .graceful_timeout_secs
                         .or(beneath.graceful_timeout_secs),

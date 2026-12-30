@@ -739,6 +739,7 @@ async fn owner_inert(
         stop: gw_shim::spec::StopSpec {
             method: gw_shim::spec::StopMethod::Signal,
             command: None,
+            signal: gw_shim::spec::StopSignal::Sigterm,
             graceful_timeout_secs: 5,
         },
         log: LogLimits::default(),

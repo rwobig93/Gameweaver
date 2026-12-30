@@ -28,11 +28,24 @@ const MAX_ENV_VALUE: usize = 32 * 1024;
 const MAX_ENDPOINT: usize = 512;
 const MAX_GRACEFUL_SECS: u32 = 3600;
 
+/// The signal of a [`StopMethod::Signal`] stop on Linux.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopSignal {
+    /// SIGTERM.
+    #[default]
+    Sigterm,
+    /// SIGINT.
+    Sigint,
+}
+
 /// How the shim asks the game to stop.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopMethod {
-    /// SIGTERM to the game's process group (Linux) or `CTRL_BREAK_EVENT` to it (Windows).
+    /// The signal to the game's process group (Linux) or `CTRL_BREAK_EVENT` to it (Windows).
+    /// Windows has no Ctrl+C for one group: it disables it in a new one, and
+    /// `GenerateConsoleCtrlEvent` sends it only to every process of the console, the shim too.
     #[default]
     Signal,
     /// Write `command` and a newline to the game's stdin.
@@ -50,6 +63,9 @@ pub struct StopSpec {
     /// Single-line command for `stdin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// Signal for `signal`; without a meaning on Windows.
+    #[serde(default)]
+    pub signal: StopSignal,
     /// Seconds the game gets before the shim kills it. The unit's `TimeoutStopSec` must be
     /// longer.
     pub graceful_timeout_secs: u32,
@@ -450,6 +466,7 @@ mod tests {
             stop: StopSpec {
                 method: StopMethod::Stdin,
                 command: Some("stop".to_owned()),
+                signal: StopSignal::Sigterm,
                 graceful_timeout_secs: 30,
             },
             log: LogLimits::default(),

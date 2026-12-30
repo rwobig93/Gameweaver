@@ -493,13 +493,34 @@ pub struct LaunchOption {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StopMethod {
-    /// SIGTERM to the process group (Linux) or `CTRL_BREAK_EVENT` (Windows).
+    /// `signal` to the process group (Linux) or `CTRL_BREAK_EVENT` (Windows).
     #[default]
     Signal,
     /// Write `command` to the server's stdin.
     Stdin,
     /// Send `command` over RCON.
     Rcon,
+}
+
+/// The signal that asks a process on Linux to stop.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StopSignal {
+    /// SIGTERM.
+    #[default]
+    Sigterm,
+    /// SIGINT, which a program gets for Ctrl+C.
+    Sigint,
+}
+
+impl StopSignal {
+    #[allow(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde passes a reference"
+    )]
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Graceful stop specification.
@@ -512,6 +533,9 @@ pub struct StopSpec {
     /// Single-line command for `stdin` and `rcon`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// The signal of the methods `signal` and `rcon` on Linux.
+    #[serde(default, skip_serializing_if = "StopSignal::is_default")]
+    pub signal: StopSignal,
     /// Seconds to wait before killing the process tree.
     #[serde(default = "default_graceful_timeout")]
     pub graceful_timeout_secs: u32,
@@ -522,6 +546,7 @@ impl Default for StopSpec {
         Self {
             method: StopMethod::Signal,
             command: None,
+            signal: StopSignal::Sigterm,
             graceful_timeout_secs: default_graceful_timeout(),
         }
     }
@@ -983,12 +1008,15 @@ pub struct ProgramPatch {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StopPatch {
-    /// Replaces the stop method together with its command.
+    /// Replaces the stop method together with its command and signal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<StopMethod>,
     /// Single-line command of the new `stdin` or `rcon` method.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// Signal of the new `signal` or `rcon` method on Linux; SIGTERM when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<StopSignal>,
     /// Overrides the seconds to wait before killing the process tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graceful_timeout_secs: Option<u32>,

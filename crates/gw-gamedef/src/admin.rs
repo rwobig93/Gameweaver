@@ -196,9 +196,12 @@ impl ProfileOverlay {
             }
         }
         if let Some(stop) = &self.stop
-            && (stop.method.is_some() || stop.command.is_some())
+            && (stop.method.is_some() || stop.command.is_some() || stop.signal.is_some())
         {
-            push(AdminReason::Stop, json!([stop.method, stop.command]));
+            push(
+                AdminReason::Stop,
+                json!([stop.method, stop.command, stop.signal]),
+            );
         }
         if let Some(backup) = &self.backup {
             push(AdminReason::Backup, json!(backup));

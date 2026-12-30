@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::BoxFuture;
 use gw_shim::last_exit::{self, LastExit};
 use gw_shim::protocol::{ConsoleLine, generate_secret};
-use gw_shim::spec::{LaunchSpec, LogLimits, SPEC_VERSION, StopMethod, StopSpec};
+use gw_shim::spec::{LaunchSpec, LogLimits, SPEC_VERSION, StopMethod, StopSignal, StopSpec};
 use gw_woven::keystore::Principal;
 use gw_woven::runtime::ipc_auth::{PeerFacts, PeerLookup};
 use gw_woven::runtime::ipc_server::{
@@ -280,6 +280,7 @@ pub fn stop_stdin(command: &str, secs: u32) -> StopSpec {
     StopSpec {
         method: StopMethod::Stdin,
         command: Some(command.to_owned()),
+        signal: StopSignal::Sigterm,
         graceful_timeout_secs: secs,
     }
 }
@@ -288,6 +289,7 @@ pub fn stop_signal(secs: u32) -> StopSpec {
     StopSpec {
         method: StopMethod::Signal,
         command: None,
+        signal: StopSignal::Sigterm,
         graceful_timeout_secs: secs,
     }
 }

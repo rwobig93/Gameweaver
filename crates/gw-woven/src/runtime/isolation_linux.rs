@@ -1640,6 +1640,7 @@ mod tests {
             stop: gw_shim::spec::StopSpec {
                 method: gw_shim::spec::StopMethod::Signal,
                 command: None,
+                signal: gw_shim::spec::StopSignal::Sigterm,
                 graceful_timeout_secs: graceful,
             },
             log: gw_shim::spec::LogLimits::default(),

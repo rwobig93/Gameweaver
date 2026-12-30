@@ -55,7 +55,7 @@ The rest of Woven uses it through two seams:
 - `IpcHandle` (cheap to clone): `is_attached`, `wait_attached`, `send_stdin`, `request_stop` (graceful or kill), `replay_since`, `detach` and `stats`
 - `ShimEventSink`, implemented by the supervisor and the console pipeline: `Attached`, `Console` lines, `Gap`, `Exited` (the exit report) and `Detached` events, plus host warnings
 
-A graceful stop runs the stop spec once: the stdin command, or `SIGTERM` to the game's process group (Linux) or `CTRL_BREAK_EVENT` to it (Windows). After `graceful_timeout_secs` the shim kills the group. An OS stop request (`SIGTERM` from the unit, a console shutdown event on Windows) does the same and records reason `shutdown`; see [ADR 0003](adr/0003-persistent-game-processes.md#shim-shutdown-and-host-reboot) for host reboots.
+A graceful stop runs the stop spec once: the stdin command, or the signal of the spec (`SIGTERM` or `SIGINT`) to the game's process group (Linux) or `CTRL_BREAK_EVENT` to it (Windows). After `graceful_timeout_secs` the shim kills the group. An OS stop request (`SIGTERM` from the unit, a console shutdown event on Windows) does the same and records reason `shutdown`; see [ADR 0003](adr/0003-persistent-game-processes.md#shim-shutdown-and-host-reboot) for host reboots.
 
 ## Game process isolation
 

@@ -271,7 +271,6 @@ async fn a_host_that_cannot_take_a_setting_out_gets_no_empty_one() {
         let (status, body) = act(&world, &server, "start").await;
         assert_eq!(status, StatusCode::ACCEPTED, "nothing to take out: {body}");
 
-        let hosts = SqlHostRepo::new(world.db().clone());
         connected(&world, r#"["config_remove"]"#).await;
         change(&world, &server, "admin_password", json!({ "value": null })).await;
         let (status, body) = act(&world, &server, "restart").await;

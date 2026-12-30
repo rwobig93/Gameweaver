@@ -421,6 +421,23 @@ fn runtime_specs_are_checked() {
 }
 
 #[test]
+fn a_stop_signal_is_sigterm_or_sigint_and_not_for_a_console_command() {
+    let stop = |stop: &str| format!(r#"{{ "schema_version": 1, "stop": {{ {stop} }} }}"#);
+    for signal in ["sigterm", "sigint"] {
+        assert_valid(&stop(&format!(
+            r#""method": "signal", "signal": "{signal}""#
+        )));
+    }
+    for signal in ["sigkill", "sigstop", "SIGINT", "2", ""] {
+        let json = stop(&format!(r#""method": "signal", "signal": "{signal}""#));
+        assert!(Definition::from_json(&json).is_err(), "{signal}");
+    }
+    let console = stop(r#""method": "stdin", "command": "stop", "signal": "sigint""#);
+    let found: Vec<String> = codes(&console).into_iter().map(|(l, _)| l).collect();
+    assert_eq!(found, ["stop.signal"]);
+}
+
+#[test]
 fn overlay_rules() {
     let overlay = ProfileOverlay::from_json(
         r#"{ "schema_version": 1, "resources": [
@@ -821,6 +838,11 @@ fn hostile_process_patches_are_refused() {
         ),
         (r#""stop": { "command": "quit" }"#, IssueCode::InvalidValue),
         (r#""stop": { "method": "stdin" }"#, IssueCode::InvalidValue),
+        (r#""stop": { "signal": "sigint" }"#, IssueCode::InvalidValue),
+        (
+            r#""stop": { "method": "stdin", "command": "quit", "signal": "sigint" }"#,
+            IssueCode::InvalidValue,
+        ),
         (
             r#""stop": { "method": "stdin", "command": "a\nb" }"#,
             IssueCode::InvalidValue,

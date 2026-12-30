@@ -466,6 +466,18 @@ fn a_dotnet_step_is_checked_and_needs_a_newer_woven() {
 }
 
 #[test]
+fn another_stop_signal_needs_a_newer_woven() {
+    let catalog = |signal: &str| {
+        Catalog::with(|e| {
+            e["definition"]["stop"] = json!({"method": "signal", "signal": signal});
+        })
+    };
+    assert_eq!(lowest_woven(&catalog("sigterm")), "0.1.0");
+    assert_eq!(lowest_woven(&catalog("sigint")), "0.3.0");
+    assert_finding(&catalog("sigkill").findings(), ENTRY, "sigkill");
+}
+
+#[test]
 fn a_file_of_numbered_lines_needs_a_newer_woven() {
     let lowest = |lines: &[usize], load_existing: bool| {
         lowest_woven(&Catalog::with(|e| {

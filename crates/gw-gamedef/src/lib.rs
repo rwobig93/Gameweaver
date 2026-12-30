@@ -36,7 +36,7 @@ pub use model::{
     ParseError, PortOffset, PortProtocol, PortRequirement, PortRole, PortSpec, ProfileOverlay,
     ProgramPatch, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessPatch, ReadinessSpec,
     Requirements, Resource, ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION,
-    StepDefinition, StopMethod, StopPatch, StopSpec,
+    StepDefinition, StopMethod, StopPatch, StopSignal, StopSpec,
 };
 pub use placeholders::{
     Escape, Placeholder, PlaceholderValues, RenderError, RenderedItem, Template, TemplateError,

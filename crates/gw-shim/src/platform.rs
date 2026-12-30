@@ -5,6 +5,8 @@ use std::process::ExitStatus;
 
 use tokio::process::{Child, Command};
 
+use crate::spec::StopSignal;
+
 /// Puts the game in its own process group, so the graceful signal reaches its whole group and
 /// never the shim: `setpgid(0, 0)` on Linux, `CREATE_NEW_PROCESS_GROUP` on Windows.
 pub fn own_process_group(command: &mut Command) {
@@ -17,19 +19,23 @@ pub fn own_process_group(command: &mut Command) {
     }
 }
 
-/// The graceful stop signal: SIGTERM to the game's process group on Linux,
+/// The graceful stop signal: `signal` to the game's process group on Linux,
 /// `CTRL_BREAK_EVENT` to it on Windows.
-pub fn graceful_signal(game_pid: u32) -> io::Result<()> {
+pub fn graceful_signal(game_pid: u32, signal: StopSignal) -> io::Result<()> {
     #[cfg(unix)]
     {
+        let signal = match signal {
+            StopSignal::Sigterm => rustix::process::Signal::TERM,
+            StopSignal::Sigint => rustix::process::Signal::INT,
+        };
         let pid =
             rustix::process::Pid::from_raw(i32::try_from(game_pid).map_err(io::Error::other)?)
                 .ok_or_else(|| io::Error::other("game pid is zero"))?;
-        rustix::process::kill_process_group(pid, rustix::process::Signal::TERM)
-            .map_err(io::Error::from)
+        rustix::process::kill_process_group(pid, signal).map_err(io::Error::from)
     }
     #[cfg(windows)]
     {
+        let _ = signal;
         crate::ffi_windows::ctrl_break(game_pid)
     }
 }

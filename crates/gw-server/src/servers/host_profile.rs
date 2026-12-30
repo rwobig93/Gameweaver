@@ -42,7 +42,7 @@ use gw_db::repo::game_servers::{
 };
 use gw_db::repo::hosts::{HostRow, HostTelemetryRepo, SqlHostRepo};
 use gw_gamedef::backup::BackupSpec;
-use gw_gamedef::{Definition, Layer, Os, Resolved, StepDefinition};
+use gw_gamedef::{Definition, Layer, Os, Resolved, StepDefinition, StopSignal};
 use gw_protocol::command::StartProfile;
 use gw_protocol::envelope::capability;
 use gw_protocol::event::ResultData;
@@ -124,6 +124,9 @@ pub fn process_hash(game_default: &Definition, resolved: &Resolved) -> String {
     }
     if resolved.stop_method_provenance != base {
         parts.push(json!(["stop", resolved.stop.method, resolved.stop.command]));
+        if resolved.stop.signal != StopSignal::default() {
+            parts.push(json!(["stop_signal", resolved.stop.signal]));
+        }
     }
     if resolved.readiness_checks_provenance != base {
         parts.push(json!(["readiness", resolved.readiness.checks]));
@@ -168,6 +171,9 @@ pub fn definition_hash(resolved: &Resolved) -> String {
         .collect();
     if !needed.is_empty() {
         parts.push(json!(needed));
+    }
+    if resolved.stop.signal != StopSignal::default() {
+        parts.push(json!(["stop_signal", resolved.stop.signal]));
     }
     hex(&Sha256::digest(Value::Array(parts).to_string()))
 }
@@ -815,6 +821,25 @@ mod tests {
     }
 
     #[test]
+    fn the_stop_signal_of_the_game_counts_and_the_usual_one_does_not() {
+        let hash = |stop: Value| {
+            let mut game = json!(default());
+            game["stop"] = stop;
+            let game = Definition::from_json(&game.to_string()).expect("definition");
+            definition_hash(&resolve(&game, None, &ProfileOverlay::default()))
+        };
+        let usual = hash(json!({ "method": "signal" }));
+        assert_eq!(
+            hash(json!({ "method": "signal", "signal": "sigterm" })),
+            usual
+        );
+        assert_ne!(
+            hash(json!({ "method": "signal", "signal": "sigint" })),
+            usual
+        );
+    }
+
+    #[test]
     fn every_part_of_the_definition_counts() {
         let mut seen = BTreeSet::new();
         for overlay in [
@@ -826,6 +851,8 @@ mod tests {
             json!({ "launch": [{ "step": "server", "remove": true }] }),
             json!({ "launch": [{ "step": "new", "define": { "executable": "bin/y" } }] }),
             json!({ "stop": { "method": "stdin", "command": "quit" } }),
+            json!({ "stop": { "method": "signal" } }),
+            json!({ "stop": { "method": "signal", "signal": "sigint" } }),
             json!({ "readiness": { "checks": [{ "type": "port", "role": "game" }] } }),
             json!({ "query": { "protocol": "a2s", "port_role": "game" } }),
         ] {

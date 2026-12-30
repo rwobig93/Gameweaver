@@ -282,7 +282,7 @@ pub struct Resolved {
     pub launch: Vec<ResolvedLaunchStep>,
     /// Effective stop spec.
     pub stop: StopSpec,
-    /// Layer that set the stop method and its command.
+    /// Layer that set the stop method, its command and its signal.
     pub stop_method_provenance: Layer,
     /// Layer that set the graceful stop timeout.
     pub stop_timeout_provenance: Layer,
@@ -514,6 +514,10 @@ fn apply_overlay(out: &mut Resolved, overlay: &ProfileOverlay, layer: Layer) {
                 .command
                 .clone()
                 .filter(|_| method != StopMethod::Signal);
+            out.stop.signal = stop
+                .signal
+                .filter(|_| method != StopMethod::Stdin)
+                .unwrap_or_default();
             out.stop_method_provenance = layer;
         }
         if let Some(secs) = stop.graceful_timeout_secs {

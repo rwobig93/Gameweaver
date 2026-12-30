@@ -25,7 +25,7 @@ A definition has:
 
 - `resources` - files and directories under the install dir. Each has a `key`, a `kind` (`mod_path_root`, `config_path_root`, `log_path_root`, `log_file`, `config_file`, `script_file`, `executable`, `save_data`, `save_path_root`, `backup_path`), a `content` type (`raw`, `ini`, `json`, `xml`, `ignore`, `batch`, `powershell`, `shell`, `binary`, `deleted`), `path_windows` and `path_linux`, `load_existing` (merge into the existing file, default true), `restart_required` and `items`.
 - `launch` - launch steps (see [Launch rules](#launch-rules)).
-- `stop` - `method` (`signal`, `stdin` or `rcon`), a single-line `command` for stdin and RCON, and `graceful_timeout_secs` (default 60, 1 to 3600).
+- `stop` - `method` (`signal`, `stdin` or `rcon`), a single-line `command` for stdin and RCON, `signal` (`sigterm` or `sigint`) and `graceful_timeout_secs` (default 60, 1 to 3600).
 - `readiness` - `checks` (any of `port` with a role, `query`, `log_regex` with a Rust `regex` pattern) and `stall_timeout_secs` (default 900, 10 to 86400).
 - `query` - `protocol` (`a2s`, `minecraft`, `none`) and `port_role`.
 - `ports` - one entry per role (`game`, `peer`, `query`, `rcon`) with `protocol` (`tcp`, `udp`, `both`) and an optional `offset_from` such as query = game + 1.
@@ -65,7 +65,7 @@ Overlays cannot change ports, `requires`, `mods`, `archive_folder` or `values`. 
 | `path_windows`, `path_linux` of a resource | 2 | Admin | Admin |
 | `define` and `remove` of a launch step | 2 | Admin | Admin |
 | `program`, `args`, `env` of a launch step | 2 | Admin | Admin |
-| `stop.method`, `stop.command` | 2 | Admin | Admin |
+| `stop.method`, `stop.command`, `stop.signal` | 2 | Admin | Admin |
 | `backup` | 2 | Admin | Admin |
 | `stop.graceful_timeout_secs`, `readiness.checks`, `query`, `variables` | 2 | Every editor of the profile | Every editor of the server |
 
@@ -265,7 +265,14 @@ Woven checks before an install that the configured `dotnet` exists (`dotnet_miss
 
 ## Stop and readiness
 
-`stop` says how a running server is stopped: `method` is `signal` (default; `SIGTERM` to the game's process group on Linux, `CTRL_BREAK_EVENT` on Windows), `stdin` (writes `command` and a newline) or `rcon` (sends `command` over RCON, then the signal stop). `graceful_timeout_secs` (1 to 3600, default 60) is how long the game gets before its process tree is killed; on Linux the template unit's `TimeoutStopSec` must exceed it by 15 s, which Woven checks before each start.
+`stop` says how a running server is stopped: `method` is `signal` (default; `signal` to the game's process group on Linux, `CTRL_BREAK_EVENT` on Windows), `stdin` (writes `command` and a newline) or `rcon` (sends `command` over RCON, then the signal stop). `graceful_timeout_secs` (1 to 3600, default 60) is how long the game gets before its process tree is killed; on Linux the template unit's `TimeoutStopSec` must exceed it by 15 s, which Woven checks before each start.
+
+`stop.signal` is `sigterm` (default) or `sigint`, for games that save only on Ctrl+C. Nothing else is allowed:
+
+- It goes with the method: a layer that sets `stop.method` sets the signal too, or gets `sigterm`. `stdin` takes none; `rcon` uses it when the command does not end the game
+- Only the primary step gets it. Every other step gets `SIGTERM`
+- A server on Windows always gets `CTRL_BREAK_EVENT`. Windows disables Ctrl+C in a new process group and cannot send it to one group only
+- `sigint` counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0
 
 `readiness.checks` lists the signals that mark a started server ready; any one passing is enough:
 

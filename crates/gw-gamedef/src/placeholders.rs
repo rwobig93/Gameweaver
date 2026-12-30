@@ -686,8 +686,27 @@ struct QuoteReader {
     /// `'` opens quotes too, unless it follows a letter or digit as in `don't`.
     singles: bool,
     open: Option<char>,
-    escaped: bool,
-    after_word: bool,
+    last: LastChar,
+}
+
+/// What the character before says about the next one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LastChar {
+    /// A letter or digit.
+    Word,
+    /// A backslash that takes the meaning from the next character.
+    Escape,
+    Other,
+}
+
+impl LastChar {
+    fn plain(ch: char) -> Self {
+        if ch.is_alphanumeric() {
+            Self::Word
+        } else {
+            Self::Other
+        }
+    }
 }
 
 impl QuoteReader {
@@ -696,21 +715,20 @@ impl QuoteReader {
             escapes,
             singles,
             open: None,
-            escaped: false,
-            after_word: false,
+            last: LastChar::Other,
         }
     }
 
     fn feed(&mut self, ch: char) {
-        let after_word = std::mem::replace(&mut self.after_word, ch.is_alphanumeric());
-        if std::mem::take(&mut self.escaped) {
+        let before = std::mem::replace(&mut self.last, LastChar::plain(ch));
+        if before == LastChar::Escape {
             return;
         }
         match (self.open, ch) {
-            (_, '\\') => self.escaped = self.escapes,
+            (_, '\\') if self.escapes => self.last = LastChar::Escape,
             (Some(open), _) if ch == open => self.open = None,
             (None, '"') => self.open = Some(ch),
-            (None, '\'') if self.singles && !after_word => self.open = Some(ch),
+            (None, '\'') if self.singles && before != LastChar::Word => self.open = Some(ch),
             _ => {}
         }
     }
@@ -718,8 +736,7 @@ impl QuoteReader {
     /// A value stands here in the text.
     fn skip(&mut self, value: &str) {
         if let Some(last) = value.chars().next_back() {
-            self.escaped = false;
-            self.after_word = last.is_alphanumeric();
+            self.last = LastChar::plain(last);
         }
     }
 }

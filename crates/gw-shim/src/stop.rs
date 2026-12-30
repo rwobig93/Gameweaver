@@ -95,7 +95,7 @@ pub fn run_stop_spec(spec: &StopSpec, game_pid: Option<u32>, stdin: &StdinSender
             let Some(pid) = game_pid else {
                 return;
             };
-            if let Err(error) = crate::platform::graceful_signal(pid) {
+            if let Err(error) = crate::platform::graceful_signal(pid, spec.signal) {
                 tracing::warn!(%error, "cannot signal the game; it is killed after the graceful timeout");
             }
         }
