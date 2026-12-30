@@ -336,6 +336,15 @@ describe("ServerDetailPage", () => {
 		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 	});
 
+	it("says which limits the game uses while they are empty", async () => {
+		const fallback = (name: string, value: number) => ({ name, required: false, default: value, help: "", url: "" });
+		stub(server({ value_help: [fallback("max_players", 8), fallback("memory_min_mb", 1024), fallback("memory_max_mb", 4096)] }));
+		await renderWithApp(page("config"));
+		expect(await screen.findByLabelText("Player limit")).toHaveAccessibleDescription("Empty for 8");
+		expect(screen.getByLabelText("Minimum memory (MB)")).toHaveAccessibleDescription("Empty for 1024");
+		expect(screen.getByLabelText("Maximum memory (MB)")).toHaveAccessibleDescription("Empty for 4096");
+	});
+
 	it("never offers a password value, only set-state and a replace field", async () => {
 		stub(server());
 		await renderWithApp(page("config"));

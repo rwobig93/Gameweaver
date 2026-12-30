@@ -111,7 +111,7 @@ function PasswordRow({ server, kind, label, isSet, access }: { server: Server; k
 }
 
 /** What the game gets while the limit is empty, when its definition says so. */
-function limitHint(server: Server, name: string): string | undefined {
+function limitHint(server: Server, name: "max_players" | "memory_min_mb" | "memory_max_mb"): string | undefined {
 	const fallback = server.value_help.find((value) => value.name === name)?.default;
 	return typeof fallback === "number" ? `Empty for ${fallback}` : undefined;
 }
@@ -157,7 +157,7 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 						inputMode="numeric"
 						value={fields.memoryMin}
 						readOnly={readOnly}
-						hint={limitHint(server, "memory_min")}
+						hint={limitHint(server, "memory_min_mb")}
 						error={invalid.has("memoryMin") ? "Enter a whole number" : undefined}
 						onChange={(event) => draft.setField("memoryMin", event.target.value)}
 					/>
@@ -166,7 +166,7 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 						inputMode="numeric"
 						value={fields.memoryMax}
 						readOnly={readOnly}
-						hint={limitHint(server, "memory_max")}
+						hint={limitHint(server, "memory_max_mb")}
 						error={invalid.has("memoryMax") ? "Enter a whole number" : undefined}
 						onChange={(event) => draft.setField("memoryMax", event.target.value)}
 					/>
