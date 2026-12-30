@@ -106,6 +106,10 @@ pub enum ResultData {
         /// Every entry left out, also those beyond the list.
         #[serde(default)]
         skipped_total: u64,
+        /// Save commands before the backup that did not reach the running game, at most
+        /// [`crate::backup::MAX_BACKUP_UNSENT`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unsent: Vec<crate::backup::BackupUnsent>,
     },
     /// The host holds the profile a start or restart brought. A start that kept another one,
     /// because the server was running, answers without data.
@@ -477,11 +481,16 @@ impl Validate for ResultData {
             }
             Self::Logs { lines } => validate_lines(lines),
             Self::Backup {
-                sha256, skipped, ..
+                sha256,
+                skipped,
+                unsent,
+                ..
             } => {
                 hex_digest("sha256", sha256)?;
                 limits::count("skipped", skipped.len(), crate::backup::MAX_BACKUP_SKIPPED)?;
-                skipped.iter().try_for_each(Validate::validate)
+                skipped.iter().try_for_each(Validate::validate)?;
+                limits::count("unsent", unsent.len(), crate::backup::MAX_BACKUP_UNSENT)?;
+                unsent.iter().try_for_each(Validate::validate)
             }
             Self::ConfigApplied {
                 config_hash, files, ..

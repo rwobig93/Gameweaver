@@ -61,6 +61,7 @@ Deleting a server keeps its backups unless you tick the box. Afterward only the 
 
 - The game's saves and configuration files
 - Links and files owned by other accounts are skipped and listed with the backup
+- When a save command does not reach the running game, the backup says so. It may then lack the latest changes. Back up again when the console of the server works
 - A game without any of these cannot be backed up (`backup_nothing_included`)
 
 While a server [needs an update](profiles.md#when-a-server-needs-an-update), the backup takes the files from where they are now, not from the new paths

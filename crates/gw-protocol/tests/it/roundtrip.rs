@@ -1,5 +1,6 @@
 //! Round-trip, limit and unknown-message tests for the Woven protocol.
 
+use gw_protocol::backup::BackupUnsent;
 use gw_protocol::command::{
     Command, CommandKind, ConfigFile, ConfigScope, DesiredServer, LogSource, Sensitive,
     StartProfile,
@@ -692,6 +693,11 @@ fn result_data() -> impl Strategy<Value = ResultData> {
                 files: 0,
                 skipped: Vec::new(),
                 skipped_total: 0,
+                unsent: vec![BackupUnsent {
+                    step: String::new(),
+                    command: "save-all".to_owned(),
+                    reason: "rcon_failed".to_owned(),
+                }],
             }
         }),
     ]

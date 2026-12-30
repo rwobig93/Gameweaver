@@ -19384,6 +19384,7 @@
 					"files",
 					"skipped",
 					"skipped_total",
+					"unsent",
 					"note",
 					"error",
 					"created_at"
@@ -19469,6 +19470,13 @@
 					"status": {
 						"type": "string",
 						"description": "`pending`, `ready`, `failed` or `deleting`."
+					},
+					"unsent": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/UnsentView"
+						},
+						"description": "Save commands that did not reach the running game: the backup may lack its latest changes."
 					}
 				}
 			},
@@ -28443,6 +28451,25 @@
 					"activity_id": {
 						"type": "string",
 						"description": "The activity that removes it."
+					}
+				}
+			},
+			"UnsentView": {
+				"type": "object",
+				"description": "A save command that did not reach the running game before the backup.",
+				"required": ["step", "command", "reason"],
+				"properties": {
+					"command": {
+						"type": "string",
+						"description": "The command."
+					},
+					"reason": {
+						"type": "string",
+						"description": "Why, such as `not_running`, `rcon_failed`, `console_unavailable` or `rcon_unavailable`."
+					},
+					"step": {
+						"type": "string",
+						"description": "Launch step it was for; empty when the host does not know the name."
 					}
 				}
 			},

@@ -209,6 +209,13 @@ export function BackupsTab({ server, canWrite }: { server: Server; canWrite: boo
 												{backup.skipped_total} entries left out
 											</Text>
 										) : null}
+										{backup.unsent.length > 0 ? (
+											<Text as="span" tone="warning">
+												{" "}
+												The game did not get {backup.unsent.map((unsent) => unsent.command).join(", ")}, so the latest changes may be
+												missing
+											</Text>
+										) : null}
 									</>
 								),
 							},

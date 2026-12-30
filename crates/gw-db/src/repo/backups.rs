@@ -58,6 +58,8 @@ pub struct BackupRow {
     pub skipped_json: String,
     /// Every entry left out.
     pub skipped_total: i64,
+    /// JSON array of `{step, command, reason}`: save commands that did not reach the game.
+    pub unsent_json: String,
     /// Note given by the user.
     pub note: String,
     /// Why it failed.
@@ -85,6 +87,8 @@ pub struct BackupResult {
     pub skipped_json: String,
     /// Every entry left out.
     pub skipped_total: i64,
+    /// JSON array of the save commands that did not reach the game.
+    pub unsent_json: String,
     /// Why it failed.
     pub error: Option<String>,
 }
@@ -213,14 +217,14 @@ mod sql {
         () => {
             "id, server_id, source_server_id, owner_id, server_name_snapshot, host_id, game_id, \
              kind, status, size, sha256, path_on_woven, include_json, files, skipped_json, \
-             skipped_total, note, error, command_id, created_at, updated_at"
+             skipped_total, unsent_json, note, error, command_id, created_at, updated_at"
         };
     }
     pub const INSERT: &str = concat!(
         "INSERT INTO backups (",
         columns!(),
         ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
-         $18, $19, $20, $21)"
+         $18, $19, $20, $21, $22)"
     );
     pub const GET: &str = concat!("SELECT ", columns!(), " FROM backups WHERE id = $1");
     pub const BY_COMMAND: &str =
@@ -246,7 +250,7 @@ mod sql {
         " FROM backups WHERE status = $1 ORDER BY created_at, id"
     );
     pub const FINISH: &str = "UPDATE backups SET status = $2, size = $3, sha256 = $4, files = $5, \
-        skipped_json = $6, skipped_total = $7, error = $8, updated_at = $9 \
+        skipped_json = $6, skipped_total = $7, unsent_json = $8, error = $9, updated_at = $10 \
         WHERE id = $1 AND status = 'pending'";
     pub const SET_STATUS: &str = "UPDATE backups SET status = $2, updated_at = $3 WHERE id = $1";
     pub const SWAP_STATUS: &str =
@@ -340,6 +344,7 @@ impl BackupRepo for SqlBackupRepo {
             .bind(r.files)
             .bind(&r.skipped_json)
             .bind(r.skipped_total)
+            .bind(&r.unsent_json)
             .bind(&r.note)
             .bind(&r.error)
             .bind(&r.command_id)
@@ -402,6 +407,7 @@ impl BackupRepo for SqlBackupRepo {
             .bind(r.files)
             .bind(&r.skipped_json)
             .bind(r.skipped_total)
+            .bind(&r.unsent_json)
             .bind(&r.error)
             .bind(at)
             .execute(p)

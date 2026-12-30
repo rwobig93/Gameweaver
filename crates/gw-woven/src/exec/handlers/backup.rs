@@ -2,7 +2,10 @@
 //!
 //! A create sends the plan's quiesce commands to a running server's console (in order, with
 //! the wait after `before`), writes the archive through the [`BackupWorker`] and always sends
-//! the `after` commands once `before` went out. A restore verifies and unpacks the archive
+//! the `after` commands once `before` went out. A `before` command that did not reach the game
+//! is part of the result: the archive may lack what the game had not saved. The plan can name
+//! launch steps of a definition this host does not have yet; the steps of the definition it
+//! holds count then. A restore verifies and unpacks the archive
 //! before anything else, then stops the server, swaps the included paths and hands the files
 //! back to the game account; the reconciler starts the server again when it should run.
 
@@ -11,10 +14,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use gw_common::fs_meta::EntryKind;
 use gw_common::paths::Confined;
 use gw_gamedef::Os;
 use gw_gamedef::launch::primary_step;
-use gw_protocol::backup::{BackupPlan, Quiesce, QuiesceVia};
+use gw_protocol::backup::{BackupPlan, BackupUnsent, Quiesce, QuiesceVia};
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::ResultData;
 use uuid::Uuid;
@@ -26,10 +30,12 @@ use crate::backup::{
 };
 use crate::console::StdinLink;
 use crate::exec::{CommandContext, CommandError, codes};
+use crate::runtime::first_start::{Marker, within};
 use crate::runtime::isolation::{IsolationConfig, IsolationLauncher};
 use crate::runtime::native::RconStop;
 use crate::runtime::{Runtime, launch};
 use crate::state::{ServerRecord, StateStore};
+use crate::steamcmd::client;
 
 /// How often long backup work tells the watchdog it is alive.
 const TOUCH_INTERVAL: Duration = Duration::from_secs(5);
@@ -289,35 +295,69 @@ async fn is_running(deps: &BackupDeps, record: &ServerRecord) -> Result<bool, Co
         .map_err(|e| CommandError::new(codes::RUNTIME_FAILED, e.to_string()))
 }
 
-/// The runtime channels of the launch steps `named`, or of the primary step without any. A step
-/// that does not run has nothing to save and is left out.
+/// A launch step whose console gets the quiesce commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuiesceTarget {
+    /// Key of the step; empty when the definition names none.
+    pub step: String,
+    /// Its runtime channel.
+    pub channel: Uuid,
+}
+
+/// The running steps of `record` that get the commands of `quiesce`: the ones it names, or the
+/// primary step without any. When the definition of this host does not know a name, the steps
+/// that definition names count: they are the ones that run. A step that does not run has nothing
+/// to save and is left out.
 async fn quiesce_targets(
     state: &StateStore,
     record: &ServerRecord,
     server_id: Uuid,
-    named: &[String],
-) -> Vec<Uuid> {
-    if named.is_empty() {
-        return vec![server_id];
-    }
+    quiesce: &Quiesce,
+) -> Result<Vec<QuiesceTarget>, CommandError> {
+    let os = Os::current();
     let definition = launch::definition(record).ok();
     let primary = definition
         .as_ref()
-        .and_then(|d| primary_step(d, Os::current()));
-    let mut targets = Vec::with_capacity(named.len());
-    for key in named {
-        if primary.is_some_and(|step| step.key == *key) {
-            targets.push(server_id);
-            continue;
-        }
-        match super::console::step_target(state, server_id, key).await {
-            Ok(channel) => targets.push(channel),
-            Err(error) => {
-                tracing::warn!(server = %server_id, step = %key, code = %error.code, "a launch step gets no quiesce commands");
-            }
-        }
+        .and_then(|d| primary_step(d, os))
+        .map_or_else(String::new, |step| step.key.clone());
+    let known = definition.as_ref().map_or_else(Vec::new, |d| {
+        gw_gamedef::launch::launch_order(d, os)
+            .into_iter()
+            .map(|step| step.key.as_str())
+            .collect()
+    });
+    let named = if quiesce
+        .steps
+        .iter()
+        .all(|key| known.contains(&key.as_str()))
+    {
+        quiesce.steps.clone()
+    } else {
+        definition
+            .as_ref()
+            .and_then(|d| Some(d.backup.as_ref()?.quiesce.as_ref()?.steps_on(d, os)))
+            .unwrap_or_default()
+    };
+    if named.is_empty() {
+        return Ok(vec![QuiesceTarget {
+            step: primary,
+            channel: server_id,
+        }]);
     }
-    targets
+    let mut targets = Vec::with_capacity(named.len());
+    for step in named {
+        let channel = if step == primary {
+            server_id
+        } else {
+            match super::console::step_target(state, server_id, &step).await {
+                Ok(channel) => channel,
+                Err(error) if error.code == super::console::STEP_NOT_RUNNING => continue,
+                Err(error) => return Err(error),
+            }
+        };
+        targets.push(QuiesceTarget { step, channel });
+    }
+    Ok(targets)
 }
 
 /// What quiesce commands are sent through; a channel the host lacks sends nothing.
@@ -330,58 +370,60 @@ pub struct QuiesceLinks<'a> {
 }
 
 /// Send `commands` to every one of `targets` over `via` in order; a failure is logged and the
-/// rest are still sent. Returns how many went out.
+/// rest are still sent. Returns the ones that did not go out.
 async fn send_commands(
     links: QuiesceLinks<'_>,
     via: QuiesceVia,
-    targets: &[Uuid],
+    targets: &[QuiesceTarget],
     commands: &[String],
-) -> usize {
-    let mut sent = 0;
-    for &target in targets {
+) -> Vec<BackupUnsent> {
+    let mut unsent = Vec::new();
+    for target in targets {
         for line in commands {
-            let outcome = match via {
-                QuiesceVia::Console => match links.stdin {
-                    Some(stdin) => super::console::send_input(stdin, target, line)
+            let outcome = match (via, links.stdin, links.rcon) {
+                (QuiesceVia::Console, Some(stdin), _) => {
+                    super::console::send_input(stdin, target.channel, line)
                         .await
                         .map(|_| ())
-                        .map_err(|error| error.code),
-                    None => return sent,
-                },
-                QuiesceVia::Rcon => match links.rcon {
-                    Some(rcon) => rcon
-                        .send(target, line)
-                        .await
-                        .map_err(|_| "rcon_failed".to_owned()),
-                    None => return sent,
-                },
-            };
-            match outcome {
-                Ok(()) => sent += 1,
-                Err(code) => {
-                    tracing::warn!(channel = %target, %code, "a quiesce command was not sent");
+                        .map_err(|error| error.code)
                 }
+                (QuiesceVia::Rcon, _, Some(rcon)) => rcon
+                    .send(target.channel, line)
+                    .await
+                    .map_err(|_| "rcon_failed".to_owned()),
+                (QuiesceVia::Console, None, _) => Err("console_unavailable".to_owned()),
+                (QuiesceVia::Rcon, _, None) => Err("rcon_unavailable".to_owned()),
+            };
+            if let Err(reason) = outcome {
+                tracing::warn!(channel = %target.channel, code = %reason, "a quiesce command was not sent");
+                unsent.push(BackupUnsent {
+                    step: target.step.clone(),
+                    command: line.clone(),
+                    reason,
+                });
             }
         }
     }
-    sent
+    unsent
 }
 
 /// Run `work` inside `quiesce`: the `before` commands go to the console in order, then the
 /// wait, then `work`, then the `after` commands, which are sent whenever a `before` command
-/// went out, also when `work` failed or `canceled` fired during the wait.
+/// went out, also when `work` failed or `canceled` fired during the wait. The answer has the
+/// `before` commands that did not go out.
 pub async fn run_quiesced<T>(
     links: QuiesceLinks<'_>,
-    targets: &[Uuid],
+    targets: &[QuiesceTarget],
     quiesce: Option<&Quiesce>,
     canceled: impl Future<Output = ()>,
     work: impl Future<Output = Result<T, CommandError>>,
-) -> Result<T, CommandError> {
+) -> Result<(T, Vec<BackupUnsent>), CommandError> {
     let Some(quiesce) = quiesce else {
-        return work.await;
+        return Ok((work.await?, Vec::new()));
     };
     let via = quiesce.via;
-    let paused = send_commands(links, via, targets, &quiesce.before).await > 0;
+    let unsent = send_commands(links, via, targets, &quiesce.before).await;
+    let paused = unsent.len() < targets.len() * quiesce.before.len();
     if quiesce.wait_secs > 0 {
         tokio::select! {
             () = tokio::time::sleep(Duration::from_secs(u64::from(quiesce.wait_secs))) => {}
@@ -397,7 +439,7 @@ pub async fn run_quiesced<T>(
     if paused {
         send_commands(links, via, targets, &quiesce.after).await;
     }
-    result
+    Ok((result?, unsent))
 }
 
 async fn create(
@@ -412,15 +454,17 @@ async fn create(
         Some(q) if is_running(deps, &record).await? => Some(q.clone()),
         _ => None,
     };
-    let named = quiesce.as_ref().map_or(&[][..], |q| &q.steps);
-    let targets = quiesce_targets(&deps.state, &record, server_id, named).await;
+    let targets = match &quiesce {
+        Some(quiesce) => quiesce_targets(&deps.state, &record, server_id, quiesce).await?,
+        None => Vec::new(),
+    };
     let request = CreateRequest {
         layout: deps.layout.clone(),
         server_id,
         backup_id,
         server_dir: PathBuf::from(&record.install_dir),
         include: plan.include.clone(),
-        exclude: plan.exclude.clone(),
+        exclude: [plan.exclude.clone(), renewed(&record)].concat(),
         owners: deps.owners.clone(),
     };
     let message = if quiesce.is_some() {
@@ -449,7 +493,7 @@ async fn create(
         })
         .await;
     }
-    let report = result?;
+    let (report, unsent) = result?;
     Ok(Some(ResultData::Backup {
         backup_id,
         size_bytes: report.size_bytes,
@@ -457,7 +501,21 @@ async fn create(
         files: report.files,
         skipped: report.skipped,
         skipped_total: report.skipped_total,
+        unsent,
     }))
+}
+
+/// Files in the folder of `record` that Woven writes again at every start: they are large, and
+/// a backup would only bring old ones back.
+fn renewed(record: &ServerRecord) -> Vec<String> {
+    match launch::definition(record) {
+        Ok(definition) if definition.steam_client => {
+            let home = definition.profile_folder.as_ref();
+            let home = home.and_then(|folder| folder.for_os(Os::Linux));
+            client::copies(home.unwrap_or_default()).collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 struct RestoreRequest {
@@ -513,20 +571,26 @@ async fn restore_backup(
         request.backup_id,
         request.include.clone(),
     );
+    let hold = ctx.hold();
     let swapped = blocking(move || {
+        let _hold = hold;
         let server = Confined::open_root(&dir)
             .map_err(|e| BackupError::fs("cannot open the server directory", &e))?;
+        let whole = archived_unfinished(&server, &staging, &include);
         let result = restore::swap(&server, &staging, backup_id, &include);
         if result.is_err() {
             restore::clean(&server, backup_id);
+        } else if whole {
+            Marker::clear(&server);
         }
         result
     })
     .await;
     swapped?;
     if let Some(isolation) = &deps.isolation {
-        let (isolation, dir) = (isolation.clone(), server_dir.clone());
+        let (isolation, dir, hold) = (isolation.clone(), server_dir.clone(), ctx.hold());
         let report = tokio::task::spawn_blocking(move || {
+            let _hold = hold;
             crate::runtime::isolation::repair_permissions(&isolation, &dir)
         })
         .await;
@@ -545,6 +609,18 @@ async fn restore_backup(
     Ok(None)
 }
 
+/// Whether the archive puts the file in place that a first start left unfinished. A path the
+/// archive does not hold stays as it is, and so does the note about it.
+fn archived_unfinished(server: &Confined, staging: &str, include: &[String]) -> bool {
+    Marker::read(server).is_some_and(|path| {
+        include.iter().any(|included| within(&path, included))
+            && matches!(
+                server.kind(&format!("{staging}/{path}")),
+                Ok(Some(EntryKind::File))
+            )
+    })
+}
+
 async fn stop(
     ctx: &CommandContext,
     deps: &BackupDeps,
@@ -559,7 +635,11 @@ async fn stop(
     ctx.progress("stopping", None, "stopping the server")
         .await?;
     let (server, graceful) = (record.clone(), launch::graceful_timeout(record));
-    let task = tokio::spawn(async move { runtime.stop(&server, graceful).await });
+    let hold = ctx.hold();
+    let task = tokio::spawn(async move {
+        let _hold = hold;
+        runtime.stop(&server, graceful).await
+    });
     let mut task = std::pin::pin!(task);
     let outcome = loop {
         tokio::select! {

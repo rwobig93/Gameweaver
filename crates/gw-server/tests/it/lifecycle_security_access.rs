@@ -156,6 +156,7 @@ async fn insert_backup(db: &Db, server: &str, host: &str, owner: &str) -> String
         files: 1,
         skipped_json: "[]".into(),
         skipped_total: 0,
+        unsent_json: "[]".to_owned(),
         note: String::new(),
         error: None,
         command_id: None,

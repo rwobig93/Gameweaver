@@ -28,7 +28,8 @@ use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
 use gw_db::{Db, DbError};
 use gw_gamedef::backup::BackupSpec;
 use gw_protocol::backup::{
-    BackupPlan, BackupSkipped, MAX_BACKUP_CHUNK_BYTES, MAX_BACKUP_INCLUDES, Quiesce, QuiesceVia,
+    BackupPlan, BackupSkipped, BackupUnsent, MAX_BACKUP_CHUNK_BYTES, MAX_BACKUP_INCLUDES, Quiesce,
+    QuiesceVia,
 };
 use gw_protocol::browser::NotificationLevel;
 use gw_protocol::command::CommandKind;
@@ -415,6 +416,7 @@ impl BackupService {
             files: 0,
             skipped_json: "[]".to_owned(),
             skipped_total: 0,
+            unsent_json: "[]".to_owned(),
             note: note.to_owned(),
             error: None,
             command_id: Some(prepared.row().id.clone()),
@@ -799,6 +801,7 @@ impl BackupService {
                             files,
                             skipped,
                             skipped_total,
+                            unsent,
                             ..
                         }),
                     ) => BackupResult {
@@ -809,6 +812,8 @@ impl BackupService {
                         skipped_json: serde_json::to_string(skipped)
                             .unwrap_or_else(|_| "[]".to_owned()),
                         skipped_total: i64::try_from(*skipped_total).unwrap_or(i64::MAX),
+                        unsent_json: serde_json::to_string(unsent)
+                            .unwrap_or_else(|_| "[]".to_owned()),
                         error: None,
                     },
                     (SUCCEEDED | FAILED | CANCELED | EXPIRED, _) => BackupResult {
@@ -818,6 +823,7 @@ impl BackupService {
                         files: 0,
                         skipped_json: "[]".to_owned(),
                         skipped_total: 0,
+                        unsent_json: "[]".to_owned(),
                         error: Some(
                             message
                                 .unwrap_or_else(|| format!("the backup ended as {state}"))
@@ -938,6 +944,11 @@ impl BackupService {
     /// The skipped entries of `row`.
     pub fn skipped(row: &BackupRow) -> Vec<BackupSkipped> {
         serde_json::from_str(&row.skipped_json).unwrap_or_default()
+    }
+
+    /// The save commands that did not reach the game before `row` was written.
+    pub fn unsent(row: &BackupRow) -> Vec<BackupUnsent> {
+        serde_json::from_str(&row.unsent_json).unwrap_or_default()
     }
 
     /// The included paths of `row`.

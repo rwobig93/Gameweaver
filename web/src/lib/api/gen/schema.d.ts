@@ -4176,6 +4176,8 @@ export interface components {
 			source_server_id: string;
 			/** @description `pending`, `ready`, `failed` or `deleting`. */
 			status: string;
+			/** @description Save commands that did not reach the running game: the backup may lack its latest changes. */
+			unsent: components["schemas"]["UnsentView"][];
 		};
 		/** @description A configured banner. */
 		Banner: {
@@ -8739,6 +8741,15 @@ export interface components {
 		UninstallAccepted: {
 			/** @description The activity that removes it. */
 			activity_id: string;
+		};
+		/** @description A save command that did not reach the running game before the backup. */
+		UnsentView: {
+			/** @description The command. */
+			command: string;
+			/** @description Why, such as `not_running`, `rcon_failed`, `console_unavailable` or `rcon_unavailable`. */
+			reason: string;
+			/** @description Launch step it was for; empty when the host does not know the name. */
+			step: string;
 		};
 		/** @description Queued mod updates. */
 		UpdateAccepted: {

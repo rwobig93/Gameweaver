@@ -1505,6 +1505,292 @@ mod start_profile {
     }
 }
 
+/// Backups over the real handlers, with a fake runtime and recorded consoles.
+mod backups {
+    use gw_protocol::backup::{BackupPlan, BackupUnsent, Quiesce};
+    use gw_protocol::event::ResultData;
+    use gw_protocol::launch::step_channel;
+
+    use super::*;
+    use crate::backup::{BackupLayout, InProcess, OwnerId};
+    use crate::console::{StdinError, StdinLink};
+    use crate::exec::handlers::backup::{self, BackupDeps};
+    use crate::runtime::Runtime;
+    use crate::runtime::fake::FakeRuntime;
+    use crate::state::{RuntimeKind, RuntimeRecord, StepRef};
+
+    /// Records which console got which line; `closed` ones take none.
+    #[derive(Debug, Default)]
+    struct Consoles {
+        sent: Mutex<Vec<(Uuid, String)>>,
+        closed: Mutex<HashSet<Uuid>>,
+    }
+
+    impl StdinLink for Consoles {
+        fn send_stdin<'a>(
+            &'a self,
+            channel: Uuid,
+            line: &'a str,
+        ) -> BoxFuture<'a, Result<(), StdinError>> {
+            let closed = self.closed.lock().unwrap().contains(&channel);
+            if !closed {
+                self.sent.lock().unwrap().push((channel, line.to_owned()));
+            }
+            Box::pin(std::future::ready(if closed {
+                Err(StdinError::NotRunning)
+            } else {
+                Ok(())
+            }))
+        }
+    }
+
+    struct BackupRig {
+        rig: Rig,
+        consoles: Arc<Consoles>,
+        id: Uuid,
+        install: std::path::PathBuf,
+    }
+
+    impl BackupRig {
+        /// A running server whose host holds `game` as the primary step, and `caves`, `extra`.
+        /// `caves` runs, `extra` does not. The definition saves `saved`.
+        async fn new(saved: &[&str]) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let state = StateStore::open(dir.path(), Principal::CurrentUser)
+                .await
+                .unwrap();
+            let id = Uuid::new_v4();
+            let install = dir.path().join("servers").join("one");
+            std::fs::create_dir_all(install.join("saves")).unwrap();
+            let runtime = Arc::new(FakeRuntime::new());
+            runtime.already_running(id);
+            let consoles = Arc::new(Consoles::default());
+            let mut registry = HandlerRegistry::new();
+            backup::register(
+                &mut registry,
+                BackupDeps {
+                    state: state.clone(),
+                    runtime: Some(Arc::clone(&runtime) as Arc<dyn Runtime>),
+                    stdin: Some(Arc::clone(&consoles) as Arc<dyn StdinLink>),
+                    rcon: None,
+                    worker: Arc::new(InProcess),
+                    layout: BackupLayout {
+                        backups_root: dir.path().join("backups"),
+                        staging_root: dir.path().join("staging"),
+                    },
+                    owners: OwnerId::for_host(None),
+                    isolation: None,
+                },
+            );
+            let definition = serde_json::json!({
+                "schema_version": 1,
+                "launch": [
+                    {"key": "game", "executable": "bin/game", "primary": true},
+                    {"key": "caves", "executable": "bin/game"},
+                    {"key": "extra", "executable": "bin/game"},
+                ],
+                "backup": {"quiesce": {"before": ["old-save"], "steps": saved}},
+            });
+            state
+                .servers
+                .upsert(&ServerRecord {
+                    server_id: id.to_string(),
+                    game_id: "game".into(),
+                    install_dir: install.to_str().unwrap().to_owned(),
+                    desired_state: "running".into(),
+                    actual_state: "running".into(),
+                    build_version: None,
+                    definition_json: definition.to_string(),
+                    config_hash: String::new(),
+                    updated_at: 0,
+                })
+                .await
+                .unwrap();
+            let mut record = RuntimeRecord::new(
+                id.to_string(),
+                Uuid::new_v4().to_string(),
+                RuntimeKind::Systemd,
+                1,
+            );
+            record.step = Some(StepRef {
+                key: "caves".to_owned(),
+                index: 1,
+                channel_id: step_channel(id, "caves").to_string(),
+            });
+            state
+                .runtime
+                .register_launch(&record, b"secret-of-a-step-0123456789abcdef")
+                .await
+                .unwrap();
+            let mut rig = Rig::on_state(dir, state, registry, fast()).await;
+            rig.connect(false).await;
+            Self {
+                rig,
+                consoles,
+                id,
+                install,
+            }
+        }
+
+        async fn run(&self, kind: CommandKind) -> CommandResult {
+            let command = command(kind);
+            self.rig.send(&command).await;
+            self.rig.result(command.command_id).await
+        }
+
+        /// Backs up with a save command for `steps`: the steps that got it, and the ones that
+        /// did not.
+        async fn saved(&self, steps: &[&str]) -> (Vec<Uuid>, Vec<BackupUnsent>) {
+            let plan = BackupPlan {
+                include: vec!["saves".to_owned()],
+                exclude: Vec::new(),
+                quiesce: Some(Quiesce {
+                    before: vec!["save".to_owned()],
+                    steps: steps.iter().map(|s| (*s).to_owned()).collect(),
+                    ..Quiesce::default()
+                }),
+            };
+            let result = self
+                .run(CommandKind::BackupCreate {
+                    server_id: self.id,
+                    backup_id: Uuid::new_v4(),
+                    plan: Box::new(plan),
+                })
+                .await;
+            let Some(ResultData::Backup { unsent, .. }) = result.data else {
+                panic!("{result:?}");
+            };
+            let sent = std::mem::take(&mut *self.consoles.sent.lock().unwrap());
+            assert!(sent.iter().all(|(_, line)| line == "save"));
+            (sent.into_iter().map(|(id, _)| id).collect(), unsent)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn named_steps_become_the_consoles_that_run() {
+        let rig = BackupRig::new(&[]).await;
+        let (primary, caves) = (rig.id, step_channel(rig.id, "caves"));
+        assert_eq!(rig.saved(&[]).await, (vec![primary], vec![]));
+        assert_eq!(
+            rig.saved(&["caves", "game"]).await,
+            (vec![caves, primary], vec![])
+        );
+        // One that does not run has nothing to save.
+        assert_eq!(rig.saved(&["game", "extra"]).await, (vec![primary], vec![]));
+
+        rig.consoles.closed.lock().unwrap().insert(caves);
+        let (sent, unsent) = rig.saved(&["game", "caves"]).await;
+        assert_eq!(sent, [primary]);
+        assert_eq!(unsent.len(), 1, "{unsent:?}");
+        assert_eq!(
+            (unsent[0].step.as_str(), unsent[0].command.as_str()),
+            ("caves", "save")
+        );
+        rig.rig.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_step_with_a_new_name_saves_under_the_one_the_host_holds() {
+        for (held, expected) in [(&["caves"][..], "caves"), (&[], "")] {
+            let rig = BackupRig::new(held).await;
+            let channel = if expected.is_empty() {
+                rig.id
+            } else {
+                step_channel(rig.id, expected)
+            };
+            assert_eq!(rig.saved(&["renamed"]).await, (vec![channel], vec![]));
+            assert_eq!(
+                rig.saved(&["game", "renamed"]).await,
+                (vec![channel], vec![])
+            );
+            rig.rig.stop().await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_backup_leaves_out_the_library_that_every_start_writes() {
+        let rig = BackupRig::new(&[]).await;
+        let id = rig.id.to_string();
+        let mut record = rig.rig.state.servers.get(&id).await.unwrap().unwrap();
+        record.definition_json = serde_json::json!({
+            "schema_version": 1,
+            "steam_client": true,
+            "profile_folder": {"linux": "saves/home"},
+            "launch": [{"key": "game", "executable": "bin/game"}],
+        })
+        .to_string();
+        rig.rig.state.servers.upsert(&record).await.unwrap();
+        for path in [
+            "world.zip",
+            "home/.steam/registry.vdf",
+            "home/.steam/sdk64/steamclient.so",
+            "home/.steam/sdk32/steamclient.so",
+        ] {
+            let path = rig.install.join("saves").join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "content").unwrap();
+        }
+        let result = rig
+            .run(CommandKind::BackupCreate {
+                server_id: rig.id,
+                backup_id: Uuid::new_v4(),
+                plan: Box::new(BackupPlan {
+                    include: vec!["saves".to_owned()],
+                    ..BackupPlan::default()
+                }),
+            })
+            .await;
+        let Some(ResultData::Backup { files, skipped, .. }) = result.data else {
+            panic!("{result:?}");
+        };
+        // The world and what the game itself keeps there.
+        assert_eq!((files, skipped.len()), (2, 0));
+        rig.rig.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_restored_world_is_whole_and_one_the_archive_lacks_is_not() {
+        for (archived, whole) in [("saves/world.zip", true), ("saves/other.zip", false)] {
+            let rig = BackupRig::new(&[]).await;
+            let write = |path: &str, text: &str| {
+                let path = rig.install.join(path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            };
+            let marker = rig.install.join(".gameweaver/first-start");
+            write(archived, "saved");
+            let backup_id = Uuid::new_v4();
+            let made = rig
+                .run(CommandKind::BackupCreate {
+                    server_id: rig.id,
+                    backup_id,
+                    plan: Box::new(BackupPlan {
+                        include: vec![archived.to_owned()],
+                        ..BackupPlan::default()
+                    }),
+                })
+                .await;
+            let Some(ResultData::Backup { sha256, .. }) = made.data else {
+                panic!("{made:?}");
+            };
+            write("saves/world.zip", "half");
+            write(".gameweaver/first-start", "saves/world.zip");
+            let restored = rig
+                .run(CommandKind::BackupRestore {
+                    server_id: rig.id,
+                    backup_id,
+                    source_server_id: None,
+                    sha256,
+                    include: vec!["saves/world.zip".to_owned(), archived.to_owned()],
+                })
+                .await;
+            assert_eq!(restored.outcome, Outcome::Succeeded);
+            assert_eq!(marker.exists(), !whole, "{archived}");
+            rig.rig.stop().await;
+        }
+    }
+}
+
 /// The bytes of one artifact, served whole from any offset.
 struct ArtifactBytes(Vec<u8>);
 

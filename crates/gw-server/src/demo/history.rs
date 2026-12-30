@@ -309,6 +309,7 @@ impl<'a> History<'a> {
                 files: 412 - number * 3,
                 skipped_json: "[]".to_owned(),
                 skipped_total: 0,
+                unsent_json: "[]".to_owned(),
                 note: note.to_owned(),
                 error: None,
                 command_id: None,

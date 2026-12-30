@@ -355,6 +355,7 @@ Woven checks before an install that the configured `dotnet` exists (`dotnet_miss
 
 - The copies come from the SteamCMD of the host. After each successful SteamCMD run its task puts them into `/var/lib/gameweaver-steam/client`, which Woven can read (`crates/gw-woven/src/steamcmd/client.rs`); Woven compares them before each start and writes what changed. So they are as new as the last SteamCMD run on the host, whichever game it was for
 - They are files of their own, never links. The game account cannot reach the SteamCMD folder, and an install removes every link. A link or anything else but a file in place of a copy, `.steam` or a folder below it refuses the start
+- Backups leave the copies out, because every start writes them again
 - When no Steam game was installed or updated since the host got a Woven with this feature, there is nothing to copy yet: the start goes on, and Woven logs a warning. A copy that is already there stays
 - It is for Steam games. A catalog entry of a manual game with it is refused. Set it only for a game that needs it, because the library in the home folder may win over one the game ships
 - It changes nothing on Windows, where a game that needs `steamclient64.dll` finds it next to its program or through the registry of its user. Woven does not write to the registry of the game account, so such a game needs the files in its own folder

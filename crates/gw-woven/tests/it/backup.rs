@@ -16,7 +16,7 @@ use gw_woven::backup::{
     restore,
 };
 use gw_woven::console::{StdinError, StdinLink};
-use gw_woven::exec::handlers::backup::{QuiesceLinks, run_quiesced};
+use gw_woven::exec::handlers::backup::{QuiesceLinks, QuiesceTarget, run_quiesced};
 use uuid::Uuid;
 
 struct Rig {
@@ -313,6 +313,13 @@ impl StdinLink for Recorder {
     }
 }
 
+fn target(channel: Uuid) -> QuiesceTarget {
+    QuiesceTarget {
+        step: "game".to_owned(),
+        channel,
+    }
+}
+
 /// Records which console got which line.
 #[derive(Debug, Default)]
 struct Consoles(Mutex<Vec<(Uuid, String)>>);
@@ -342,7 +349,7 @@ async fn every_named_step_gets_the_quiesce_commands() {
             stdin: Some(&consoles),
             rcon: None,
         },
-        &[surface, caves],
+        &[target(surface), target(caves)],
         Some(&quiesce),
         std::future::pending(),
         async { Ok(()) },
@@ -375,7 +382,7 @@ async fn quiesce_commands_are_sent_in_order() {
             stdin: Some(recorder.as_ref() as &dyn StdinLink),
             rcon: None,
         },
-        &[Uuid::new_v4()],
+        &[target(Uuid::new_v4())],
         Some(&quiesce),
         std::future::pending(),
         async move {
@@ -391,12 +398,12 @@ async fn quiesce_commands_are_sent_in_order() {
     );
 
     let failing = Arc::new(Recorder::default());
-    let result: Result<(), _> = run_quiesced(
+    let result: Result<((), _), _> = run_quiesced(
         QuiesceLinks {
             stdin: Some(failing.as_ref() as &dyn StdinLink),
             rcon: None,
         },
-        &[Uuid::new_v4()],
+        &[target(Uuid::new_v4())],
         Some(&quiesce),
         std::future::pending(),
         async {
@@ -442,7 +449,7 @@ async fn quiesce_commands_go_over_rcon_when_the_plan_asks_for_it() {
             stdin: Some(console.as_ref() as &dyn StdinLink),
             rcon: Some(rcon.as_ref() as &dyn gw_woven::runtime::native::RconStop),
         },
-        &[Uuid::new_v4()],
+        &[target(Uuid::new_v4())],
         Some(&quiesce),
         std::future::pending(),
         async move {
@@ -470,7 +477,7 @@ async fn quiesce_commands_go_over_rcon_when_the_plan_asks_for_it() {
             stdin: Some(console.as_ref() as &dyn StdinLink),
             rcon: None,
         },
-        &[Uuid::new_v4()],
+        &[target(Uuid::new_v4())],
         Some(&quiesce),
         std::future::pending(),
         async move {
@@ -479,7 +486,19 @@ async fn quiesce_commands_go_over_rcon_when_the_plan_asks_for_it() {
         },
     )
     .await;
-    assert!(result.is_ok() && *ran.lock().unwrap());
+    let ((), unsent) = result.unwrap();
+    assert!(*ran.lock().unwrap());
+    let told: Vec<_> = unsent
+        .iter()
+        .map(|u| (u.command.as_str(), u.reason.as_str()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("save-off", "rcon_unavailable"),
+            ("save-all", "rcon_unavailable")
+        ]
+    );
     assert!(unpaused.0.lock().unwrap().is_empty());
     assert!(console.0.lock().unwrap().is_empty());
 }

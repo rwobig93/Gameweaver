@@ -83,6 +83,17 @@ struct SkippedView {
     reason: String,
 }
 
+/// A save command that did not reach the running game before the backup.
+#[derive(Debug, Serialize, ToSchema)]
+struct UnsentView {
+    /// Launch step it was for; empty when the host does not know the name.
+    step: String,
+    /// The command.
+    command: String,
+    /// Why, such as `not_running`, `rcon_failed`, `console_unavailable` or `rcon_unavailable`.
+    reason: String,
+}
+
 /// A backup.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct BackupView {
@@ -118,6 +129,8 @@ pub struct BackupView {
     skipped: Vec<SkippedView>,
     /// Every entry left out.
     skipped_total: i64,
+    /// Save commands that did not reach the running game: the backup may lack its latest changes.
+    unsent: Vec<UnsentView>,
     /// Note.
     note: String,
     /// Why it failed.
@@ -151,6 +164,14 @@ impl BackupView {
                 })
                 .collect(),
             skipped_total: row.skipped_total,
+            unsent: BackupService::unsent(row)
+                .into_iter()
+                .map(|u| UnsentView {
+                    step: u.step,
+                    command: u.command,
+                    reason: u.reason,
+                })
+                .collect(),
             note: row.note.clone(),
             error: row.error.clone(),
             created_at: row.created_at.clone(),

@@ -259,6 +259,7 @@ impl Rig {
             files: 2,
             skipped_json: "[]".into(),
             skipped_total: 0,
+            unsent_json: "[]".into(),
             note: String::new(),
             error: None,
             command_id: None,
@@ -336,6 +337,11 @@ async fn a_backup_is_planned_from_the_definition_and_settled_from_the_result() {
                             reason: "hard_linked".into(),
                         }],
                         skipped_total: 1,
+                        unsent: vec![gw_protocol::backup::BackupUnsent {
+                            step: "game".into(),
+                            command: "save-all flush".into(),
+                            reason: "not_running".into(),
+                        }],
                     }),
                 })
                 .await
@@ -353,6 +359,11 @@ async fn a_backup_is_planned_from_the_definition_and_settled_from_the_result() {
             assert_eq!(body["size"], 1234);
             assert_eq!(body["sha256"], SHA);
             assert_eq!(body["skipped"][0]["reason"], "hard_linked");
+            // The archive is there, but a save command did not reach the game.
+            assert_eq!(
+                body["unsent"],
+                json!([{ "step": "game", "command": "save-all flush", "reason": "not_running" }])
+            );
             assert_eq!(body["note"], "before");
 
             // A viewer may not back up; a server the caller cannot see stays hidden.

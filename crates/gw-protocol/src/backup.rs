@@ -26,6 +26,8 @@ pub const MAX_QUIESCE_WAIT_SECS: u32 = 300;
 /// Largest raw chunk a `backup_read` returns; its base64 form stays below
 /// [`crate::limits::MAX_FILE_CHUNK_BYTES`].
 pub const MAX_BACKUP_CHUNK_BYTES: u32 = 384 * 1024;
+/// Most commands a result lists as not sent.
+pub const MAX_BACKUP_UNSENT: usize = MAX_QUIESCE_COMMANDS * MAX_QUIESCE_STEPS;
 /// Most skipped entries a result lists; the rest are only counted.
 pub const MAX_BACKUP_SKIPPED: usize = MAX_LIST_ITEMS;
 
@@ -91,6 +93,19 @@ pub struct BackupSkipped {
     pub path: String,
     /// Why: `link`, `hard_linked`, `foreign_owner`, `not_regular`, `invalid_name`,
     /// `too_deep` or `missing`.
+    pub reason: String,
+}
+
+/// A `before` command of [`Quiesce`] that did not reach the running game, so the archive may
+/// lack what the game had not saved yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupUnsent {
+    /// Launch step it was for; empty when the host does not know the name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub step: String,
+    /// The command.
+    pub command: String,
+    /// Why, as a code such as `console_unavailable` or `rcon_failed`.
     pub reason: String,
 }
 
@@ -169,6 +184,14 @@ impl crate::limits::Validate for BackupPlan {
             }
         }
         Ok(())
+    }
+}
+
+impl crate::limits::Validate for BackupUnsent {
+    fn validate(&self) -> ValidationResult {
+        limits::max_len("unsent.step", &self.step, limits::MAX_NAME_BYTES)?;
+        console_commands("unsent.command", std::slice::from_ref(&self.command))?;
+        limits::name("unsent.reason", &self.reason)
     }
 }
 
