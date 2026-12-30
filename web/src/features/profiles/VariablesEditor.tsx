@@ -28,8 +28,9 @@ export function VariablesEditor({ variables = {}, overlay, readOnly = false, lev
 					const own = overlay?.variables?.[name];
 					const shown = own ?? value;
 					const label = spec.label ?? name;
-					const hint = [spec.help, spec.default ? `Default: ${spec.default}` : ""].filter(Boolean).join(". ");
-					const problem = shown === "" && spec.required ? MISSING : VARIABLE_VALUE.test(shown) ? undefined : VARIABLE_RULE;
+					const hint = [spec.help, spec.default ? `Default: ${spec.default}` : "", spec.optional ? "May stay empty" : ""].filter(Boolean).join(". ");
+					const allowed = (shown === "" && spec.optional) || VARIABLE_VALUE.test(shown);
+					const problem = shown === "" && spec.required ? MISSING : allowed ? undefined : VARIABLE_RULE;
 					return (
 						<div key={name}>
 							{spec.choices?.length ? (
@@ -39,7 +40,7 @@ export function VariablesEditor({ variables = {}, overlay, readOnly = false, lev
 									hint={hint}
 									value={shown}
 									placeholder="Choose a value"
-									error={shown === "" ? MISSING : undefined}
+									error={shown === "" && spec.required ? MISSING : undefined}
 									disabled={readOnly}
 									options={spec.choices.map((choice) => ({ value: choice, label: choice }))}
 									onValueChange={(next) => onChange(name, next)}

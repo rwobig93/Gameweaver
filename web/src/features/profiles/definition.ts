@@ -126,8 +126,8 @@ export const VARIABLE_RULE = "Up to 64 letters, digits, spaces, _ - and ., with 
 
 /** A value the game lets the user choose, with the one in effect. */
 export interface ResolvedVariable {
-	spec: { label?: string; default?: string; required?: boolean; choices?: string[]; help?: string; url?: string };
-	/** Empty while nobody chose a value the game needs. */
+	spec: { label?: string; default?: string; required?: boolean; optional?: boolean; choices?: string[]; help?: string; url?: string };
+	/** Empty while nobody chose a value the game needs, or for an optional one. */
 	value: string;
 	provenance: Layer;
 }

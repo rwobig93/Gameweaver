@@ -151,9 +151,11 @@ impl Definition {
                 .any(|(t, optional)| !optional && t.placeholders().any(|used| used == value))
     }
 
-    /// Whether anything is left out while its value is empty.
+    /// Whether a host has to leave anything out while a value of the server is empty. Options
+    /// without such a value are settled before a host gets the definition.
     pub fn omits_when_empty(&self) -> bool {
-        self.templates().any(|(_, optional)| optional)
+        self.templates()
+            .any(|(t, optional)| optional && t.has_user_value())
     }
 
     /// The values the server cannot start without: those marked as required that a template

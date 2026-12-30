@@ -39,7 +39,7 @@ Some games offer values of their own, for example the map. They are under **Game
 2. Pick or enter the value
 3. Save
 
-**Reset to inherited** goes back to the value of the game or the shared profile. A change applies when the server starts next
+**Reset to inherited** goes back to the value of the game or the shared profile. An option that says **May stay empty** is left out of the start while you leave it empty. A change applies when the server starts next
 
 ## Change start steps
 
@@ -48,7 +48,7 @@ The **Startup** tab lists the processes in start order
 - On the default profile: drag a step, or use **Move up** and **Move down**. Add one with **Add launch step**
 - On a shared profile: switch each step's options on or off
 
-Some settings and options say **Left out while its password or limit is not set**. The game gets them only when the server has that password or limit
+Some settings and options say **Left out while its password or limit is not set** or **Left out while its value is not set**. The game gets them only when the server has that value
 
 A game can have up to 4 steps per operating system. They stop in reverse order
 

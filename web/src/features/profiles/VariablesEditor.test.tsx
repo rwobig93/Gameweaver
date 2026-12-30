@@ -25,6 +25,15 @@ describe("VariablesEditor", () => {
 		expect(DefinitionEdit.setVariable(overlay, "session", null)).toEqual(DefinitionEdit.emptyOverlay());
 	});
 
+	it("asks for a value the game needs and lets an optional one stay empty", () => {
+		const address: ResolvedVariable = { spec: { label: "Address", required: true }, value: "", provenance: "game_default" };
+		const collection: ResolvedVariable = { spec: { label: "Collection", optional: true }, value: "", provenance: "game_default" };
+		render(<VariablesEditor variables={{ address, collection }} overlay={null} onChange={vi.fn()} />);
+		expect(screen.getByLabelText("Address")).toHaveAccessibleDescription(/does not start without it/);
+		expect(screen.getByLabelText("Collection")).toBeValid();
+		expect(screen.getByLabelText("Collection")).toHaveAccessibleDescription("May stay empty");
+	});
+
 	it("says which text the server refuses", () => {
 		const overlay = DefinitionEdit.setVariable(DefinitionEdit.emptyOverlay(), "session", "-x");
 		render(<VariablesEditor variables={{ session }} overlay={overlay} onChange={vi.fn()} />);

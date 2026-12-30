@@ -555,7 +555,8 @@ pub fn validate_overlay(overlay: &ProfileOverlay) -> Result<Validated, Validatio
 
     if c.count("variables", overlay.variables.len(), MAX_VARIABLES) {
         for (name, value) in &overlay.variables {
-            if !is_name(name) || !is_value(value) {
+            // The definition says whether it may be empty.
+            if !is_name(name) || !(value.is_empty() || is_value(value)) {
                 c.push(
                     format!("variables.{name}"),
                     IssueCode::InvalidValue,
@@ -1159,7 +1160,11 @@ fn check_launch_step(c: &mut Collector, loc: &str, step: &LaunchStep) {
                 c.text(&format!("{oloc}.friendly_name"), name, MAX_KEY_BYTES);
             }
             check_args(c, &format!("{oloc}.args"), &option.args, escape);
-            if option.omit_when_empty && !option.args.iter().any(Template::has_user_value) {
+            // Which variables may be empty is known only with the whole definition.
+            let mut args = option.args.iter();
+            if option.omit_when_empty
+                && !args.any(|a| a.has_user_value() || a.variables().next().is_some())
+            {
                 c.push(
                     format!("{oloc}.omit_when_empty"),
                     IssueCode::InvalidValue,
@@ -1430,25 +1435,41 @@ fn check_variables(c: &mut Collector, def: &Definition) {
         {
             c.push(format!("{loc}.url"), IssueCode::InvalidValue, PAGE_RULE);
         }
-        if variable.required {
+        if variable.required && variable.optional {
+            c.push(
+                format!("{loc}.optional"),
+                IssueCode::Conflict,
+                "a value the game needs cannot stay empty",
+            );
+        }
+        if variable.required || variable.optional {
             if !variable.default.is_empty() {
                 c.push(
-                    format!("{loc}.required"),
+                    format!("{loc}.default"),
                     IssueCode::Conflict,
-                    "a value with a default is never missing",
+                    "a value with a default is never missing or empty",
                 );
             }
         } else if variable.default.is_empty() {
             c.push(
                 format!("{loc}.default"),
                 IssueCode::InvalidValue,
-                "needs a default, or `required` when only the user knows the value",
+                "needs a default, or `required` or `optional`",
             );
         } else if !variable.takes(&variable.default) {
             c.push(
                 format!("{loc}.default"),
                 IssueCode::InvalidValue,
                 format!("{VALUE_RULE}, and one of the choices when there are any"),
+            );
+        }
+    }
+    for name in def.variables_that_must_be_set() {
+        if def.variables.get(name).is_some_and(|v| v.optional) {
+            c.push(
+                format!("variables.{name}"),
+                IssueCode::Conflict,
+                "an optional value works only in a launch option with `omit_when_empty`",
             );
         }
     }
@@ -1464,6 +1485,17 @@ fn check_variables(c: &mut Collector, def: &Definition) {
         );
     }
     for step in &def.launch {
+        for option in step.options.iter().filter(|o| o.omit_when_empty) {
+            let mut names = option.args.iter().flat_map(Template::variables);
+            let optional = names.any(|n| def.variables.get(n).is_some_and(|v| v.optional));
+            if !optional && !option.args.iter().any(Template::has_user_value) {
+                c.push(
+                    format!("launch.{}.options.{}", step.key, option.key),
+                    IssueCode::InvalidValue,
+                    NOTHING_TO_LEAVE_EMPTY,
+                );
+            }
+        }
         // The options of an interpreter are an allowlist that is checked as literal text.
         if step
             .interpreter_args

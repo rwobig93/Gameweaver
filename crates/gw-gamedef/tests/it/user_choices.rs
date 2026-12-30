@@ -130,10 +130,9 @@ fn a_value_has_no_meaning_of_its_own_anywhere() {
     ];
     for bad in hostile {
         assert!(!is_value(bad), "{bad:?}");
-        assert!(
-            validate_overlay(&overlay(&json!({ "session": bad }))).is_err(),
-            "{bad:?}"
-        );
+        // Only the definition knows whether a value may be empty.
+        let layer = validate_overlay(&overlay(&json!({ "session": bad })));
+        assert_eq!(layer.is_ok(), bad.is_empty(), "{bad:?}");
         // Not even a caller that skips the validation gets it into a template.
         let mut template = Template::parse("-n={{gw.var.session}}").unwrap();
         template.fill(&BTreeMap::from([("session".to_owned(), bad.to_owned())]));
@@ -196,7 +195,7 @@ fn a_required_value_has_no_default_and_keeps_the_game_from_starting() {
     assert!(validate_definition(&base).is_ok());
     for (at, change) in [
         (
-            "variables.session.required",
+            "variables.session.default",
             (|d| d["variables"]["session"]["default"] = json!("x")) as fn(&mut Value),
         ),
         ("variables.session.default", |d| {
@@ -231,6 +230,82 @@ fn a_required_value_has_no_default_and_keeps_the_game_from_starting() {
         overlay_between(&was, &base).lost[0].location,
         "variables.session"
     );
+}
+
+#[test]
+fn an_option_is_left_out_while_its_optional_value_is_empty() {
+    let base = |change: fn(&mut Value)| {
+        definition(|d| {
+            d["variables"]["collection"] = json!({ "label": "Collection", "optional": true });
+            d["launch"][0]["options"] = json!([
+                { "key": "workshop", "args": ["+collection", "{{gw.var.collection}}"],
+                  "enabled": true, "omit_when_empty": true },
+                { "key": "join", "args": ["+join", "{{gw.password}}"],
+                  "enabled": true, "omit_when_empty": true },
+            ]);
+            change(d);
+        })
+    };
+    let game = base(|_| {});
+    assert!(
+        validate_definition(&game).is_ok(),
+        "{:?}",
+        validate_definition(&game)
+    );
+
+    let options = |shared: Value, own: Value| {
+        let resolved = resolve(&game, Some(&overlay(&shared)), &overlay(&own));
+        assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+        assert!(resolved.missing_variables().is_empty());
+        let definition = resolved.to_definition();
+        // Woven gets no variable, and nothing it would have to decide about one.
+        assert!(definition.variables.is_empty());
+        assert!(validate_definition(&definition).is_ok());
+        let steps = definition.launch.into_iter().take(1);
+        let options = steps.flat_map(|step| step.options);
+        options
+            .map(|o| (o.key, o.args.last().unwrap().to_string(), o.omit_when_empty))
+            .collect::<Vec<_>>()
+    };
+    let join = ("join".to_owned(), "{{gw.password}}".to_owned(), true);
+    assert_eq!(options(json!({}), json!({})), [join.clone()]);
+    let chosen = ("workshop".to_owned(), "123".to_owned(), false);
+    assert_eq!(
+        options(json!({ "collection": "123" }), json!({})),
+        [chosen, join.clone()]
+    );
+    // A server can do without what its shared profile sets.
+    assert_eq!(
+        options(json!({ "collection": "123" }), json!({ "collection": "" })),
+        [join]
+    );
+
+    for (why, change) in [
+        (
+            "works only in a launch option",
+            (|d| {
+                d["launch"][0]["args"] = json!(["{{gw.var.collection}}"]);
+            }) as fn(&mut Value),
+        ),
+        ("works only in a launch option", |d| {
+            d["launch"][0]["options"][0]["omit_when_empty"] = json!(false);
+        }),
+        ("cannot stay empty", |d| {
+            d["variables"]["collection"]["required"] = json!(true);
+        }),
+        ("never missing or empty", |d| {
+            d["variables"]["collection"]["default"] = json!("1");
+        }),
+    ] {
+        let issues = validate_definition(&base(change)).unwrap_err().issues;
+        assert!(
+            issues.iter().any(|i| i.message.contains(why)),
+            "{why}: {issues:?}"
+        );
+    }
+    // A value with a default is never empty, so there is nothing to leave out.
+    let fixed = base(|d| d["variables"]["collection"] = json!({ "default": "1" }));
+    assert!(validate_definition(&fixed).is_err());
 }
 
 #[test]

@@ -4,7 +4,8 @@
 //! from. Templates use it as `{{gw.var.<name>}}`, and a profile sets it. [`crate::resolve()`] writes
 //! the chosen value into the templates as plain text, so Woven never sees a variable and an older
 //! one takes such a definition as well. Without a default, a variable is `required`: the server
-//! refuses to start the game until a profile sets it.
+//! refuses to start the game until a profile sets it. Or it is `optional`: launch options with
+//! `omit_when_empty` that use it are left out while it is empty.
 //!
 //! A value goes into arguments, environment variables and files of every format without
 //! escaping. [`is_value`] allows only text that has no meaning of its own in any of them.
@@ -40,6 +41,9 @@ pub struct Variable {
     /// for one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
+    /// The value may stay empty, and then the launch options that use it are left out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
     /// The values to choose from; without any, every value that [`is_value`] takes will do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
@@ -54,6 +58,9 @@ pub struct Variable {
 impl Variable {
     /// Whether a profile may set the variable to `value`.
     pub fn takes(&self, value: &str) -> bool {
+        if value.is_empty() {
+            return self.optional;
+        }
         is_value(value) && (self.choices.is_empty() || self.choices.iter().any(|c| c == value))
     }
 }
@@ -93,6 +100,22 @@ impl Definition {
         for step in &mut self.launch {
             fill_step(step, values);
         }
+    }
+
+    /// The names of the variables used where nothing is left out while they are empty.
+    pub(crate) fn variables_that_must_be_set(&self) -> std::collections::BTreeSet<&str> {
+        let items = self.resources.iter().flat_map(|r| &r.items);
+        let steps = self.launch.iter().flat_map(|step| {
+            let kept = step.options.iter().filter(|o| !o.omit_when_empty);
+            step.interpreter_args
+                .iter()
+                .chain(&step.args)
+                .chain(step.env.values())
+                .chain(&step.extra_args)
+                .chain(kept.flat_map(|o| &o.args))
+        });
+        let used = items.map(|item| &item.value).chain(steps);
+        used.flat_map(Template::variables).collect()
     }
 
     /// The names of the variables the templates use.

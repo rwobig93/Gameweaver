@@ -237,7 +237,7 @@ export function StartupOptions({ steps, overlay, onToggle, readOnly = false }: S
 								checked={DefinitionEdit.optionState(overlay, step.key, option.key) ?? option.enabled ?? false}
 								onCheckedChange={(enabled) => onToggle(step.key, option.key, enabled)}
 							/>
-							{option.omit_when_empty ? <Text tone="muted">Left out while its password or limit is not set</Text> : null}
+							{option.omit_when_empty ? <Text tone="muted">Left out while its value is not set</Text> : null}
 						</Fragment>
 					))}
 				</CheckboxGroup>

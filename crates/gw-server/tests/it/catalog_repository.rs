@@ -635,6 +635,18 @@ fn a_required_variable_says_what_it_is_and_works_with_every_woven() {
 }
 
 #[test]
+fn an_optional_variable_works_with_every_woven() {
+    let catalog = Catalog::with(|e| {
+        e["definition"]["variables"] = json!({ "collection": { "optional": true } });
+        e["definition"]["launch"][0]["options"] = json!([{
+            "key": "workshop", "args": ["{{gw.var.collection}}"], "omit_when_empty": true,
+        }]);
+    });
+    assert_eq!(catalog.findings(), Vec::<String>::new());
+    assert_eq!(lowest_woven(&catalog), "0.1.0");
+}
+
+#[test]
 fn variables_work_with_every_woven_and_a_default_needs_a_newer_one() {
     let chosen = |argument: &str| {
         Catalog::with(|e| {

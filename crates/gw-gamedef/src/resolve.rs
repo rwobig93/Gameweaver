@@ -16,7 +16,7 @@ use crate::model::{
     ReadinessCheck, ReadinessSpec, Requirements, Resource, ResourceType, StepStop, StopMethod,
     StopSpec,
 };
-use crate::placeholders::Placeholder;
+use crate::placeholders::{Placeholder, Template};
 use crate::values::ValueSpec;
 use crate::variables::{Variable, fill_step};
 
@@ -349,8 +349,25 @@ pub struct Resolved {
 impl Resolved {
     /// The effective definition without provenance, as Woven receives and re-validates it. It
     /// declares only the variables that nobody gave a value yet, and no such definition starts.
+    ///
+    /// A launch option that is left out because its variable is empty is not in it.
     pub fn to_definition(&self) -> Definition {
         let mut definition = self.without_variables();
+        let empty = |name: &str| {
+            let variable = self.variables.get(name);
+            variable.is_some_and(|v| v.spec.optional && v.value.is_empty())
+        };
+        for option in definition.launch.iter_mut().flat_map(|s| &mut s.options) {
+            // Whether it stays depends on the values of the server from here on.
+            option.omit_when_empty &= option.args.iter().any(Template::has_user_value)
+                || option.args.iter().flat_map(Template::variables).any(empty);
+        }
+        for step in &mut definition.launch {
+            step.options.retain(|option| {
+                let mut used = option.args.iter().flat_map(Template::variables);
+                !(option.omit_when_empty && used.any(empty))
+            });
+        }
         let open: BTreeSet<&str> = definition.used_variables().collect();
         let left = self
             .variables
