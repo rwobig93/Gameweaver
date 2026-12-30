@@ -7,6 +7,7 @@
 //! - [`launch`]: argv construction for launch steps; no shell is ever involved.
 //! - [`admin`]: the overlay patches only an admin may write.
 //! - [`diff`]: the overlay that turns one definition into another.
+//! - [`values`]: which values of a server the game cannot start without.
 //! - [`validate`]: path, launch, interpreter and template rules plus admin-only flags.
 //!
 //! The crate performs no IO.
@@ -20,6 +21,7 @@ pub mod model;
 pub mod placeholders;
 pub mod resolve;
 pub mod validate;
+pub mod values;
 
 pub use admin::{AdminKind, AdminPatch, AdminReason};
 pub use diff::{Difference, Kept, overlay_between};
@@ -44,6 +46,7 @@ pub use validate::{
     Issue, IssueCode, PathError, Validated, ValidationErrors, validate_definition,
     validate_overlay, validate_relative_path,
 };
+pub use values::ValueSpec;
 
 /// JSON Schema of [`Definition`] for import validation and docs.
 pub fn definition_schema() -> serde_json::Value {

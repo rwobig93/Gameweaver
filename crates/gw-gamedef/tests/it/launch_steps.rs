@@ -147,3 +147,43 @@ fn secondary_steps_are_numbered_in_start_order_around_the_primary() {
     );
     assert!(keys(&definition(json!([step("server", 0)]))).is_empty());
 }
+
+#[test]
+fn a_launch_needs_the_required_values_that_are_used() {
+    let definition = |values: serde_json::Value, args: &[&str]| {
+        let json = serde_json::json!({
+            "schema_version": 1,
+            "resources": [{
+                "key": "ini", "kind": "config_file", "content": "ini", "path_linux": "s.ini",
+                "items": [{ "key": "Join", "value": "{{gw.password}}" }]
+            }],
+            "launch": [{ "key": "run", "executable": "server", "args": args }],
+            "values": values,
+        });
+        Definition::from_json(&json.to_string()).expect("parses")
+    };
+    let build = |definition: &Definition, values: &PlaceholderValues| {
+        build_launch(definition, Os::Linux, values).map_err(|e| e.to_string())
+    };
+    let both = serde_json::json!({
+        "admin_password": { "required": true }, "password": { "required": true }
+    });
+    let uses = definition(both.clone(), &["-admin", "{{gw.admin_password}}"]);
+    let empty = PlaceholderValues::new()
+        .with_password("")
+        .with_admin_password("");
+    let error =
+        build(&uses, &empty.clone().with_password("b")).expect_err("an empty password is none");
+    assert!(error.contains("admin_password"), "{error}");
+    // The host does not write the file, but it knows the value the file needs.
+    let error = build(&uses, &empty.clone().with_admin_password("a")).expect_err("no password");
+    assert!(error.contains("`password`"), "{error}");
+    let set = empty.clone().with_admin_password("a").with_password("b");
+    assert!(build(&uses, &set).is_ok());
+
+    // What no template uses is not needed, and without the mark an empty value is fine.
+    let unused = definition(both, &[]);
+    assert!(build(&unused, &empty.clone().with_password("b")).is_ok());
+    let unmarked = definition(serde_json::json!({}), &["-admin", "{{gw.admin_password}}"]);
+    assert!(build(&unmarked, &empty).is_ok());
+}

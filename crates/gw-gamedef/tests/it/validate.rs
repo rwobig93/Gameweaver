@@ -888,3 +888,52 @@ fn an_archive_folder_is_a_plain_path_with_wildcard_parts() {
     let patch = r#"{ "schema_version": 1, "archive_folder": { "linux": "x" } }"#;
     assert!(ProfileOverlay::from_json(patch).is_err());
 }
+
+#[test]
+fn values_name_what_a_user_sets_and_only_passwords_are_generated() {
+    let json = |values: serde_json::Value| {
+        serde_json::json!({ "schema_version": 1, "values": values }).to_string()
+    };
+    let needed = serde_json::json!({ "required": true });
+    for name in [
+        "password",
+        "admin_password",
+        "rcon_password",
+        "max_players",
+        "memory_min",
+        "memory_max",
+    ] {
+        assert_valid(&json(serde_json::json!({ name: needed })));
+    }
+    assert_valid(&json(
+        serde_json::json!({ "password": { "required": true, "generate": true } }),
+    ));
+    let found = |location: &str| [(location.to_owned(), IssueCode::InvalidValue)];
+    for name in ["server_name", "game_port", "install_dir", "eula_accepted"] {
+        assert_eq!(
+            codes(&json(serde_json::json!({ name: needed }))),
+            found(&format!("values.{name}"))
+        );
+    }
+    assert_eq!(
+        codes(&json(
+            serde_json::json!({ "max_players": { "required": true, "generate": true } })
+        )),
+        found("values.max_players.generate")
+    );
+    assert_eq!(
+        codes(&json(serde_json::json!({ "password": {} }))),
+        found("values.password")
+    );
+    for bad in [
+        serde_json::json!({ "token": needed }),
+        serde_json::json!({ "password": { "value": "x" } }),
+    ] {
+        assert!(Definition::from_json(&json(bad)).is_err());
+    }
+    let patch = json(serde_json::json!({ "password": needed }));
+    assert!(
+        ProfileOverlay::from_json(&patch).is_err(),
+        "no layer says it"
+    );
+}

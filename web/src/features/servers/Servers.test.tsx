@@ -78,6 +78,8 @@ function server(over: Partial<Server> = {}): Server {
 		memory_min_mb: null,
 		memory_max_mb: null,
 		deleting: false,
+		generated_passwords: [],
+		missing_values: [],
 		degraded_steps: [],
 		favorite: false,
 		version: 3,
@@ -321,6 +323,30 @@ describe("ServerDetailPage", () => {
 		await renderWithApp(page("config"));
 		expect(await screen.findByText("Set. Enter a new value to replace it.")).toBeInTheDocument();
 		expect(screen.getByLabelText("Join password")).toHaveValue("");
+	});
+
+	it("shows a generated password on request and hides it again", async () => {
+		const user = userEvent.setup();
+		const value = "made-up-by-the-server";
+		stub(server({ admin_password_set: true, generated_passwords: ["admin_password"] }));
+		const reveal = vi.spyOn(serversApi, "revealSecret").mockResolvedValue(value);
+		await renderWithApp(page("config"));
+		await user.click(await screen.findByRole("button", { name: "Show" }));
+		expect(await screen.findByText(value)).toBeInTheDocument();
+		expect(reveal).toHaveBeenCalledWith("s1", "admin_password");
+		await user.click(screen.getByRole("button", { name: "Hide" }));
+		expect(screen.queryByText(value)).not.toBeInTheDocument();
+	});
+
+	it("says which value the game needs and generates a password only when asked", async () => {
+		const user = userEvent.setup();
+		stub(server({ missing_values: ["admin_password"] }));
+		const generate = vi.spyOn(serversApi, "generateSecret").mockResolvedValue();
+		await renderWithApp(page("config"));
+		expect(await screen.findByText(/does not start without an admin password/)).toBeInTheDocument();
+		expect(generate).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Generate and save" }));
+		expect(generate).toHaveBeenCalledWith("s1", "admin_password");
 	});
 
 	it("opens the tab named in the URL and reports tab changes", async () => {

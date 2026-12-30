@@ -18,6 +18,7 @@ pub mod limits;
 pub mod logs;
 pub mod metrics;
 pub mod ports;
+pub mod required_values;
 pub mod schedules;
 pub mod service;
 pub mod steam_accounts;

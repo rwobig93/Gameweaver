@@ -140,6 +140,8 @@ export class World {
 			build_version: "1.0",
 			config_revision: 1,
 			created_at: NOW,
+			generated_passwords: [],
+			missing_values: [],
 			degraded_steps: [],
 			deleting: false,
 			desired_state: state === "running" ? "running" : "stopped",

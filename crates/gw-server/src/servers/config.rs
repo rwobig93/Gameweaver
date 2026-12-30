@@ -24,8 +24,9 @@ use gw_protocol::command::{
     ConfigEdit, ConfigEditItem, ConfigFile, ConfigFormat, ConfigMode, Sensitive,
 };
 use gw_protocol::launch::LaunchValue;
+use secrecy::SecretString;
 
-use super::service::SECRET_TABLE;
+use super::service::{PasswordKind, SECRET_TABLE};
 use crate::crypto::{SecretBinding, SecretStore};
 use crate::error::ApiError;
 
@@ -177,6 +178,16 @@ impl ConfigBuilder {
             .filter(|p| *p != Placeholder::InstallDir)
             .filter_map(|p| values.get(p).map(|v| LaunchValue::new(p.name(), v)))
             .collect())
+    }
+
+    /// The password `kind` of `row`; empty while it is not set.
+    pub(super) async fn password(
+        &self,
+        row: &GameServerRow,
+        kind: PasswordKind,
+    ) -> Result<SecretString, ApiError> {
+        let id = kind.current(row).map(String::as_str);
+        self.open(row, kind.column(), id).await.map(Into::into)
     }
 
     async fn open(

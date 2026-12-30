@@ -48,10 +48,10 @@ use woven_session::{FakeWoven, Identity, WAIT, hello, serve, stop};
 use woven_support::rig;
 
 const SERVERS: &str = "/api/v1/servers";
-const GAME: &str = "00000000-0000-7000-8000-0000000000bb";
+pub(crate) const GAME: &str = "00000000-0000-7000-8000-0000000000bb";
 const OLD: &str = "2020-01-01T00:00:00.000Z";
 
-fn default_definition() -> Value {
+pub(crate) fn default_definition() -> Value {
     json!({
         "schema_version": 1,
         "resources": [{
@@ -150,7 +150,7 @@ fn server_row(id: &str, host: &str, owner: &str, override_profile: &str) -> Game
 
 /// A rigged world with the game, its default profile, the servers feature started, and the
 /// world's own and other servers stored on its own and other hosts.
-async fn setup(db: Db) -> World {
+pub(crate) async fn setup(db: Db) -> World {
     let (mut world, _) = rig(db.clone()).await;
     let (games, profiles) = (
         SqlGameRepo::new(db.clone()),
@@ -251,7 +251,7 @@ async fn send_with(
     (reply.status, reply.body, reply.headers)
 }
 
-async fn send(
+pub(crate) async fn send(
     world: &World,
     who: Who,
     method: Method,
@@ -1258,6 +1258,16 @@ async fn server_routes_allow_deny_and_hide() {
                 )
                 .with_body(clear_secret),
             );
+        }
+        // Nothing was generated for the server, so whoever may look gets told that.
+        for (who, rel, expect) in edit_ok(edits, StatusCode::CONFLICT) {
+            cases.push(case(
+                Method::POST,
+                "/api/v1/servers/{server}/secrets/rcon_password/reveal",
+                who,
+                rel,
+                expect,
+            ));
         }
         let mut rows = |m: Method, p: &'static str, rows: &[(Who, Relation, StatusCode)]| {
             for (who, rel, expect) in rows {

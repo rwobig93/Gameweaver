@@ -1,0 +1,229 @@
+//! Values a game cannot start without: generated for a new server, asked for on an existing one,
+//! and shown again only when Gameweaver made them up.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use crate::servers_api::{GAME, default_definition, send, setup};
+use crate::{authz, harness};
+
+use authz::{Who, World};
+use axum::http::{Method, StatusCode};
+use gw_db::repo::commands::CommandRepo;
+use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
+use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
+use harness::with_each_backend;
+use serde_json::{Value, json};
+
+const SERVERS: &str = "/api/v1/servers";
+
+/// Makes the game need an admin password from now on, as an update of its default does.
+async fn need_admin_password(world: &World, generate: bool) {
+    let mut definition = default_definition();
+    definition["launch"][0]["args"] = json!(["-admin", "{{gw.admin_password}}"]);
+    let mut spec = json!({ "required": true });
+    if generate {
+        spec["generate"] = json!(true);
+    }
+    definition["values"] = json!({ "admin_password": spec });
+    let db = world.db().clone();
+    let profiles = SqlProfileRepo::new(db.clone());
+    let mut row = profiles.default_for_game(GAME).await.unwrap().unwrap();
+    row.definition_json = definition.to_string();
+    let version = row.version;
+    db.tx(move |tx| Box::pin(async move { profiles.update_in(tx, &row, version).await }))
+        .await
+        .unwrap();
+}
+
+async fn create(world: &World, name: &str, admin: Option<&str>) -> Value {
+    let mut body = json!({
+        "name": name, "host_id": world.entities.host_own, "game_id": GAME,
+    });
+    if let Some(admin) = admin {
+        body["admin_password"] = json!(admin);
+    }
+    let (status, created) = send(world, Who::Owner, Method::POST, SERVERS, Some(body)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+    let path = format!("{SERVERS}/{}", created["server"]["id"].as_str().unwrap());
+    let (status, server) = send(world, Who::Owner, Method::GET, &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{server}");
+    server
+}
+
+async fn reveal(world: &World, who: Who, server: &str, kind: &str) -> (StatusCode, Value) {
+    let path = format!("{SERVERS}/{server}/secrets/{kind}/reveal");
+    send(world, who, Method::POST, &path, None).await
+}
+
+async fn act(world: &World, server: &str, action: &str) -> (StatusCode, Value) {
+    let path = format!("{SERVERS}/{server}/{action}");
+    send(world, Who::Owner, Method::POST, &path, None).await
+}
+
+async fn change(world: &World, server: &str, kind: &str, body: Value) -> (StatusCode, Value) {
+    let path = format!("{SERVERS}/{server}/secrets/{kind}");
+    send(world, Who::Owner, Method::PUT, &path, Some(body)).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_server_gets_a_password_unless_its_creator_sets_one() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        need_admin_password(&world, true).await;
+
+        let made = create(&world, "Made", None).await;
+        assert_eq!(made["admin_password_set"], true);
+        assert_eq!(
+            made["generated_passwords"],
+            json!(["admin_password", "rcon_password"])
+        );
+        assert_eq!(made["missing_values"], json!([]));
+        let id = made["id"].as_str().unwrap();
+        let (status, shown) = reveal(&world, Who::Owner, id, "admin_password").await;
+        assert_eq!(status, StatusCode::OK, "{shown}");
+        let value = shown["value"].as_str().unwrap().to_owned();
+        assert_eq!(value.len(), 24);
+        assert!(value.bytes().all(|b| b.is_ascii_alphanumeric()));
+        let other = create(&world, "Other", None).await;
+        let other = reveal(
+            &world,
+            Who::Owner,
+            other["id"].as_str().unwrap(),
+            "admin_password",
+        );
+        assert_ne!(other.await.1["value"], value.as_str());
+
+        // Looking is on record, what was seen is not.
+        let events = world.app.audit.events();
+        let look = events
+            .iter()
+            .find(|e| e.action == "server.secret.reveal")
+            .expect("an audit entry");
+        assert!(!format!("{look:?}").contains(&value));
+
+        // A password that a person set is used, and never shown.
+        let typed = uuid::Uuid::new_v4().simple().to_string();
+        let own = create(&world, "Own", Some(&typed)).await;
+        assert_eq!(own["generated_passwords"], json!(["rcon_password"]));
+        let id = own["id"].as_str().unwrap();
+        let (status, refused) = reveal(&world, Who::Owner, id, "admin_password").await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(refused["code"], "password_not_shown");
+        assert!(!refused.to_string().contains(&typed));
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_existing_server_is_asked_for_a_password_and_never_given_one() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let server = world.entities.server_own.clone();
+        let path = format!("{SERVERS}/{server}");
+        need_admin_password(&world, true).await;
+
+        for action in ["start", "restart"] {
+            let (status, refused) = act(&world, &server, action).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+            assert_eq!(refused["code"], "value_required");
+            let message = refused["message"].as_str().unwrap();
+            assert!(message.contains("an admin password"), "{message}");
+        }
+        let repo = SqlGameServerRepo::new(world.db().clone());
+        let row = repo.get(&server).await.unwrap();
+        assert_eq!(row.admin_password_secret_id, None, "nothing was made up");
+        assert_eq!(row.desired_state, "stopped");
+        let commands = world.app.state.woven.as_ref().unwrap().commands();
+        for kind in ["server_start", "server_restart", "launch_values_set"] {
+            let open = commands.repo().open_of_kind(&row.host_id, kind).await;
+            assert!(open.unwrap().is_empty(), "{kind} was queued");
+        }
+        let (_, read) = send(&world, Who::Owner, Method::GET, &path, None).await;
+        assert_eq!(read["missing_values"], json!(["admin_password"]));
+
+        // An update of a stopped server starts nothing; one of a running server would.
+        let (status, body) = act(&world, &server, "update").await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let id = server.clone();
+        let running = repo.clone();
+        world
+            .db()
+            .tx(move |tx| {
+                Box::pin(async move {
+                    let at = "2020-01-02T00:00:00.000Z";
+                    running.set_desired_in(tx, &id, "running", at).await
+                })
+            })
+            .await
+            .unwrap();
+        let (status, refused) = act(&world, &server, "update").await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(refused["code"], "value_required");
+
+        // Asking for a generated one is enough, and then it cannot be cleared.
+        let both = json!({ "value": uuid::Uuid::new_v4().to_string(), "generate": true });
+        let (status, _) = change(&world, &server, "admin_password", both).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let generate = json!({ "value": null, "generate": true });
+        let (status, body) = change(&world, &server, "admin_password", generate).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert_eq!(
+            reveal(&world, Who::Owner, &server, "admin_password")
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let clear = || json!({ "value": null });
+        let (status, refused) = change(&world, &server, "admin_password", clear()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            refused.to_string().contains("cannot be cleared"),
+            "{refused}"
+        );
+        let (status, _) = change(&world, &server, "rcon_password", clear()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "the game does not need it");
+        let (status, body) = act(&world, &server, "start").await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+        // A password somebody sets instead is not shown any more.
+        let typed = json!({ "value": uuid::Uuid::new_v4().simple().to_string() });
+        let (status, _) = change(&world, &server, "admin_password", typed).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(
+            reveal(&world, Who::Owner, &server, "admin_password")
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_password_that_is_not_generated_can_be_set_after_the_creation() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        need_admin_password(&world, false).await;
+        let path = format!(
+            "{SERVERS}/create-options?game_id={GAME}&host_id={}",
+            world.entities.host_own
+        );
+        let (_, options) = send(&world, Who::Owner, Method::GET, &path, None).await;
+        assert_eq!(
+            options["passwords"],
+            json!([{ "kind": "admin_password", "generated": false }])
+        );
+
+        let server = create(&world, "Later", None).await;
+        assert_eq!(server["admin_password_set"], false);
+        assert_eq!(server["missing_values"], json!(["admin_password"]));
+        let id = server["id"].as_str().unwrap();
+        assert_eq!(act(&world, id, "start").await.1["code"], "value_required");
+        let typed = json!({ "value": uuid::Uuid::new_v4().simple().to_string() });
+        change(&world, id, "admin_password", typed).await;
+        assert_eq!(act(&world, id, "start").await.0, StatusCode::ACCEPTED);
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}

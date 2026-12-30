@@ -15802,7 +15802,7 @@
 		"/api/v1/servers/{id}/secrets/{kind}": {
 			"put": {
 				"tags": ["servers"],
-				"summary": "Set or clear a password of the server: `password`, `admin_password` or `rcon_password`.\nThe value is sealed and never returned. Needs `server.edit`.",
+				"summary": "Set, generate or clear a password of the server: `password`, `admin_password` or\n`rcon_password`. The value is sealed. 400 when the game needs a password that would be\ncleared. Needs `server.edit`.",
 				"operationId": "servers_set_secret",
 				"parameters": [
 					{
@@ -15870,6 +15870,93 @@
 					},
 					"404": {
 						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/servers/{id}/secrets/{kind}/reveal": {
+			"post": {
+				"tags": ["servers"],
+				"summary": "Show a password that Gameweaver generated for the server. 409 `password_not_shown` for one\nthat a person set, which is never shown, and for one that is not set. Needs `server.edit`, a\nbrowser session and, with a second factor, a fresh verification (`auth.stepup.secrets`). The\naudit log records who looked, without the value.",
+				"operationId": "servers_reveal_secret",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Server id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "kind",
+						"in": "path",
+						"description": "`password`, `admin_password` or `rcon_password`",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The password",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RevealedSecret"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -20553,7 +20640,7 @@
 			"CreateOptions": {
 				"type": "object",
 				"description": "What the wizard needs for one game and host.",
-				"required": ["hosts", "ports", "acceptances", "settings", "currency"],
+				"required": ["hosts", "ports", "acceptances", "settings", "passwords", "currency"],
 				"properties": {
 					"acceptances": {
 						"type": "array",
@@ -20579,6 +20666,13 @@
 							"$ref": "#/components/schemas/HostOption"
 						},
 						"description": "Every host the caller can see, with eligibility."
+					},
+					"passwords": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/PasswordOption"
+						},
+						"description": "The passwords the game cannot start without."
 					},
 					"ports": {
 						"oneOf": [
@@ -23486,6 +23580,8 @@
 								"password_set",
 								"admin_password_set",
 								"rcon_password_set",
+								"generated_passwords",
+								"missing_values",
 								"degraded_steps",
 								"is_private",
 								"eula_accepted_at",
@@ -23552,6 +23648,13 @@
 									"type": "string",
 									"description": "The game it runs."
 								},
+								"generated_passwords": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									},
+									"description": "The passwords Gameweaver made up, which can be shown again: `password`,\n`admin_password` or `rcon_password`. Filled in by the answers about one server; empty in\nlists."
+								},
 								"host_id": {
 									"type": "string",
 									"description": "The host it runs on."
@@ -23578,6 +23681,13 @@
 									"type": ["integer", "null"],
 									"format": "int64",
 									"description": "Minimum memory in megabytes; null while not set."
+								},
+								"missing_values": {
+									"type": "array",
+									"items": {
+										"type": "string"
+									},
+									"description": "What the game needs to start and the server lacks: a kind of password, `max_players`,\n`memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in\nlists."
 								},
 								"name": {
 									"type": "string",
@@ -24729,6 +24839,21 @@
 					"next_cursor": {
 						"type": ["string", "null"],
 						"description": "Pass as `cursor` to get the next, older page; null on the last page."
+					}
+				}
+			},
+			"PasswordOption": {
+				"type": "object",
+				"description": "A password the game cannot start without.",
+				"required": ["kind", "generated"],
+				"properties": {
+					"generated": {
+						"type": "boolean",
+						"description": "The server gets a random one unless the creator sets one."
+					},
+					"kind": {
+						"type": "string",
+						"description": "`password`, `admin_password` or `rcon_password`."
 					}
 				}
 			},
@@ -26442,6 +26567,17 @@
 				},
 				"additionalProperties": false
 			},
+			"RevealedSecret": {
+				"type": "object",
+				"description": "A generated password.",
+				"required": ["value"],
+				"properties": {
+					"value": {
+						"type": "string",
+						"description": "The password."
+					}
+				}
+			},
 			"RoleMapping": {
 				"type": "object",
 				"description": "A group-to-role mapping entry.",
@@ -26888,8 +27024,12 @@
 			},
 			"SecretBody": {
 				"type": "object",
-				"description": "A write-only password.",
+				"description": "What to do with a password.",
 				"properties": {
+					"generate": {
+						"type": "boolean",
+						"description": "Make a random password up instead; `value` stays out."
+					},
 					"value": {
 						"type": ["string", "null"],
 						"description": "The password, 1 to 128 characters without control characters and not starting with\n`-` or `@`; null clears it."
@@ -27095,6 +27235,8 @@
 					"password_set",
 					"admin_password_set",
 					"rcon_password_set",
+					"generated_passwords",
+					"missing_values",
 					"degraded_steps",
 					"is_private",
 					"eula_accepted_at",
@@ -27161,6 +27303,13 @@
 						"type": "string",
 						"description": "The game it runs."
 					},
+					"generated_passwords": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "The passwords Gameweaver made up, which can be shown again: `password`,\n`admin_password` or `rcon_password`. Filled in by the answers about one server; empty in\nlists."
+					},
 					"host_id": {
 						"type": "string",
 						"description": "The host it runs on."
@@ -27187,6 +27336,13 @@
 						"type": ["integer", "null"],
 						"format": "int64",
 						"description": "Minimum memory in megabytes; null while not set."
+					},
+					"missing_values": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "What the game needs to start and the server lacks: a kind of password, `max_players`,\n`memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in\nlists."
 					},
 					"name": {
 						"type": "string",

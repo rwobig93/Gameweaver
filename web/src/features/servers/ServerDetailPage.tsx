@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { MdSave } from "react-icons/md";
 import { z } from "zod";
-import { FloatingToolbar, PageLayout } from "@/components/layout";
+import { FloatingToolbar, PageLayout, Stack } from "@/components/layout";
 import { Alert, AlertDialog, Button, ErrorState, Skeleton, Tabs, Text, useToast } from "@/components/ui";
 import { ConsoleView, LogViewer } from "@/features/console";
 import { hostsApi } from "@/features/hosts/api";
@@ -37,6 +37,15 @@ export type ServerTab = (typeof SERVER_TABS)[number];
 
 /** Search params of the detail route; an unknown tab falls back to the overview. */
 export const serverSearchSchema = z.object({ tab: z.enum(SERVER_TABS).catch("overview") });
+
+const MISSING_LABEL: Partial<Record<string, string>> = {
+	password: "a join password",
+	admin_password: "an admin password",
+	rcon_password: "an RCON password",
+	max_players: "a player limit",
+	memory_min_mb: "a minimum memory",
+	memory_max_mb: "a maximum memory",
+};
 
 export interface ServerDetailPageProps {
 	serverId: string;
@@ -223,6 +232,23 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 			/>
 			{hostOffline ? (
 				<Alert tone="warning">The host is {hostData.status}. Commands wait until it reconnects, and the state shown may be out of date.</Alert>
+			) : null}
+			{server.missing_values.length > 0 ? (
+				<Alert tone="warning" role="note">
+					<Stack gap="sm">
+						<span>
+							The game does not start without {server.missing_values.map((name) => MISSING_LABEL[name] ?? name).join(" and ")}. A running server
+							keeps running until it is stopped.
+						</span>
+						{tab !== "config" ? (
+							<div>
+								<Button intent="neutral" onClick={() => goTo("config")}>
+									Open the configuration
+								</Button>
+							</div>
+						) : null}
+					</Stack>
+				</Alert>
 			) : null}
 			{config.data?.update_needed ? (
 				<Alert tone="warning" role="note">

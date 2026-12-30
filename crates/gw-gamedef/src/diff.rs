@@ -142,6 +142,9 @@ pub fn overlay_between(base: &Definition, target: &Definition) -> Kept {
             "the archive folder of the game applies",
         ));
     }
+    if base.values != target.values {
+        lost.push(Difference::new("values", "the values the game needs apply"));
+    }
 
     let overlay = overlay.normalized();
     let resolved = resolve(base, None, &overlay).to_definition();

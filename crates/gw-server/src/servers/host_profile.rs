@@ -139,14 +139,18 @@ pub fn definition_hash(resolved: &Resolved) -> String {
             json!([step.step.key, define])
         })
         .collect();
-    let parts = json!([
-        steps,
-        resolved.stop.method,
-        resolved.stop.command,
-        resolved.readiness.checks,
-        resolved.query,
-    ]);
-    hex(&Sha256::digest(parts.to_string()))
+    let mut parts = vec![
+        json!(steps),
+        json!(resolved.stop.method),
+        json!(resolved.stop.command),
+        json!(resolved.readiness.checks),
+        json!(resolved.query),
+    ];
+    // Only when there are any, so the hash of every other definition stays what it was.
+    if !resolved.values.is_empty() {
+        parts.push(json!(resolved.values));
+    }
+    hex(&Sha256::digest(Value::Array(parts).to_string()))
 }
 
 /// The paths of `definition` on `os`.

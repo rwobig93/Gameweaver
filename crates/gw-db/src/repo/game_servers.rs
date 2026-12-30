@@ -288,6 +288,15 @@ impl SecretColumn {
             Self::RconPassword => "rcon_password_secret_id",
         }
     }
+
+    /// The column that says whether Gameweaver made the password up.
+    const fn generated(self) -> &'static str {
+        match self {
+            Self::Password => "password_generated",
+            Self::AdminPassword => "admin_password_generated",
+            Self::RconPassword => "rcon_password_generated",
+        }
+    }
 }
 
 /// The four ports of a server; `None` leaves a port unassigned.
@@ -447,15 +456,30 @@ pub trait GameServerRepo: Send + Sync {
     /// The launch steps last reported as down; empty for an unknown server.
     fn degraded_steps(&self, id: &str)
     -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
-    /// Point a password column at `secret_id` (or clear it) and bump the version.
+    /// Point a password column at `secret_id` (or clear it) and bump the version. `generated`
+    /// says that Gameweaver made the password up.
     fn set_secret_in(
         &self,
         tx: &mut Tx,
         id: &str,
         column: SecretColumn,
         secret_id: Option<&str>,
+        generated: bool,
         at: &str,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Record that Gameweaver made the password in `column` up. Leaves the version alone.
+    fn mark_generated_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        column: SecretColumn,
+    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// The password columns that hold a password Gameweaver made up; empty for an unknown
+    /// server.
+    fn generated_secrets(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<Vec<SecretColumn>, DbError>> + Send;
     /// Set the owner column and bump the version.
     fn set_owner_in(
         &self,
@@ -622,6 +646,8 @@ mod sql {
         state_reason = NULL, state_changed_at = $2 \
         WHERE id = $1 AND actual_state IN ('not_installed', 'installing', 'updating')";
     pub const SET_DEGRADED: &str = "UPDATE game_servers SET degraded_steps = $2 WHERE id = $1";
+    pub const GET_GENERATED: &str = "SELECT password_generated, admin_password_generated, \
+         rcon_password_generated FROM game_servers WHERE id = $1";
     pub const GET_DEGRADED: &str = "SELECT degraded_steps FROM game_servers WHERE id = $1";
     pub const SET_OWNER: &str = "UPDATE game_servers SET owner_id = $2, updated_at = $3, \
         version = version + 1 WHERE id = $1";
@@ -1145,20 +1171,58 @@ impl GameServerRepo for SqlGameServerRepo {
         id: &str,
         column: SecretColumn,
         secret_id: Option<&str>,
+        generated: bool,
         at: &str,
     ) -> Result<(), DbError> {
         let statement = format!(
-            "UPDATE game_servers SET {} = $2, updated_at = $3, version = version + 1 \
+            "UPDATE game_servers SET {} = $2, {} = $3, updated_at = $4, version = version + 1 \
              WHERE id = $1",
-            column.column()
+            column.column(),
+            column.generated()
         );
         one(in_tx!(tx, |c| sqlx::query(sqlx::AssertSqlSafe(statement))
             .bind(id)
             .bind(secret_id)
+            .bind(generated && secret_id.is_some())
             .bind(at)
             .execute(c)
             .await?
             .rows_affected()))
+    }
+
+    async fn mark_generated_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+        column: SecretColumn,
+    ) -> Result<(), DbError> {
+        let statement = format!(
+            "UPDATE game_servers SET {} = {} IS NOT NULL WHERE id = $1",
+            column.generated(),
+            column.column()
+        );
+        one(in_tx!(tx, |c| sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(id)
+            .execute(c)
+            .await?
+            .rows_affected()))
+    }
+
+    async fn generated_secrets(&self, id: &str) -> Result<Vec<SecretColumn>, DbError> {
+        let flags: Option<(bool, bool, bool)> =
+            read!(&self.db, |pool| sqlx::query_as(sql::GET_GENERATED)
+                .bind(id)
+                .fetch_optional(pool)
+                .await?);
+        let (password, admin, rcon) = flags.unwrap_or_default();
+        Ok([
+            (password, SecretColumn::Password),
+            (admin, SecretColumn::AdminPassword),
+            (rcon, SecretColumn::RconPassword),
+        ]
+        .into_iter()
+        .filter_map(|(generated, column)| generated.then_some(column))
+        .collect())
     }
 
     async fn set_owner_in(

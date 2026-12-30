@@ -380,7 +380,7 @@ impl Servers<'_> {
             .tx(move |tx| {
                 Box::pin(async move {
                     secrets.insert_in(tx, &sealed).await?;
-                    repo.set_secret_in(tx, &id, column, Some(&sealed.id), &at)
+                    repo.set_secret_in(tx, &id, column, Some(&sealed.id), false, &at)
                         .await
                 })
             })

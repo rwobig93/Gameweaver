@@ -52,8 +52,12 @@ fn definition() -> Value {
         ],
         "launch": [{
             "key": "server", "executable": "java",
-            "args": ["-jar", "server.jar", "--port", "{{gw.game_port}}"]
+            "args": [
+                "-jar", "server.jar", "--port", "{{gw.game_port}}",
+                "--admin", "{{gw.admin_password}}"
+            ]
         }],
+        "values": { "admin_password": { "required": true, "generate": true } },
         "ports": { "ports": [{ "role": "game", "protocol": "udp" }] }
     })
 }
@@ -165,12 +169,10 @@ async fn launch_values_appear_only_on_the_wire_to_the_host() {
 
     // Built at runtime so no credential-shaped literal sits in the source.
     let join = ["join", "canary", "7f3a"].join("-");
-    let admin = ["admin", "canary", "7f3b"].join("-");
     let rcon = ["rcon", "canary", "7f3c"].join("-");
 
     with_each_backend(|db, _| {
-        let (capture, join, admin, rcon) =
-            (capture.clone(), join.clone(), admin.clone(), rcon.clone());
+        let (capture, join, rcon) = (capture.clone(), join.clone(), rcon.clone());
         async move {
             let world = setup(db.clone()).await;
             let (port, _handle) = serve(&world).await;
@@ -182,7 +184,7 @@ async fn launch_values_appear_only_on_the_wire_to_the_host() {
                 SERVERS,
                 Some(json!({
                     "name": "Capture", "host_id": identity.host_id, "game_id": GAME,
-                    "password": join, "admin_password": admin, "rcon_password": rcon,
+                    "password": join, "rcon_password": rcon,
                 })),
             )
             .await;
@@ -249,6 +251,18 @@ async fn launch_values_appear_only_on_the_wire_to_the_host() {
             assert!(status.is_success(), "{body}");
             answers.push(body.to_string());
             let wire = next_launch_set(&mut woven).await;
+            // The admin password was generated; this answer is the one place that shows it.
+            let reveal = format!("{path}/secrets/admin_password/reveal");
+            let (status, shown) = send(&world, Method::POST, &reveal, None).await;
+            assert_eq!(status, StatusCode::OK);
+            let admin = shown["value"].as_str().unwrap().to_owned();
+            let reveal = format!("{path}/secrets/rcon_password/reveal");
+            answers.push(
+                send(&world, Method::POST, &reveal, None)
+                    .await
+                    .1
+                    .to_string(),
+            );
             for (name, value) in [
                 ("password", &join),
                 ("admin_password", &admin),

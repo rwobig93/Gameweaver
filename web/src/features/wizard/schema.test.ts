@@ -5,7 +5,7 @@ import { EMPTY_VALUES, persistedSchema, type StepContext, validateStep, type Wiz
 const MAX_PLAYERS: SettingOption = { name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, required: true, advanced: false };
 
 function context(overrides: Partial<StepContext> = {}): StepContext {
-	return { settings: [], portRoles: ["game", "query"], eulaRequired: false, eligibleHosts: new Set(["h1"]), ...overrides };
+	return { settings: [], passwords: [], portRoles: ["game", "query"], eulaRequired: false, eligibleHosts: new Set(["h1"]), ...overrides };
 }
 
 function values(overrides: Partial<WizardValues> = {}): WizardValues {
@@ -41,6 +41,13 @@ describe("validateStep", () => {
 			expect(validateStep("access", values({ name: "Fine", password: bad }), context())).toHaveProperty("password");
 		}
 		expect(validateStep("access", values({ name: "Fine", password: "ok-pass" }), context())).toEqual({});
+	});
+
+	it("asks for a password the game needs unless the server makes one up", () => {
+		const needs = (generated: boolean) => context({ passwords: [{ kind: "admin_password", generated }] });
+		expect(validateStep("access", values({ name: "Fine" }), needs(false))).toEqual({ adminPassword: "The game does not start without it" });
+		expect(validateStep("access", values({ name: "Fine", adminPassword: "ok-pass" }), needs(false))).toEqual({});
+		expect(validateStep("access", values({ name: "Fine" }), needs(true))).toEqual({});
 	});
 
 	it("validates manual ports only when they are manual", () => {

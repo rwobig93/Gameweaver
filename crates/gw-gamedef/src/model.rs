@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::placeholders::{Placeholder, Template};
+use crate::values::ValueSpec;
 
 /// Schema version of definitions, and the lowest one of overlays.
 pub const SCHEMA_VERSION: u16 = 1;
@@ -79,6 +80,9 @@ pub struct Definition {
     /// whole archive is installed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_folder: Option<ArchiveFolder>,
+    /// What the game needs of the values of a server, by placeholder name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<Placeholder, ValueSpec>,
 }
 
 /// A folder inside an archive per operating system. Its content goes into the install dir,
@@ -162,6 +166,7 @@ impl Definition {
             mods: None,
             backup: None,
             archive_folder: None,
+            values: BTreeMap::new(),
         }
     }
 

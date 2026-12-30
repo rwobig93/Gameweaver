@@ -15,6 +15,8 @@ use crate::model::{
     ModSpec, PortRole, PortSpec, ProfileOverlay, QueryProtocol, QuerySpec, ReadinessCheck,
     ReadinessSpec, Requirements, Resource, ResourceType, StopMethod, StopSpec,
 };
+use crate::placeholders::Placeholder;
+use crate::values::ValueSpec;
 
 /// The layer a value came from.
 #[derive(
@@ -289,6 +291,9 @@ pub struct Resolved {
     /// Folder of the server files inside an archive (game default only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_folder: Option<ArchiveFolder>,
+    /// What the game needs of the values of a server (game default only).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<Placeholder, ValueSpec>,
     /// Effective backup spec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<crate::backup::BackupSpec>,
@@ -321,6 +326,7 @@ impl Resolved {
             mods: self.mods.clone(),
             backup: self.backup.clone(),
             archive_folder: self.archive_folder.clone(),
+            values: self.values.clone(),
         }
     }
 }
@@ -357,6 +363,7 @@ pub fn resolve(
         requires: game_default.requires,
         mods: game_default.mods.clone(),
         archive_folder: game_default.archive_folder.clone(),
+        values: game_default.values.clone(),
         backup: game_default.backup.clone(),
         backup_provenance: base,
         removals: Vec::new(),

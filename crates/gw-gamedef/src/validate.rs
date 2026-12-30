@@ -17,6 +17,7 @@ use crate::model::{
     StopPatch,
 };
 use crate::placeholders::{Escape, Segment, Template};
+use crate::values::ValueSpec;
 
 pub use crate::admin::AdminReason;
 pub use gw_common::paths::{MAX_PATH_BYTES, MAX_PATH_DEPTH};
@@ -468,6 +469,7 @@ pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErro
     check_host_minimums(&mut c, def);
     check_mods(&mut c, def);
     check_archive_folder(&mut c, def);
+    check_values(&mut c, def);
     for (location, message) in crate::backup::BackupSpec::issues(def) {
         c.push(location, IssueCode::InvalidValue, message);
     }
@@ -1112,6 +1114,30 @@ fn check_archive_folder(c: &mut Collector, def: &Definition) {
         };
         if c.path(loc, &plain).is_some_and(|path| path != plain) {
             c.push(loc, IssueCode::InvalidPath, "use `/` between the parts");
+        }
+    }
+}
+
+/// Only values a user sets can be needed, and only passwords can be made up.
+fn check_values(c: &mut Collector, def: &Definition) {
+    for (value, spec) in &def.values {
+        let loc = format!("values.{value}");
+        if !value.is_user_value() {
+            c.push(
+                loc.as_str(),
+                IssueCode::InvalidValue,
+                "not a value that a user sets for a server",
+            );
+        }
+        if spec.generate && !value.is_secret() {
+            c.push(
+                format!("{loc}.generate"),
+                IssueCode::InvalidValue,
+                "only a password can be generated",
+            );
+        }
+        if *spec == ValueSpec::default() {
+            c.push(loc, IssueCode::InvalidValue, "says nothing");
         }
     }
 }

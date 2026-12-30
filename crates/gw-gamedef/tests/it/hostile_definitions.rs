@@ -230,7 +230,9 @@ fn build_launch_refuses_an_executable_outside_the_install_dir() {
             LaunchError::Invalid(e) => {
                 assert_eq!(e.issues[0].code, IssueCode::InvalidPath, "{exe}");
             }
-            LaunchError::Render { .. } => panic!("wrong error for {exe}"),
+            LaunchError::Render { .. } | LaunchError::ValueRequired(_) => {
+                panic!("wrong error for {exe}")
+            }
         }
     }
 }

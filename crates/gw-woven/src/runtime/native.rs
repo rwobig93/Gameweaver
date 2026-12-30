@@ -1373,10 +1373,13 @@ fn step_key(record: &RuntimeRecord) -> &str {
 fn unpushed_hint(error: launch::LaunchPlanError, pushed: bool) -> launch::LaunchPlanError {
     let missing = matches!(
         &error,
-        launch::LaunchPlanError::Launch(gw_gamedef::LaunchError::Render {
-            source: gw_gamedef::RenderError::MissingValue(_),
-            ..
-        })
+        launch::LaunchPlanError::Launch(
+            gw_gamedef::LaunchError::ValueRequired(_)
+                | gw_gamedef::LaunchError::Render {
+                    source: gw_gamedef::RenderError::MissingValue(_),
+                    ..
+                }
+        )
     );
     if pushed || !missing {
         return error;

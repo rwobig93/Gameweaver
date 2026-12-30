@@ -62,7 +62,15 @@ Player and memory limits exist only for games that use them. A memory limit abov
 1. Open the **Config** tab
 2. Under **Passwords**, enter a new join, admin or RCON password, or choose **Clear**
 
-Passwords are never shown. A password has 1 to 128 characters and does not start with `-` or `@`
+A password has 1 to 128 characters and does not start with `-` or `@`. A password that somebody entered is never shown
+
+Gameweaver generates the RCON password of a new server, and an admin or join password if the game cannot start safely without one. Choose **Show** next to a generated password to read it. You need the `server.edit` permission
+
+### When the game needs a password
+
+Some games are open to everybody, or do not finish their first start, without a password. The page of such a server says what is missing, and **Start**, **Restart** and updates of a running server are refused (`value_required`). Enter a password on the **Config** tab, or choose **Generate and save**
+
+This can happen to an existing server after an update of the game's profile. The server keeps running, and Gameweaver never sets a password by itself
 
 ## Ports and firewall
 
@@ -160,7 +168,7 @@ Actions answer `202` with an `activity_id`. See [activity](activity.md)
 | Start, stop, restart, kill | `POST .../start`, `.../stop`, `.../restart`, `.../kill` |
 | List and read | `GET /api/v1/servers` (`filter[game_id]`, `filter[host_id]`, `filter[state]`, `filter[owned]`, `filter[favorite]`, `q`), `GET /api/v1/servers/<id>` |
 | Change | `PATCH /api/v1/servers/<id>`: `name`, `shared_profile_id`, `override`, `is_private`, `eula_accepted` and the limits |
-| Passwords | `PUT .../secrets/<kind>` with `{"value": "..."}`; `null` clears |
+| Passwords | `PUT .../secrets/<kind>` with `{"value": "..."}`; `null` clears, `{"value": null, "generate": true}` generates one. `POST .../secrets/<kind>/reveal` shows a generated one and needs a browser session |
 | Effective configuration | `GET .../effective-config` |
 | Ports | `PATCH .../ports` with `{"ports": {"game": 27020}, "expected_version": 3}`; `POST .../reachability` |
 | Metrics | `GET .../metrics?range=5m`, `1h`, `24h` or `7d` |

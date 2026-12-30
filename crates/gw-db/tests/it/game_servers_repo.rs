@@ -11,6 +11,7 @@ use gw_db::repo::game_servers::{
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::profiles::{KIND_SHARED, ProfileRepo, ProfileRow, SqlProfileRepo};
+use gw_db::repo::secrets::{SecretRepo, SecretRow, SqlSecretRepo};
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
 use gw_db::{Db, DbError, new_id};
 
@@ -327,7 +328,7 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
                 .await?;
             write.set_owner_in(tx, &id, &owner, T1).await?;
             write
-                .set_secret_in(tx, &id, SecretColumn::RconPassword, None, T1)
+                .set_secret_in(tx, &id, SecretColumn::RconPassword, None, false, T1)
                 .await
         })
     })
@@ -343,6 +344,51 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
         .await
         .expect("revision");
     assert_eq!(revision, 1);
+
+    // A generated password is remembered as such; a password that is not there never is.
+    assert_eq!(
+        repo.generated_secrets(&alpha.id).await.expect("generated"),
+        Vec::<SecretColumn>::new()
+    );
+    let sealed = SecretRow {
+        id: new_id(),
+        key_id: "k".into(),
+        wrapped_dek: vec![1; 60],
+        nonce: vec![1; 12],
+        ciphertext: vec![1; 24],
+        aad_hash: vec![1; 32],
+    };
+    SqlSecretRepo::new(db.clone())
+        .insert(&sealed)
+        .await
+        .expect("secret");
+    let (write, id) = (repo.clone(), alpha.id.clone());
+    tx(&db, move |tx| {
+        Box::pin(async move {
+            write
+                .set_secret_in(tx, &id, SecretColumn::Password, None, true, T1)
+                .await?;
+            write
+                .mark_generated_in(tx, &id, SecretColumn::RconPassword)
+                .await?;
+            write
+                .set_secret_in(
+                    tx,
+                    &id,
+                    SecretColumn::AdminPassword,
+                    Some(&sealed.id),
+                    true,
+                    T1,
+                )
+                .await
+        })
+    })
+    .await
+    .expect("generated flags");
+    assert_eq!(
+        repo.generated_secrets(&alpha.id).await.expect("generated"),
+        [SecretColumn::AdminPassword]
+    );
 
     // Lists filter by every column and by favorites.
     let all = repo.list(&GameServerQuery::all()).await.expect("list");

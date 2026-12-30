@@ -12,18 +12,27 @@ export type HostOption = components["schemas"]["HostOption"];
 export type PortOption = Omit<components["schemas"]["PortOption"], "role"> & { role: PortRole };
 export type PortPreviewData = Omit<components["schemas"]["PortPreview"], "ports"> & { ports: PortOption[] };
 export type SettingOption = Omit<components["schemas"]["SettingOption"], "name"> & { name: SettingName };
-export type CreateOptions = Omit<components["schemas"]["CreateOptions"], "ports" | "settings"> & {
+export type PasswordName = "password" | "admin_password" | "rcon_password";
+export type PasswordOption = Omit<components["schemas"]["PasswordOption"], "kind"> & { kind: PasswordName };
+export type CreateOptions = Omit<components["schemas"]["CreateOptions"], "ports" | "settings" | "passwords"> & {
 	ports: PortPreviewData | null;
 	settings: SettingOption[];
+	passwords: PasswordOption[];
 };
 
 const PORT_ROLES: readonly string[] = ["game", "peer", "query", "rcon"];
 const SETTING_NAMES: readonly string[] = ["max_players", "memory_min_mb", "memory_max_mb"];
+const PASSWORD_NAMES: readonly string[] = ["password", "admin_password", "rcon_password"];
 
-/** Keeps the ports and settings this UI has a field for; the schema types both names as plain strings. */
+/** Keeps the ports, settings and passwords this UI has a field for; the schema types their names as plain strings. */
 export function narrowOptions(options: components["schemas"]["CreateOptions"]): CreateOptions {
 	const ports = options.ports ? { ...options.ports, ports: options.ports.ports.filter((port): port is PortOption => PORT_ROLES.includes(port.role)) } : null;
-	return { ...options, ports, settings: options.settings.filter((setting): setting is SettingOption => SETTING_NAMES.includes(setting.name)) };
+	return {
+		...options,
+		ports,
+		settings: options.settings.filter((setting): setting is SettingOption => SETTING_NAMES.includes(setting.name)),
+		passwords: options.passwords.filter((password): password is PasswordOption => PASSWORD_NAMES.includes(password.kind)),
+	};
 }
 
 /** Calls behind the create-server wizard. */

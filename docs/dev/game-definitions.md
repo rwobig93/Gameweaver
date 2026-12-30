@@ -32,6 +32,7 @@ A definition has:
 - `requires` - optional host prerequisites. `java_min_major` (1 to 99) is the lowest Java major version the game runs on. The definition only carries it: Woven enforces it. Overlays cannot change it. `min_ram_mb` (1 to 16,777,216) and `min_disk_gb` (1 to 1,048,576) are the memory and disk space the host must have free for one server; the server checks them against the host's latest live sample and its reserves when a server is created (see [architecture](architecture.md#currency-and-host-allotment)); Woven does not enforce them.
 - `mods` - optional mod support (`ModSpec`): `mod_dir` is the key of the `mod_path_root` resource that holds mods, `workshop_app_id` the Steam app whose workshop items the game loads, and `file_layout` is `folder` (one folder per mod, the default) or `flat` (files straight into the directory). Without it the game has no mod management. Overlays cannot change it.
 - `archive_folder` - optional folder of the server files inside an archive, see [Folder inside the archive](#folder-inside-the-archive). Overlays cannot change it.
+- `values` - optional map of the values the game cannot start without, see [Values the game needs](#values-the-game-needs). Overlays cannot change it.
 - `backup` - optional backup spec (`BackupSpec`, `src/backup.rs`): `include` lists resource keys (at most 64; empty means every save, backup-path and config resource), `exclude_globs` lists paths to leave out (at most 64 patterns of 256 bytes; `*` and `?` stay in one segment, `**` spans segments) and `quiesce` holds console commands sent `before` and `after` the archive (at most 16 of 1024 bytes each, `wait_secs` at most 300, `via` is `console` or `rcon`).
 
 Config items have `path` (XML path, JSON Pointer or raw line locator), `category` (INI section), `key`, a `value` template, `duplicate_key` and `friendly_name`. Their identity is `(path, category, key)`. Items only belong to `ini`, `json`, `xml` and `raw` resources.
@@ -51,7 +52,7 @@ Overlays (`ProfileOverlay`) can:
 - Override `readiness.stall_timeout_secs` and replace `readiness.checks`.
 - Replace the paths of a resource, the program, arguments and environment of a step, `stop`, `query` and `backup`, and add or remove launch steps.
 
-Overlays cannot change ports, `requires` or `mods`. Resolution never fails: a patch that points at something a lower layer no longer has is skipped and reported in `Resolved::warnings`, so editing a game default cannot stop servers from starting. The profile page and the configuration tab of a server list these warnings.
+Overlays cannot change ports, `requires`, `mods`, `archive_folder` or `values`. Resolution never fails: a patch that points at something a lower layer no longer has is skipped and reported in `Resolved::warnings`, so editing a game default cannot stop servers from starting. The profile page and the configuration tab of a server list these warnings.
 
 ### Who may write a patch
 
@@ -122,6 +123,26 @@ Values are untrusted. Each context escapes or rejects them:
 | Environment | No control characters except tab. |
 
 `Template::check(escape)` validates the template structure without values, which validation uses. Secrets are masked in `Debug` output of `PlaceholderValues`, `RenderedItem` and `LaunchCommand`. Effective-config previews show the placeholder text, never values.
+
+## Values the game needs
+
+A template with an unset password renders with empty text. For some games that is harmful: an empty admin password makes every player an admin, or the first start waits for input. `values` (`src/values.rs`) says per placeholder what the server must have:
+
+```json
+"values": { "admin_password": { "required": true, "generate": true } }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `required` | No start while the value is unset or empty. Allowed for the three passwords, `max_players`, `memory_min` and `memory_max` |
+| `generate` | A new server gets a random value unless its creator sets one. Passwords only |
+
+- A value counts only while a template of the effective definition uses it. A profile that replaces the item or argument lifts the requirement. A catalog entry with a value nothing uses is refused
+- A generated password has 24 letters and digits from the random source of the operating system and is sealed like every other one (`servers/required_values.rs`). `game_servers.*_password_generated` remembers which ones were made up. Only those can be shown again, see [Generated passwords](api.md#generated-passwords)
+- Generating happens at the creation only. When a new version of the definition needs a password that an existing server lacks, the server keeps running and nothing is made up: a password nobody knows about would lock out its players or hide who is admin. Start and restart are refused with 409 `value_required` until somebody sets a value or asks for a generated one. An update of a server that should run is refused as well, before it is stopped, because it ends with a start
+- A required password cannot be cleared
+- Woven checks again: `build_launch` fails with `LaunchError::ValueRequired`. It knows the values of config items too, because it gets every value with the start
+- `values` counts for `definition_hash` when there are any. A Woven before 0.3.0 refuses the definition, so an entry with them needs Woven 0.3.0
 
 ## Launch rules
 

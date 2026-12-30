@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PortRole, SettingOption } from "./api";
+import type { PasswordName, PasswordOption, PortRole, SettingOption } from "./api";
 
 /** Limits the server enforces; the wizard mirrors them so errors show before the request. */
 export const NAME_MAX = 64;
@@ -62,6 +62,8 @@ export const EMPTY_VALUES: WizardValues = {
 /** What a step needs besides the values: the server's description of the game and host. */
 export interface StepContext {
 	settings: readonly SettingOption[];
+	/** Passwords the game cannot start without. */
+	passwords: readonly PasswordOption[];
 	/** Roles the chosen host would allocate; manual ports are asked for these. */
 	portRoles: readonly PortRole[];
 	eulaRequired: boolean;
@@ -118,6 +120,12 @@ export function stepSchema(step: StepId, context: StepContext): z.ZodType<Wizard
 				} else if (CONTROL.test(name)) {
 					ctx.addIssue({ code: "custom", path: ["name"], message: "Must not contain control characters" });
 				}
+				for (const needed of context.passwords) {
+					const field = passwordKey(needed.kind);
+					if (!needed.generated && !values[field]) {
+						ctx.addIssue({ code: "custom", path: [field], message: "The game does not start without it" });
+					}
+				}
 				for (const field of ["password", "adminPassword", "rconPassword"] as const) {
 					const parsed = passwordRule.safeParse(values[field]);
 					if (values[field] && !parsed.success) {
@@ -155,6 +163,18 @@ export function settingKey(name: SettingOption["name"]): "maxPlayers" | "memoryM
 			return "memoryMinMb";
 		case "memory_max_mb":
 			return "memoryMaxMb";
+	}
+}
+
+/** The values field that holds a password. */
+export function passwordKey(name: PasswordName): "password" | "adminPassword" | "rconPassword" {
+	switch (name) {
+		case "password":
+			return "password";
+		case "admin_password":
+			return "adminPassword";
+		case "rcon_password":
+			return "rconPassword";
 	}
 }
 

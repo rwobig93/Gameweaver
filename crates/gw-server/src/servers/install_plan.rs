@@ -17,7 +17,7 @@ use gw_db::Db;
 use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo};
 use gw_db::repo::game_servers::GameServerRow;
 use gw_db::repo::games::GameRow;
-use gw_gamedef::placeholders::{Placeholder, Template};
+use gw_gamedef::placeholders::Placeholder;
 use gw_gamedef::{Definition, Os};
 use gw_protocol::install::{
     Acceptance, Artifact, ArtifactSource, HashKind, Layout, ManualInstallPlan,
@@ -54,26 +54,9 @@ pub fn is_manual(game: &GameRow) -> bool {
     GameSource::parse(&game.source_kind) == Some(GameSource::Manual)
 }
 
-/// Every template of `definition`: config item values and launch arguments and environment.
-pub(crate) fn templates(definition: &Definition) -> impl Iterator<Item = &Template> {
-    let items = definition
-        .resources
-        .iter()
-        .flat_map(|r| r.items.iter().map(|i| &i.value));
-    let launch = definition.launch.iter().flat_map(|step| {
-        step.interpreter_args
-            .iter()
-            .chain(&step.args)
-            .chain(step.env.values())
-            .chain(&step.extra_args)
-            .chain(step.options.iter().flat_map(|o| &o.args))
-    });
-    items.chain(launch)
-}
-
 /// Whether the game has a license the user must accept: its definition renders the acceptance.
 pub fn requires_acceptance(definition: &Definition) -> bool {
-    templates(definition).any(|t| t.placeholders().any(|p| p == Placeholder::EulaAccepted))
+    definition.uses(Placeholder::EulaAccepted)
 }
 
 /// The acceptance recorded on `row`, if any.

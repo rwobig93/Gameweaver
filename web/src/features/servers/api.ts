@@ -13,6 +13,8 @@ export type ActivityList = Schemas["ListPage_ActivityView"];
 export type Grant = Schemas["GrantView"];
 export type Game = Schemas["GameView"];
 export type PortRole = keyof Schemas["PortsView"];
+/** The passwords of a server, as the API names them. */
+export type SecretKind = "password" | "admin_password" | "rcon_password";
 export type PortReport = Schemas["PortReport"];
 export type Reachability = Schemas["Reachability"];
 export type Backup = Schemas["BackupView"];
@@ -165,9 +167,19 @@ export class ServersApi {
 		unwrap(await api.DELETE("/api/v1/grants/{id}", idPath(grantId)));
 	}
 
-	/** Sets (or with `null` clears) a write-only password; the value is sealed and never returned. */
-	public async setSecret(id: string, kind: "password" | "admin_password" | "rcon_password", value: string | null): Promise<void> {
+	/** Sets (or with `null` clears) a password; the value is sealed and never returned. */
+	public async setSecret(id: string, kind: SecretKind, value: string | null): Promise<void> {
 		unwrap(await api.PUT("/api/v1/servers/{id}/secrets/{kind}", { params: { path: { id, kind } }, body: { value } }));
+	}
+
+	/** Lets the server make a password up. */
+	public async generateSecret(id: string, kind: SecretKind): Promise<void> {
+		unwrap(await api.PUT("/api/v1/servers/{id}/secrets/{kind}", { params: { path: { id, kind } }, body: { value: null, generate: true } }));
+	}
+
+	/** The value of a password the server made up; others are never returned. */
+	public async revealSecret(id: string, kind: SecretKind): Promise<string> {
+		return unwrap(await api.POST("/api/v1/servers/{id}/secrets/{kind}/reveal", { params: { path: { id, kind } } })).value;
 	}
 
 	public async roles(): Promise<Role[]> {

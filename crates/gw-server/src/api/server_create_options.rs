@@ -25,7 +25,7 @@ use crate::error::ApiError;
 use crate::hosts::availability::{Free, Need, Reason, Standing, open_to};
 use crate::rbac::{Authz, Policy, Routes, Scope, Verb};
 use crate::servers::ServerService;
-use crate::servers::install_plan::{requires_acceptance, templates};
+use crate::servers::install_plan::requires_acceptance;
 use crate::servers::ports::preview::{Preview, default_definition, preview};
 
 /// The operations of this module, merged into the API document by `openapi::document`.
@@ -136,6 +136,15 @@ struct SettingOption {
     advanced: bool,
 }
 
+/// A password the game cannot start without.
+#[derive(Debug, Serialize, ToSchema)]
+struct PasswordOption {
+    /// `password`, `admin_password` or `rcon_password`.
+    kind: &'static str,
+    /// The server gets a random one unless the creator sets one.
+    generated: bool,
+}
+
 /// The currency, present while it is enabled.
 #[derive(Debug, Serialize, ToSchema)]
 struct CurrencyOption {
@@ -157,6 +166,8 @@ struct CreateOptions {
     acceptances: Vec<AcceptanceOption>,
     /// Settings the definition uses.
     settings: Vec<SettingOption>,
+    /// The passwords the game cannot start without.
+    passwords: Vec<PasswordOption>,
     /// The currency and the caller's balance; absent while the currency is off.
     #[schema(required = true)]
     currency: Option<CurrencyOption>,
@@ -166,7 +177,7 @@ const MAX_PLAYERS: (i64, i64) = (1, 100_000);
 const MEMORY_MB: (i64, i64) = (64, 1_048_576);
 
 fn settings_of(definition: &Definition) -> Vec<SettingOption> {
-    let used = |p: Placeholder| templates(definition).any(|t| t.placeholders().any(|q| q == p));
+    let used = |p: Placeholder| definition.uses(p);
     let mut out = Vec::new();
     if used(Placeholder::MaxPlayers) {
         out.push(SettingOption {
@@ -205,6 +216,17 @@ fn settings_of(definition: &Definition) -> Vec<SettingOption> {
         });
     }
     out
+}
+
+fn passwords_of(definition: &Definition) -> Vec<PasswordOption> {
+    definition
+        .required_values()
+        .filter(|value| value.is_secret())
+        .map(|value| PasswordOption {
+            kind: value.name(),
+            generated: definition.generated_values().any(|made| made == value),
+        })
+        .collect()
 }
 
 fn port_preview(found: &Preview) -> PortPreview {
@@ -373,6 +395,7 @@ async fn options(
         }),
         _ => None,
     };
+    let passwords = definition.as_ref().map_or_default(passwords_of);
     let (acceptances, settings) = match &definition {
         Some(definition) => (
             if requires_acceptance(definition) {
@@ -392,6 +415,7 @@ async fn options(
         ports,
         acceptances,
         settings,
+        passwords,
         currency: shown,
     }))
 }

@@ -3189,11 +3189,34 @@ export interface paths {
 		};
 		get?: never;
 		/**
-		 * Set or clear a password of the server: `password`, `admin_password` or `rcon_password`.
-		 *     The value is sealed and never returned. Needs `server.edit`.
+		 * Set, generate or clear a password of the server: `password`, `admin_password` or
+		 *     `rcon_password`. The value is sealed. 400 when the game needs a password that would be
+		 *     cleared. Needs `server.edit`.
 		 */
 		put: operations["servers_set_secret"];
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/servers/{id}/secrets/{kind}/reveal": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Show a password that Gameweaver generated for the server. 409 `password_not_shown` for one
+		 *     that a person set, which is never shown, and for one that is not set. Needs `server.edit`, a
+		 *     browser session and, with a second factor, a fresh verification (`auth.stepup.secrets`). The
+		 *     audit log records who looked, without the value.
+		 */
+		post: operations["servers_reveal_secret"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -4722,6 +4745,8 @@ export interface components {
 			currency: components["schemas"]["CurrencyOption"] | null;
 			/** @description Every host the caller can see, with eligibility. */
 			hosts: components["schemas"]["HostOption"][];
+			/** @description The passwords the game cannot start without. */
+			passwords: components["schemas"]["PasswordOption"][];
 			ports: components["schemas"]["PortPreview"] | null;
 			/** @description Settings the definition uses. */
 			settings: components["schemas"]["SettingOption"][];
@@ -6227,6 +6252,12 @@ export interface components {
 				favorite: boolean;
 				/** @description The game it runs. */
 				game_id: string;
+				/**
+				 * @description The passwords Gameweaver made up, which can be shown again: `password`,
+				 *     `admin_password` or `rcon_password`. Filled in by the answers about one server; empty in
+				 *     lists.
+				 */
+				generated_passwords: string[];
 				/** @description The host it runs on. */
 				host_id: string;
 				/** @description Server id. */
@@ -6248,6 +6279,12 @@ export interface components {
 				 * @description Minimum memory in megabytes; null while not set.
 				 */
 				memory_min_mb: number | null;
+				/**
+				 * @description What the game needs to start and the server lacks: a kind of password, `max_players`,
+				 *     `memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in
+				 *     lists.
+				 */
+				missing_values: string[];
 				/** @description Name. */
 				name: string;
 				/** @description Its own override profile. */
@@ -6823,6 +6860,13 @@ export interface components {
 			items: components["schemas"]["EventView"][];
 			/** @description Pass as `cursor` to get the next, older page; null on the last page. */
 			next_cursor: string | null;
+		};
+		/** @description A password the game cannot start without. */
+		PasswordOption: {
+			/** @description The server gets a random one unless the creator sets one. */
+			generated: boolean;
+			/** @description `password`, `admin_password` or `rcon_password`. */
+			kind: string;
 		};
 		/** @description Fields to change; at least one. */
 		PatchFile: {
@@ -7709,6 +7753,11 @@ export interface components {
 			 */
 			target_server_id: string;
 		};
+		/** @description A generated password. */
+		RevealedSecret: {
+			/** @description The password. */
+			value: string;
+		};
 		/** @description A group-to-role mapping entry. */
 		RoleMapping: {
 			/** @description Group name as the provider sends it in the groups claim. */
@@ -7934,8 +7983,10 @@ export interface components {
 		 * @enum {string}
 		 */
 		ScopeKind: "host" | "server" | "profile";
-		/** @description A write-only password. */
+		/** @description What to do with a password. */
 		SecretBody: {
+			/** @description Make a random password up instead; `value` stays out. */
+			generate?: boolean;
 			/**
 			 * @description The password, 1 to 128 characters without control characters and not starting with
 			 *     `-` or `@`; null clears it.
@@ -8089,6 +8140,12 @@ export interface components {
 			favorite: boolean;
 			/** @description The game it runs. */
 			game_id: string;
+			/**
+			 * @description The passwords Gameweaver made up, which can be shown again: `password`,
+			 *     `admin_password` or `rcon_password`. Filled in by the answers about one server; empty in
+			 *     lists.
+			 */
+			generated_passwords: string[];
 			/** @description The host it runs on. */
 			host_id: string;
 			/** @description Server id. */
@@ -8110,6 +8167,12 @@ export interface components {
 			 * @description Minimum memory in megabytes; null while not set.
 			 */
 			memory_min_mb: number | null;
+			/**
+			 * @description What the game needs to start and the server lacks: a kind of password, `max_players`,
+			 *     `memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in
+			 *     lists.
+			 */
+			missing_values: string[];
 			/** @description Name. */
 			name: string;
 			/** @description Its own override profile. */
@@ -20940,6 +21003,67 @@ export interface operations {
 			};
 			/** @description No such resource, or not visible to the caller (`not_found`) */
 			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	servers_reveal_secret: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Server id */
+				id: string;
+				/** @description `password`, `admin_password` or `rcon_password` */
+				kind: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The password */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["RevealedSecret"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};

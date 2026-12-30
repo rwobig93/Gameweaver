@@ -91,6 +91,12 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // Values the game cannot start without.
+    Feature {
+        used: |entry| entry.parsed().is_some_and(|d| !d.values.is_empty()),
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
 ];
 
 /// Whether a file is written from several numbered lines, which start with an empty file.
@@ -653,6 +659,12 @@ impl Entry {
                 if let Err(error) = formats::xml::check_locator(&item.id()) {
                     problems.push(format!("definition: resource `{resource}`: {error}"));
                 }
+            }
+            for value in definition.values.keys().filter(|v| !definition.uses(**v)) {
+                problems.push(format!(
+                    "definition: values.{value}: no config item, argument or environment variable \
+                     uses it"
+                ));
             }
             self.changes.check(definition, &mut problems);
         }

@@ -488,6 +488,37 @@ fn a_file_of_numbered_lines_needs_a_newer_woven() {
 }
 
 #[test]
+fn needed_values_are_checked_and_need_a_newer_woven() {
+    let catalog = |arg: &str, spec: serde_json::Value| {
+        Catalog::with(|e| {
+            e["definition"]["values"] = json!({ "admin_password": spec });
+            let args = &mut e["definition"]["launch"][0]["args"];
+            let mut all = args.as_array().cloned().unwrap_or_default();
+            all.push(json!(arg));
+            *args = json!(all);
+        })
+    };
+    let needed = json!({ "required": true, "generate": true });
+    let used = catalog("{{gw.admin_password}}", needed.clone());
+    assert_eq!(used.findings(), Vec::<String>::new());
+    assert_eq!(
+        lowest_versions(&used),
+        ("0.3.0".to_owned(), "0.3.0".to_owned())
+    );
+    assert_finding(
+        &catalog("x", needed).findings(),
+        ENTRY,
+        "values.admin_password",
+    );
+    let unknown = json!({ "need": true });
+    assert_finding(
+        &catalog("{{gw.admin_password}}", unknown).findings(),
+        ENTRY,
+        "need",
+    );
+}
+
+#[test]
 fn an_archive_folder_is_checked_and_needs_a_newer_woven() {
     let catalog = |folder: &str| {
         Catalog::with(|e| e["definition"]["archive_folder"] = json!({"linux": folder}))

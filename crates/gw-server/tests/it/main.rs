@@ -93,6 +93,7 @@ mod servers_launch_values_capture;
 mod servers_manual_install;
 mod servers_metrics_logs;
 mod servers_ports;
+mod servers_required_values;
 mod settings_api;
 mod setup_race;
 mod steam_accounts_api;

@@ -30,6 +30,7 @@ use gw_protocol::command::{CommandKind, ConfigFile, ConfigScope, DesiredServer};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use uuid::Uuid;
+use zeroize::Zeroize;
 
 use super::config::{ConfigBuilder, ConfigPlan, host_os};
 use super::create::{
@@ -40,6 +41,7 @@ use super::events;
 use super::host_profile::{StartWith, definition_hash, paths_on};
 use super::install_plan;
 use super::limits::{ServerLimits, host_memory_bytes};
+use super::required_values::needs;
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent};
 use crate::auth::{AuthState, now, timestamp};
@@ -76,7 +78,7 @@ pub const MAX_NAME: usize = 64;
 pub(super) const NO_DEFAULT_PROFILE: &str = "no_default_profile";
 /// Longest password, in characters.
 pub const MAX_PASSWORD: usize = 128;
-/// Length of a generated RCON password.
+/// Length of a generated password.
 const GENERATED_PASSWORD_LEN: usize = 24;
 /// Seconds a stop waits for a clean exit when the game definition says nothing.
 pub const DEFAULT_STOP_SECS: u32 = 60;
@@ -189,11 +191,20 @@ impl PasswordKind {
         }
     }
 
-    fn current(self, row: &GameServerRow) -> Option<&String> {
+    /// The sealed secret of `row`, when one is set.
+    pub(super) fn current(self, row: &GameServerRow) -> Option<&String> {
         match self {
             Self::Password => row.password_secret_id.as_ref(),
             Self::AdminPassword => row.admin_password_secret_id.as_ref(),
             Self::RconPassword => row.rcon_password_secret_id.as_ref(),
+        }
+    }
+
+    fn current_mut(self, row: &mut GameServerRow) -> &mut Option<String> {
+        match self {
+            Self::Password => &mut row.password_secret_id,
+            Self::AdminPassword => &mut row.admin_password_secret_id,
+            Self::RconPassword => &mut row.rcon_password_secret_id,
         }
     }
 }
@@ -407,6 +418,18 @@ pub fn has_direct_grant(authz: &Authz, row: &GameServerRow) -> bool {
 struct SealedPassword {
     column: SecretColumn,
     row: SecretRow,
+    generated: bool,
+}
+
+/// What a request does to a password.
+#[derive(Debug)]
+pub enum PasswordChange {
+    /// Use this one.
+    Set(SecretString),
+    /// Make one up.
+    Generate,
+    /// Remove it.
+    Clear,
 }
 
 impl ServerService {
@@ -643,7 +666,26 @@ impl ServerService {
                 value,
             )
             .map_err(|_| ApiError::internal(anyhow::anyhow!("cannot seal a server password")))?;
-        Ok(SealedPassword { column, row })
+        Ok(SealedPassword {
+            column,
+            row,
+            generated: false,
+        })
+    }
+
+    /// Make a password for `column` of `server_id` up and seal it.
+    fn seal_generated(
+        &self,
+        server_id: &str,
+        column: SecretColumn,
+    ) -> Result<SealedPassword, ApiError> {
+        let mut value = generate_password()?;
+        let sealed = self.seal(server_id, column, &value);
+        value.zeroize();
+        Ok(SealedPassword {
+            generated: true,
+            ..sealed?
+        })
     }
 
     /// Create a server. See [`super::create`] for the order of the steps and hooks.
@@ -715,8 +757,7 @@ impl ServerService {
             sealed.push(self.seal(&server_id, kind.column(), value.expose_secret())?);
         }
         if !has_rcon {
-            let generated = generate_password()?;
-            sealed.push(self.seal(&server_id, SecretColumn::RconPassword, &generated)?);
+            sealed.push(self.seal_generated(&server_id, SecretColumn::RconPassword)?);
         }
         let override_profile = ProfileRow {
             id: gw_db::new_id(),
@@ -739,7 +780,7 @@ impl ServerService {
                 .find(|s| s.column == c)
                 .map(|s| s.row.id.clone())
         };
-        let row = GameServerRow {
+        let mut row = GameServerRow {
             id: server_id.clone(),
             name: request.name.clone(),
             owner_id: Some(owner.clone()),
@@ -778,9 +819,20 @@ impl ServerService {
         let (manual, profile) = {
             let layers = self.layers(&row).await?;
             let effective = layers.effective(&stored_overlay(&override_profile)?);
-            request
-                .limits
-                .require(&effective.resolved.to_definition())?;
+            let definition = effective.resolved.to_definition();
+            request.limits.require(&definition)?;
+            for value in definition.generated_values() {
+                let mut kinds = PasswordKind::ALL.into_iter();
+                let Some(kind) = kinds.find(|kind| kind.placeholder() == value) else {
+                    continue;
+                };
+                if kind.current(&row).is_some() {
+                    continue;
+                }
+                let made = self.seal_generated(&server_id, kind.column())?;
+                *kind.current_mut(&mut row) = Some(made.row.id.clone());
+                sealed.push(made);
+            }
             let os = host_os(&host.os).ok_or_else(|| {
                 ApiError::internal(anyhow::anyhow!("host os {} is not known", host.os))
             })?;
@@ -827,6 +879,11 @@ impl ServerService {
             Arc::clone(&failure),
             Arc::clone(&ctx),
         );
+        let made_up: Vec<SecretColumn> = sealed
+            .iter()
+            .filter(|s| s.generated)
+            .map(|s| s.column)
+            .collect();
         let secret_rows: Vec<SecretRow> = sealed.into_iter().map(|s| s.row).collect();
         let outcome = self
             .db
@@ -848,6 +905,9 @@ impl ServerService {
                         secrets.insert_in(tx, secret).await?;
                     }
                     repo.create_in(tx, &insert).await?;
+                    for column in &made_up {
+                        repo.mark_generated_in(tx, &insert.id, *column).await?;
+                    }
                     hooks
                         .run_effects(tx, &context, &insert)
                         .await
@@ -1077,6 +1137,7 @@ impl ServerService {
                 "the server is being deleted",
             ));
         }
+        self.check_required_values(row, action).await?;
         let server_id = server_uuid(&row.id)?;
         let mut bundle = None;
         let current = if matches!(action, ServerAction::Start | ServerAction::Restart)
@@ -1695,22 +1756,39 @@ impl ServerService {
         stored_overlay(&stored)
     }
 
-    /// Set or clear (`None`) a write-only password of `row`; the old sealed row is removed.
+    /// Set, generate or clear a password of `row`; the old sealed row is removed. One the game
+    /// needs cannot be cleared.
     pub async fn set_password(
         &self,
         authz: &Authz,
         row: &GameServerRow,
         kind: PasswordKind,
-        value: Option<SecretString>,
+        change: PasswordChange,
         ip: IpAddr,
     ) -> Result<(), ApiError> {
         authz.authorize(Verb::ServerEdit, Some(&scope_of(row)))?;
-        let sealed = match &value {
-            Some(value) => {
+        let (sealed, done) = match &change {
+            PasswordChange::Set(value) => {
                 check_password(value.expose_secret())?;
-                Some(self.seal(&row.id, kind.column(), value.expose_secret())?)
+                let sealed = self.seal(&row.id, kind.column(), value.expose_secret())?;
+                (Some(sealed), "set")
             }
-            None => None,
+            PasswordChange::Generate => (
+                Some(self.seal_generated(&row.id, kind.column())?),
+                "generated",
+            ),
+            PasswordChange::Clear => {
+                if kind.current(row).is_some() {
+                    let effective = self.effective_config(row).await;
+                    if effective.is_ok_and(|e| needs(&e.resolved.to_definition(), kind)) {
+                        return Err(ApiError::Validation(format!(
+                            "the game needs {} to start; it cannot be cleared",
+                            kind.as_str()
+                        )));
+                    }
+                }
+                (None, "cleared")
+            }
         };
         let (repo, secrets, id, old, at) = (
             self.repo.clone(),
@@ -1720,6 +1798,7 @@ impl ServerService {
             timestamp(now()),
         );
         let new_id = sealed.as_ref().map(|s| s.row.id.clone());
+        let generated = sealed.as_ref().is_some_and(|s| s.generated);
         let new_row = sealed.map(|s| s.row);
         self.db
             .tx(move |tx| {
@@ -1727,7 +1806,7 @@ impl ServerService {
                     if let Some(secret) = &new_row {
                         secrets.insert_in(tx, secret).await?;
                     }
-                    repo.set_secret_in(tx, &id, kind.column(), new_id.as_deref(), &at)
+                    repo.set_secret_in(tx, &id, kind.column(), new_id.as_deref(), generated, &at)
                         .await?;
                     if let Some(old) = old {
                         secrets.delete_in(tx, &old).await?;
@@ -1743,8 +1822,7 @@ impl ServerService {
                 .target("server", &row.id)
                 .ip(ip)
                 .summary(format!(
-                    "{} the {} of server {}",
-                    if value.is_some() { "set" } else { "cleared" },
+                    "{done} the {} of server {}",
                     kind.as_str(),
                     crate::audit::summary::label(&row.name)
                 )),

@@ -777,6 +777,11 @@ pub static EXPECTED: &[Row] = &[
     ),
     route(
         Method::POST,
+        "/api/v1/servers/{id}/secrets/{kind}/reveal",
+        Need::Scoped(&["server.edit"]),
+    ),
+    route(
+        Method::POST,
         "/api/v1/servers/{id}/favorite",
         Need::Scoped(&["server.view"]),
     ),

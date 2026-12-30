@@ -5,7 +5,7 @@ import { Stack } from "@/components/layout";
 import { SystemList } from "@/components/status";
 import { Button, Checkbox, GameArt, IconButton, RadioGroup, Select, Switch, Text, TextField } from "@/components/ui";
 import { UNTESTED_EXPLANATION, UntestedBadge, useUntestedEntries } from "@/features/games/Untested";
-import type { CreateOptions, GameView, PortRole, ProfileSummary } from "./api";
+import type { CreateOptions, GameView, PasswordName, PortRole, ProfileSummary } from "./api";
 import { HostPicker } from "./HostPicker";
 import { PortPreview } from "./PortPreview";
 import { SecretField } from "./SecretField";
@@ -165,6 +165,13 @@ export interface AccessStepProps extends StepProps {
 export function AccessStep({ values, errors, change, blur, options, optionsLoading }: AccessStepProps) {
 	const preview = options?.ports ?? null;
 	const roles = preview?.ports.map((port) => port.role) ?? [];
+	const passwordHint = (kind: PasswordName, otherwise: string) => {
+		const needed = options?.passwords.find((password) => password.kind === kind);
+		if (!needed) {
+			return otherwise;
+		}
+		return needed.generated ? "Leave empty to have one generated. The server page shows it" : "The game does not start without it";
+	};
 	const setPort = (role: PortRole, text: string) => change({ ports: { ...values.ports, [role]: text } });
 	return (
 		<Stack>
@@ -189,7 +196,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 				onValueChange={(password) => change({ password })}
 				onBlur={() => blur("password")}
 				error={errors.password}
-				hint="Leave empty for none"
+				hint={passwordHint("password", "Leave empty for none")}
 			/>
 			<SecretField
 				label="Admin password"
@@ -197,7 +204,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 				onValueChange={(adminPassword) => change({ adminPassword })}
 				onBlur={() => blur("adminPassword")}
 				error={errors.adminPassword}
-				hint="Leave empty for none"
+				hint={passwordHint("admin_password", "Leave empty for none")}
 			/>
 			<SecretField
 				label="RCON password"
@@ -205,7 +212,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 				onValueChange={(rconPassword) => change({ rconPassword })}
 				onBlur={() => blur("rconPassword")}
 				error={errors.rconPassword}
-				hint="Leave empty to have one generated"
+				hint={passwordHint("rcon_password", "Leave empty to have one generated")}
 			/>
 			<Text tone="muted" size="sm">
 				Passwords are sent once when the server is created and are never kept in this browser. After a refresh, enter them again.
@@ -263,6 +270,7 @@ export interface ReviewStepProps extends StepProps {
 export function ReviewStep({ values, errors, change, options, game, profileName, hostName, edit }: ReviewStepProps) {
 	const eulaRequired = options?.acceptances.some((a) => a.kind === "eula" && a.required) ?? false;
 	const settings = options?.settings ?? [];
+	const unset = (kind: PasswordName) => (options?.passwords.some((password) => password.kind === kind && password.generated) ? "Generated" : "None");
 	const row = (label: string, value: ReactNode, step: StepId) => ({
 		label,
 		value: (
@@ -294,8 +302,8 @@ export function ReviewStep({ values, errors, change, options, game, profileName,
 					row("Profile", profileName, "settings"),
 					...settings.map((setting) => row(setting.label, values[settingKey(setting.name)] || `${setting.default} (suggested)`, "settings")),
 					row("Name", values.name.trim(), "access"),
-					row("Join password", values.password ? "Set" : "None", "access"),
-					row("Admin password", values.adminPassword ? "Set" : "None", "access"),
+					row("Join password", values.password ? "Set" : unset("password"), "access"),
+					row("Admin password", values.adminPassword ? "Set" : unset("admin_password"), "access"),
 					row("RCON password", values.rconPassword ? "Set" : "Generated", "access"),
 					row("Private", values.isPrivate ? "Yes" : "No", "access"),
 					row(

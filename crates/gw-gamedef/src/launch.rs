@@ -9,7 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::model::{Definition, Interpreter, LaunchStep, Os};
-use crate::placeholders::{Escape, PlaceholderValues, RenderError, Template};
+use crate::placeholders::{Escape, Placeholder, PlaceholderValues, RenderError, Template};
 use crate::validate::{ValidationErrors, arg_escape, validate_definition, validate_relative_path};
 
 /// The program a launch command runs.
@@ -76,6 +76,9 @@ pub enum LaunchError {
     /// The definition failed validation; nothing is launched.
     #[error("definition is invalid: {0}")]
     Invalid(#[from] ValidationErrors),
+    /// A value the game needs is unset or empty.
+    #[error("the game does not start without a value for `{0}`")]
+    ValueRequired(Placeholder),
     /// A template failed to render.
     #[error("launch step `{step}` {field}: {source}")]
     Render {
@@ -102,13 +105,17 @@ const POWERSHELL_PREFIX: &[&str] = &[
 const BASH_PREFIX: &[&str] = &["--noprofile", "--norc", "--"];
 
 /// Validates the definition and builds the launch commands for `os`, in start order (ascending
-/// priority, ties in declaration order).
+/// priority, ties in declaration order). Fails while a value the game needs is not set.
 pub fn build_launch(
     def: &Definition,
     os: Os,
     values: &PlaceholderValues,
 ) -> Result<Vec<LaunchCommand>, LaunchError> {
     validate_definition(def)?;
+    let is_set = |value| values.get(value).is_some_and(|text| !text.is_empty());
+    if let Some(value) = def.required_values().find(|value| !is_set(*value)) {
+        return Err(LaunchError::ValueRequired(value));
+    }
     launch_order(def, os)
         .into_iter()
         .map(|step| build_step(step, values))

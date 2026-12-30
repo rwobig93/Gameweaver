@@ -9,7 +9,6 @@ use gw_db::repo::game_servers::GameServerRow;
 use gw_db::repo::hosts::{HostTelemetryRepo, SqlHostRepo};
 use gw_gamedef::{Definition, Placeholder};
 
-use super::install_plan::templates;
 use crate::error::ApiError;
 
 /// Accepted player limits.
@@ -83,14 +82,13 @@ impl ServerLimits {
 
     /// The limits `definition` uses and this set does not hold, by field name.
     pub fn missing(&self, definition: &Definition) -> Vec<&'static str> {
-        let used = |p: Placeholder| templates(definition).any(|t| t.placeholders().any(|q| q == p));
         [
             (Placeholder::MaxPlayers, "max_players", self.max_players),
             (Placeholder::MemoryMin, "memory_min_mb", self.memory_min_mb),
             (Placeholder::MemoryMax, "memory_max_mb", self.memory_max_mb),
         ]
         .into_iter()
-        .filter(|(placeholder, _, value)| value.is_none() && used(*placeholder))
+        .filter(|(placeholder, _, value)| value.is_none() && definition.uses(*placeholder))
         .map(|(_, name, _)| name)
         .collect()
     }

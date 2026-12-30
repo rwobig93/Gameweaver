@@ -14,13 +14,13 @@ use std::collections::BTreeSet;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::header::{ETAG, IF_MATCH};
+use axum::http::header::{CACHE_CONTROL, ETAG, IF_MATCH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use gw_db::repo::game_servers::{
     GameServerQuery, GameServerRepo, GameServerRow, GameServerSort, SqlGameServerRepo,
 };
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, OpenApi, ToSchema};
@@ -31,6 +31,8 @@ use super::openapi::{ApiErrorBody, BadRequest, Conflict, Forbidden, NotFound, Un
 use super::permission_summary::PermissionSummary;
 use super::profiles::IssueView;
 use crate::app::AppState;
+use crate::auth::stepup::{OperationGroup, require_fresh_mfa};
+use crate::auth::tokens::require_session;
 use crate::catalog::profiles::ProfileRules;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
@@ -39,8 +41,10 @@ use crate::rbac::{Authz, Policy, Routes, Verb};
 use crate::servers::ServerService;
 use crate::servers::create::CreateRequest;
 use crate::servers::limits::ServerLimits;
+use crate::servers::required_values::field_of;
 use crate::servers::service::{
-    DeleteOutcome, PasswordKind, PatchOutcome, ServerAction, ServerPatch, clean_name, scope_of,
+    DeleteOutcome, PasswordChange, PasswordKind, PatchOutcome, ServerAction, ServerPatch,
+    clean_name, scope_of,
 };
 
 /// The operations of this module, merged into the API document by `openapi::document`.
@@ -59,6 +63,7 @@ use crate::servers::service::{
     restart,
     kill,
     set_secret,
+    reveal_secret,
     favorite,
     unfavorite,
     transfer_owner,
@@ -108,6 +113,11 @@ pub fn routes() -> Routes {
         .put(
             "/v1/servers/{id}/secrets/{kind}",
             set_secret,
+            Policy::Scoped(EDIT),
+        )
+        .post(
+            "/v1/servers/{id}/secrets/{kind}/reveal",
+            reveal_secret,
             Policy::Scoped(EDIT),
         )
         .post("/v1/servers/{id}/favorite", favorite, Policy::Scoped(VIEW))
@@ -203,6 +213,14 @@ pub struct ServerView {
     admin_password_set: bool,
     /// Whether an RCON password is set.
     rcon_password_set: bool,
+    /// The passwords Gameweaver made up, which can be shown again: `password`,
+    /// `admin_password` or `rcon_password`. Filled in by the answers about one server; empty in
+    /// lists.
+    generated_passwords: Vec<&'static str>,
+    /// What the game needs to start and the server lacks: a kind of password, `max_players`,
+    /// `memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in
+    /// lists.
+    missing_values: Vec<&'static str>,
     /// Launch steps that are down while the primary step runs, in start order. Filled in by
     /// the answers about one server; empty in lists.
     degraded_steps: Vec<String>,
@@ -248,6 +266,8 @@ impl ServerView {
             admin_password_set: row.admin_password_secret_id.is_some(),
             rcon_password_set: row.rcon_password_secret_id.is_some(),
             deleting: row.delete_requested_at.is_some(),
+            generated_passwords: Vec::new(),
+            missing_values: Vec::new(),
             degraded_steps: Vec::new(),
             favorite,
             id: row.id,
@@ -296,8 +316,13 @@ pub(super) async fn with_etag(
         .degraded_steps(&row.id)
         .await
         .map_err(ApiError::internal)?;
+    let servers = state.servers()?;
+    let missing = servers.missing_values(&row).await?;
+    let generated = servers.generated_passwords(&row).await?;
     let mut view = ServerView::new(row, favorite);
     view.degraded_steps = degraded;
+    view.missing_values = missing.into_iter().map(field_of).collect();
+    view.generated_passwords = generated.into_iter().map(PasswordKind::as_str).collect();
     let mut response = (status, Json(view)).into_response();
     response.headers_mut().insert(ETAG, etag(version));
     Ok(response)
@@ -969,7 +994,7 @@ async fn kill(
     run(&state, &authz, &id, ServerAction::Kill, ip).await
 }
 
-/// A write-only password.
+/// What to do with a password.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct SecretBody {
@@ -977,10 +1002,14 @@ struct SecretBody {
     /// `-` or `@`; null clears it.
     #[schema(value_type = Option<String>)]
     value: Option<SecretString>,
+    /// Make a random password up instead; `value` stays out.
+    #[serde(default)]
+    generate: bool,
 }
 
-/// Set or clear a password of the server: `password`, `admin_password` or `rcon_password`.
-/// The value is sealed and never returned. Needs `server.edit`.
+/// Set, generate or clear a password of the server: `password`, `admin_password` or
+/// `rcon_password`. The value is sealed. 400 when the game needs a password that would be
+/// cleared. Needs `server.edit`.
 #[utoipa::path(
     put,
     path = "/api/v1/servers/{id}/secrets/{kind}",
@@ -1009,13 +1038,77 @@ async fn set_secret(
 ) -> Result<StatusCode, ApiError> {
     let servers = state.servers()?;
     let row = servers.authorized(&authz, &id, EDIT).await?;
-    let kind = PasswordKind::parse(&kind).ok_or_else(|| {
-        ApiError::not_found("no such password; use password, admin_password or rcon_password")
-    })?;
+    let kind = password_kind(&kind)?;
+    let change = match (body.value, body.generate) {
+        (Some(_), true) => {
+            return Err(ApiError::Validation(
+                "generate: leave value out to generate a password".into(),
+            ));
+        }
+        (None, true) => PasswordChange::Generate,
+        (Some(value), false) => PasswordChange::Set(value),
+        (None, false) => PasswordChange::Clear,
+    };
     servers
-        .set_password(&authz, &row, kind, body.value, ip.addr)
+        .set_password(&authz, &row, kind, change, ip.addr)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A generated password.
+#[derive(Serialize, ToSchema)]
+struct RevealedSecret {
+    /// The password.
+    value: String,
+}
+
+/// Show a password that Gameweaver generated for the server. 409 `password_not_shown` for one
+/// that a person set, which is never shown, and for one that is not set. Needs `server.edit`, a
+/// browser session and, with a second factor, a fresh verification (`auth.stepup.secrets`). The
+/// audit log records who looked, without the value.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/secrets/{kind}/reveal",
+    operation_id = "servers_reveal_secret",
+    tag = "servers",
+    security(("session_cookie" = [])),
+    params(
+        ("id" = String, Path, description = "Server id"),
+        ("kind" = String, Path, description = "`password`, `admin_password` or `rcon_password`"),
+    ),
+    responses(
+        (status = 200, description = "The password", body = RevealedSecret),
+        Unauthorized,
+        Forbidden,
+        NotFound,
+        Conflict,
+    ),
+)]
+async fn reveal_secret(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    authz: Authz,
+    Path((id, kind)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let servers = state.servers()?;
+    let row = servers.authorized(&authz, &id, EDIT).await?;
+    let kind = password_kind(&kind)?;
+    require_session(&authz)?;
+    require_fresh_mfa(&state, &authz, OperationGroup::Secrets).await?;
+    let value = servers.reveal_password(&authz, &row, kind, ip.addr).await?;
+    Ok((
+        [(CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(RevealedSecret {
+            value: value.expose_secret().to_owned(),
+        }),
+    )
+        .into_response())
+}
+
+fn password_kind(text: &str) -> Result<PasswordKind, ApiError> {
+    PasswordKind::parse(text).ok_or_else(|| {
+        ApiError::not_found("no such password; use password, admin_password or rcon_password")
+    })
 }
 
 /// Mark the server as a favorite of the caller. Needs `server.view`.

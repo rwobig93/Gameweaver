@@ -94,6 +94,7 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 	const context = useMemo<StepContext>(
 		() => ({
 			settings: options.data?.settings ?? [],
+			passwords: options.data?.passwords ?? [],
 			portRoles: options.data?.ports?.ports.map((port) => port.role) ?? [],
 			eulaRequired: options.data?.acceptances.some((a) => a.kind === "eula" && a.required) ?? false,
 			eligibleHosts: new Set(options.data?.hosts.filter((host) => host.eligible && host.affordable).map((host) => host.id)),
