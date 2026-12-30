@@ -147,8 +147,15 @@ pub fn definition_hash(resolved: &Resolved) -> String {
         json!(resolved.query),
     ];
     // Only when there are any, so the hash of every other definition stays what it was.
-    if !resolved.values.is_empty() {
-        parts.push(json!(resolved.values));
+    // Help texts change nothing on the host.
+    let needed: Vec<_> = resolved
+        .values
+        .iter()
+        .filter(|(_, spec)| spec.required)
+        .map(|(value, _)| value)
+        .collect();
+    if !needed.is_empty() {
+        parts.push(json!(needed));
     }
     hex(&Sha256::digest(Value::Array(parts).to_string()))
 }

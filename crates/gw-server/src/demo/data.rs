@@ -308,6 +308,7 @@ impl Servers<'_> {
             password_secret_id: None,
             admin_password_secret_id: None,
             rcon_password_secret_id: None,
+            game_token_secret_id: None,
             is_private: false,
             eula_accepted_by: game.eula.then_some(owner),
             eula_accepted_at: game.eula.then(|| at.clone()),

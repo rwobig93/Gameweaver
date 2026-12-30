@@ -21,6 +21,35 @@ pub struct ValueSpec {
     /// A new server gets a random value unless its creator sets one. Passwords only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub generate: bool,
+    /// Where a user finds the value and what it is for, in one or two sentences.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+    /// The official page about the value (`https` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// Longest help text of a value, in bytes.
+pub const MAX_HELP_BYTES: usize = 500;
+/// Longest address of a page about a value, in bytes.
+pub const MAX_URL_BYTES: usize = 500;
+
+/// Whether `url` is a plain `https` address: a host name, and nothing in front of it that could
+/// pass for one.
+pub fn is_page_address(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    url.len() <= MAX_URL_BYTES
+        && url
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !b"\"'<>\\`{}|^".contains(&b))
+        && host.contains('.')
+        && !host.starts_with(['.', '-'])
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
 impl Placeholder {
@@ -31,9 +60,19 @@ impl Placeholder {
             Self::Password
                 | Self::AdminPassword
                 | Self::RconPassword
+                | Self::GameToken
                 | Self::MaxPlayers
                 | Self::MemoryMin
                 | Self::MemoryMax
+        )
+    }
+
+    /// Whether the value is a password of the server, which can be any text. A token is a secret
+    /// too, but only the company behind the game hands it out.
+    pub const fn is_password(self) -> bool {
+        matches!(
+            self,
+            Self::Password | Self::AdminPassword | Self::RconPassword
         )
     }
 }
@@ -107,7 +146,7 @@ impl Definition {
     pub fn generated_values(&self) -> impl Iterator<Item = Placeholder> {
         self.values
             .iter()
-            .filter(|(value, spec)| spec.generate && value.is_secret())
+            .filter(|(value, spec)| spec.generate && value.is_password())
             .map(|(value, _)| *value)
     }
 }

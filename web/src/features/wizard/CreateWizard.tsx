@@ -369,6 +369,9 @@ export function buildBody(values: WizardValues): CreateBody {
 	if (values.rconPassword) {
 		body.rcon_password = values.rconPassword;
 	}
+	if (values.gameToken) {
+		body.game_token = values.gameToken;
+	}
 	for (const [name, text] of [
 		["max_players", values.maxPlayers],
 		["memory_min_mb", values.memoryMinMb],

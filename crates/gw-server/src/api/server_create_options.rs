@@ -27,6 +27,7 @@ use crate::rbac::{Authz, Policy, Routes, Scope, Verb};
 use crate::servers::ServerService;
 use crate::servers::install_plan::requires_acceptance;
 use crate::servers::ports::preview::{Preview, default_definition, preview};
+use crate::servers::required_values::told;
 
 /// The operations of this module, merged into the API document by `openapi::document`.
 #[derive(OpenApi)]
@@ -136,13 +137,21 @@ struct SettingOption {
     advanced: bool,
 }
 
-/// A password the game cannot start without.
+/// A password the game says something about, or its token.
 #[derive(Debug, Serialize, ToSchema)]
 struct PasswordOption {
-    /// `password`, `admin_password` or `rcon_password`.
+    /// `password`, `admin_password`, `rcon_password` or `game_token`.
     kind: &'static str,
+    /// The game cannot start without it.
+    required: bool,
     /// The server gets a random one unless the creator sets one.
     generated: bool,
+    /// What it is for and where to get it.
+    #[schema(required = true)]
+    help: Option<String>,
+    /// The official page about it, an `https` address.
+    #[schema(required = true)]
+    url: Option<String>,
 }
 
 /// The currency, present while it is enabled.
@@ -166,7 +175,7 @@ struct CreateOptions {
     acceptances: Vec<AcceptanceOption>,
     /// Settings the definition uses.
     settings: Vec<SettingOption>,
-    /// The passwords the game cannot start without.
+    /// The passwords the game says something about, and its token when it takes one.
     passwords: Vec<PasswordOption>,
     /// The currency and the caller's balance; absent while the currency is off.
     #[schema(required = true)]
@@ -220,12 +229,15 @@ fn settings_of(definition: &Definition) -> Vec<SettingOption> {
 }
 
 fn passwords_of(definition: &Definition) -> Vec<PasswordOption> {
-    definition
-        .required_values()
-        .filter(|value| value.is_secret())
-        .map(|value| PasswordOption {
+    told(definition)
+        .into_iter()
+        .filter(|(value, _)| value.is_secret())
+        .map(|(value, spec)| PasswordOption {
             kind: value.name(),
-            generated: definition.generated_values().any(|made| made == value),
+            required: spec.required,
+            generated: spec.generate,
+            help: spec.help,
+            url: spec.url,
         })
         .collect()
 }

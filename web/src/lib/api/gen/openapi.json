@@ -15802,7 +15802,7 @@
 		"/api/v1/servers/{id}/secrets/{kind}": {
 			"put": {
 				"tags": ["servers"],
-				"summary": "Set, generate or clear a password of the server: `password`, `admin_password` or\n`rcon_password`. The value is sealed. 400 when the game needs a password that would be\ncleared. Needs `server.edit`.",
+				"summary": "Set, generate or clear a secret of the server: `password`, `admin_password`,\n`rcon_password` or `game_token`, which cannot be generated. The value is sealed. 400 when the\ngame needs a secret that would be cleared. Needs `server.edit`.",
 				"operationId": "servers_set_secret",
 				"parameters": [
 					{
@@ -15817,7 +15817,7 @@
 					{
 						"name": "kind",
 						"in": "path",
-						"description": "`password`, `admin_password` or `rcon_password`",
+						"description": "`password`, `admin_password`, `rcon_password` or `game_token`",
 						"required": true,
 						"schema": {
 							"type": "string"
@@ -15907,7 +15907,7 @@
 					{
 						"name": "kind",
 						"in": "path",
-						"description": "`password`, `admin_password` or `rcon_password`",
+						"description": "`password`, `admin_password`, `rcon_password` or `game_token`",
 						"required": true,
 						"schema": {
 							"type": "string"
@@ -20672,7 +20672,7 @@
 						"items": {
 							"$ref": "#/components/schemas/PasswordOption"
 						},
-						"description": "The passwords the game cannot start without."
+						"description": "The passwords the game says something about, and its token when it takes one."
 					},
 					"ports": {
 						"oneOf": [
@@ -20738,6 +20738,10 @@
 					"game_id": {
 						"type": "string",
 						"description": "The game it runs; it must support the host's operating system."
+					},
+					"game_token": {
+						"type": ["string", "null"],
+						"description": "Token of the company behind the game, write-only; only for a game that takes one."
 					},
 					"host_id": {
 						"type": "string",
@@ -23580,8 +23584,10 @@
 								"password_set",
 								"admin_password_set",
 								"rcon_password_set",
+								"game_token_set",
 								"generated_passwords",
 								"missing_values",
+								"value_help",
 								"degraded_steps",
 								"is_private",
 								"eula_accepted_at",
@@ -23648,6 +23654,10 @@
 									"type": "string",
 									"description": "The game it runs."
 								},
+								"game_token_set": {
+									"type": "boolean",
+									"description": "Whether a token of the company behind the game is set."
+								},
 								"generated_passwords": {
 									"type": "array",
 									"items": {
@@ -23687,7 +23697,7 @@
 									"items": {
 										"type": "string"
 									},
-									"description": "What the game needs to start and the server lacks: a kind of password, `max_players`,\n`memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in\nlists."
+									"description": "What the game needs to start and the server lacks: a kind of secret, `max_players`,\n`memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in\nlists."
 								},
 								"name": {
 									"type": "string",
@@ -23728,6 +23738,13 @@
 								"updated_at": {
 									"type": "string",
 									"description": "Last change of its settings or desired state."
+								},
+								"value_help": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/ValueHelp"
+									},
+									"description": "What the game says about its passwords, token and limits. Holds `game_token` when the game\ntakes one. Filled in by the answers about one server; empty in lists."
 								},
 								"version": {
 									"type": "integer",
@@ -24844,16 +24861,28 @@
 			},
 			"PasswordOption": {
 				"type": "object",
-				"description": "A password the game cannot start without.",
-				"required": ["kind", "generated"],
+				"description": "A password the game says something about, or its token.",
+				"required": ["kind", "required", "generated", "help", "url"],
 				"properties": {
 					"generated": {
 						"type": "boolean",
 						"description": "The server gets a random one unless the creator sets one."
 					},
+					"help": {
+						"type": ["string", "null"],
+						"description": "What it is for and where to get it."
+					},
 					"kind": {
 						"type": "string",
-						"description": "`password`, `admin_password` or `rcon_password`."
+						"description": "`password`, `admin_password`, `rcon_password` or `game_token`."
+					},
+					"required": {
+						"type": "boolean",
+						"description": "The game cannot start without it."
+					},
+					"url": {
+						"type": ["string", "null"],
+						"description": "The official page about it, an `https` address."
 					}
 				}
 			},
@@ -27032,7 +27061,7 @@
 					},
 					"value": {
 						"type": ["string", "null"],
-						"description": "The password, 1 to 128 characters without control characters and not starting with\n`-` or `@`; null clears it."
+						"description": "The password, 1 to 128 characters without control characters and not starting with\n`-` or `@`, or the token, up to 1024 bytes without spaces; null clears it."
 					}
 				},
 				"additionalProperties": false
@@ -27235,8 +27264,10 @@
 					"password_set",
 					"admin_password_set",
 					"rcon_password_set",
+					"game_token_set",
 					"generated_passwords",
 					"missing_values",
+					"value_help",
 					"degraded_steps",
 					"is_private",
 					"eula_accepted_at",
@@ -27303,6 +27334,10 @@
 						"type": "string",
 						"description": "The game it runs."
 					},
+					"game_token_set": {
+						"type": "boolean",
+						"description": "Whether a token of the company behind the game is set."
+					},
 					"generated_passwords": {
 						"type": "array",
 						"items": {
@@ -27342,7 +27377,7 @@
 						"items": {
 							"type": "string"
 						},
-						"description": "What the game needs to start and the server lacks: a kind of password, `max_players`,\n`memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in\nlists."
+						"description": "What the game needs to start and the server lacks: a kind of secret, `max_players`,\n`memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in\nlists."
 					},
 					"name": {
 						"type": "string",
@@ -27383,6 +27418,13 @@
 					"updated_at": {
 						"type": "string",
 						"description": "Last change of its settings or desired state."
+					},
+					"value_help": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/ValueHelp"
+						},
+						"description": "What the game says about its passwords, token and limits. Holds `game_token` when the game\ntakes one. Filled in by the answers about one server; empty in lists."
 					},
 					"version": {
 						"type": "integer",
@@ -28929,6 +28971,29 @@
 					"status": {
 						"$ref": "#/components/schemas/SmtpStatus",
 						"description": "The saved settings' status after the check."
+					}
+				}
+			},
+			"ValueHelp": {
+				"type": "object",
+				"description": "What the game says about one value of a server.",
+				"required": ["name", "required", "help", "url"],
+				"properties": {
+					"help": {
+						"type": ["string", "null"],
+						"description": "What it is for and where to get it."
+					},
+					"name": {
+						"type": "string",
+						"description": "`password`, `admin_password`, `rcon_password`, `game_token`, `max_players`,\n`memory_min_mb` or `memory_max_mb`."
+					},
+					"required": {
+						"type": "boolean",
+						"description": "The game does not start without it."
+					},
+					"url": {
+						"type": ["string", "null"],
+						"description": "The official page about it, an `https` address."
 					}
 				}
 			},

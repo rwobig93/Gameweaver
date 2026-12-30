@@ -25,7 +25,7 @@ use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::profiles::{KIND_SERVER, KIND_SHARED, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::repo::secrets::SecretRow;
 use gw_db::{Db, DbError};
-use gw_gamedef::ProfileOverlay;
+use gw_gamedef::{Definition, Placeholder, ProfileOverlay};
 use gw_protocol::command::{CommandKind, ConfigFile, ConfigScope, DesiredServer};
 use gw_protocol::envelope::capability;
 use secrecy::{ExposeSecret, SecretString};
@@ -79,6 +79,8 @@ pub const MAX_NAME: usize = 64;
 pub(super) const NO_DEFAULT_PROFILE: &str = "no_default_profile";
 /// Longest password, in characters.
 pub const MAX_PASSWORD: usize = 128;
+/// Longest token of the company behind a game, in bytes; the most a launch value may have.
+pub const MAX_TOKEN_BYTES: usize = gw_protocol::launch::MAX_LAUNCH_VALUE_BYTES;
 /// Length of a generated password.
 const GENERATED_PASSWORD_LEN: usize = 24;
 /// Seconds a stop waits for a clean exit when the game definition says nothing.
@@ -161,6 +163,8 @@ pub enum PasswordKind {
     AdminPassword,
     /// The RCON password.
     RconPassword,
+    /// The token of the company behind the game.
+    GameToken,
 }
 
 impl PasswordKind {
@@ -170,6 +174,7 @@ impl PasswordKind {
             "password" => Some(Self::Password),
             "admin_password" => Some(Self::AdminPassword),
             "rcon_password" => Some(Self::RconPassword),
+            "game_token" => Some(Self::GameToken),
             _ => None,
         }
     }
@@ -180,6 +185,7 @@ impl PasswordKind {
             Self::Password => "password",
             Self::AdminPassword => "admin_password",
             Self::RconPassword => "rcon_password",
+            Self::GameToken => "game_token",
         }
     }
 
@@ -189,6 +195,7 @@ impl PasswordKind {
             Self::Password => SecretColumn::Password,
             Self::AdminPassword => SecretColumn::AdminPassword,
             Self::RconPassword => SecretColumn::RconPassword,
+            Self::GameToken => SecretColumn::GameToken,
         }
     }
 
@@ -198,6 +205,7 @@ impl PasswordKind {
             Self::Password => row.password_secret_id.as_ref(),
             Self::AdminPassword => row.admin_password_secret_id.as_ref(),
             Self::RconPassword => row.rcon_password_secret_id.as_ref(),
+            Self::GameToken => row.game_token_secret_id.as_ref(),
         }
     }
 
@@ -206,7 +214,37 @@ impl PasswordKind {
             Self::Password => &mut row.password_secret_id,
             Self::AdminPassword => &mut row.admin_password_secret_id,
             Self::RconPassword => &mut row.rcon_password_secret_id,
+            Self::GameToken => &mut row.game_token_secret_id,
         }
+    }
+}
+
+/// Check a password or token of a server.
+fn check_secret(kind: PasswordKind, value: &str) -> Result<(), ApiError> {
+    if kind != PasswordKind::GameToken {
+        return check_password(value);
+    }
+    if value.is_empty()
+        || value.len() > MAX_TOKEN_BYTES
+        || value.chars().any(|c| c.is_control() || c.is_whitespace())
+        || value.starts_with(['-', '@'])
+    {
+        return Err(ApiError::Validation(format!(
+            "game_token: 1 to {MAX_TOKEN_BYTES} bytes without spaces, line breaks or control \
+             characters, not starting with - or @"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuses a token for a game that takes none.
+fn check_takes_token(definition: &Definition) -> Result<(), ApiError> {
+    if definition.uses(Placeholder::GameToken) {
+        Ok(())
+    } else {
+        Err(ApiError::Validation(
+            "game_token: the game takes no token".into(),
+        ))
     }
 }
 
@@ -753,7 +791,7 @@ impl ServerService {
         let mut sealed = Vec::new();
         let mut has_rcon = false;
         for (kind, value) in &passwords {
-            check_password(value.expose_secret())?;
+            check_secret(*kind, value.expose_secret())?;
             has_rcon |= *kind == PasswordKind::RconPassword;
             sealed.push(self.seal(&server_id, kind.column(), value.expose_secret())?);
         }
@@ -803,6 +841,7 @@ impl ServerService {
             password_secret_id: column(SecretColumn::Password),
             admin_password_secret_id: column(SecretColumn::AdminPassword),
             rcon_password_secret_id: column(SecretColumn::RconPassword),
+            game_token_secret_id: column(SecretColumn::GameToken),
             is_private: request.is_private,
             eula_accepted_by: request.eula_accepted.then(|| owner.clone()),
             eula_accepted_at: request.eula_accepted.then(|| at.clone()),
@@ -822,6 +861,9 @@ impl ServerService {
             let effective = layers.effective(&stored_overlay(&override_profile)?);
             let definition = effective.resolved.to_definition();
             request.limits.require(&definition)?;
+            if row.game_token_secret_id.is_some() {
+                check_takes_token(&definition)?;
+            }
             for value in definition.generated_values() {
                 let mut kinds = PasswordKind::ALL.into_iter();
                 let Some(kind) = kinds.find(|kind| kind.placeholder() == value) else {
@@ -1448,6 +1490,7 @@ impl ServerService {
                         &server.password_secret_id,
                         &server.admin_password_secret_id,
                         &server.rcon_password_secret_id,
+                        &server.game_token_secret_id,
                     ]
                     .into_iter()
                     .flatten()
@@ -1786,9 +1829,18 @@ impl ServerService {
         authz.authorize(Verb::ServerEdit, Some(&scope_of(row)))?;
         let (sealed, done) = match &change {
             PasswordChange::Set(value) => {
-                check_password(value.expose_secret())?;
+                check_secret(kind, value.expose_secret())?;
+                if kind == PasswordKind::GameToken {
+                    let effective = self.effective_config(row).await?;
+                    check_takes_token(&effective.resolved.to_definition())?;
+                }
                 let sealed = self.seal(&row.id, kind.column(), value.expose_secret())?;
                 (Some(sealed), "set")
+            }
+            PasswordChange::Generate if kind == PasswordKind::GameToken => {
+                return Err(ApiError::Validation(
+                    "game_token: only the company behind the game hands out a token".into(),
+                ));
             }
             PasswordChange::Generate => (
                 Some(self.seal_generated(&row.id, kind.column())?),

@@ -44,7 +44,7 @@ describe("validateStep", () => {
 	});
 
 	it("asks for a password the game needs unless the server makes one up", () => {
-		const needs = (generated: boolean) => context({ passwords: [{ kind: "admin_password", generated }] });
+		const needs = (generated: boolean) => context({ passwords: [{ kind: "admin_password", required: true, generated, help: null, url: null }] });
 		expect(validateStep("access", values({ name: "Fine" }), needs(false))).toEqual({ adminPassword: "The game does not start without it" });
 		expect(validateStep("access", values({ name: "Fine", adminPassword: "ok-pass" }), needs(false))).toEqual({});
 		expect(validateStep("access", values({ name: "Fine" }), needs(true))).toEqual({});

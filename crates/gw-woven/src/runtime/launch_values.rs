@@ -80,7 +80,8 @@ impl StoredValues {
     /// The placeholder values and ports of a start in `install_dir`. A stored value that does
     /// not parse fails naming the value, never showing it.
     pub fn launch_values(&self, install_dir: &str) -> Result<LaunchValues, String> {
-        let mut placeholders = PlaceholderValues::new();
+        // The server sends no token while none is set.
+        let mut placeholders = PlaceholderValues::new().with_game_token("");
         let mut ports = BTreeMap::new();
         for (name, value) in &self.values {
             let bad = |what: &str| format!("the stored launch value `{name}` is not {what}");
@@ -89,6 +90,7 @@ impl StoredValues {
                 "password" => placeholders.with_password(value),
                 "admin_password" => placeholders.with_admin_password(value),
                 "rcon_password" => placeholders.with_rcon_password(value),
+                "game_token" => placeholders.with_game_token(value),
                 "memory_min" => placeholders.with_memory_min(value),
                 "memory_max" => placeholders.with_memory_max(value),
                 "max_players" => {
@@ -243,6 +245,20 @@ mod tests {
         assert_eq!(
             values.placeholders.get(gw_gamedef::Placeholder::InstallDir),
             Some("/srv/one")
+        );
+        // Without a token the server sends none, and a template that takes one gets empty text.
+        assert_eq!(
+            values.placeholders.get(gw_gamedef::Placeholder::GameToken),
+            Some("")
+        );
+        let mut with_token = wire();
+        with_token.push(LaunchValue::new("game_token", "tk"));
+        let values = StoredValues::from_wire(&with_token)
+            .launch_values("/srv/one")
+            .unwrap();
+        assert_eq!(
+            values.placeholders.get(gw_gamedef::Placeholder::GameToken),
+            Some("tk")
         );
         assert_eq!(stored.rcon(), Some((27020, "pw-rcon")));
         assert!(!format!("{stored:?}").contains("pw-rcon"));

@@ -17,7 +17,7 @@ use crate::model::{
     StopPatch,
 };
 use crate::placeholders::{Escape, Segment, Template};
-use crate::values::ValueSpec;
+use crate::values::{MAX_HELP_BYTES, ValueSpec, is_page_address};
 
 pub use crate::admin::AdminReason;
 pub use gw_common::paths::{MAX_PATH_BYTES, MAX_PATH_DEPTH};
@@ -1152,11 +1152,21 @@ fn check_values(c: &mut Collector, def: &Definition) {
                 "not a value that a user sets for a server",
             );
         }
-        if spec.generate && !value.is_secret() {
+        if spec.generate && !value.is_password() {
             c.push(
                 format!("{loc}.generate"),
                 IssueCode::InvalidValue,
                 "only a password can be generated",
+            );
+        }
+        if let Some(help) = &spec.help {
+            c.text(&format!("{loc}.help"), help, MAX_HELP_BYTES);
+        }
+        if spec.url.as_deref().is_some_and(|url| !is_page_address(url)) {
+            c.push(
+                format!("{loc}.url"),
+                IssueCode::InvalidValue,
+                "needs an https address with a host name and without a port or user name",
             );
         }
         if *spec == ValueSpec::default() {

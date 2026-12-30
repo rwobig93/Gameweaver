@@ -162,7 +162,15 @@ impl ConfigBuilder {
                 row.rcon_password_secret_id.as_deref(),
             )
             .await?;
+        let token = self
+            .open(
+                row,
+                SecretColumn::GameToken,
+                row.game_token_secret_id.as_deref(),
+            )
+            .await?;
         Ok(values
+            .with_game_token(token)
             .with_password(password)
             .with_admin_password(admin)
             .with_rcon_password(rcon))
@@ -176,7 +184,10 @@ impl ConfigBuilder {
         Ok(Placeholder::ALL
             .into_iter()
             .filter(|p| *p != Placeholder::InstallDir)
-            .filter_map(|p| values.get(p).map(|v| LaunchValue::new(p.name(), v)))
+            .filter_map(|p| values.get(p).map(|v| (p, v)))
+            // An older Woven refuses a set with a token, and most games have none.
+            .filter(|(p, v)| *p != Placeholder::GameToken || !v.is_empty())
+            .map(|(p, v)| LaunchValue::new(p.name(), v))
             .collect())
     }
 

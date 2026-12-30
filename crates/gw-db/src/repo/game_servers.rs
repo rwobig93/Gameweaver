@@ -76,6 +76,8 @@ pub struct GameServerRow {
     pub admin_password_secret_id: Option<String>,
     /// Sealed RCON password.
     pub rcon_password_secret_id: Option<String>,
+    /// Sealed token of the company behind the game.
+    pub game_token_secret_id: Option<String>,
     /// Hidden from lists of users without a grant on it.
     pub is_private: bool,
     /// Who accepted the game's EULA.
@@ -277,6 +279,8 @@ pub enum SecretColumn {
     AdminPassword,
     /// `rcon_password_secret_id`.
     RconPassword,
+    /// `game_token_secret_id`.
+    GameToken,
 }
 
 impl SecretColumn {
@@ -286,15 +290,17 @@ impl SecretColumn {
             Self::Password => "password_secret_id",
             Self::AdminPassword => "admin_password_secret_id",
             Self::RconPassword => "rcon_password_secret_id",
+            Self::GameToken => "game_token_secret_id",
         }
     }
 
-    /// The column that says whether Gameweaver made the password up.
-    const fn generated(self) -> &'static str {
+    /// The column that says whether Gameweaver made the password up; a token never is.
+    const fn generated(self) -> Option<&'static str> {
         match self {
-            Self::Password => "password_generated",
-            Self::AdminPassword => "admin_password_generated",
-            Self::RconPassword => "rcon_password_generated",
+            Self::Password => Some("password_generated"),
+            Self::AdminPassword => Some("admin_password_generated"),
+            Self::RconPassword => Some("rcon_password_generated"),
+            Self::GameToken => None,
         }
     }
 }
@@ -620,7 +626,7 @@ macro_rules! columns {
          password_secret_id, admin_password_secret_id, rcon_password_secret_id, is_private, \
          eula_accepted_by, eula_accepted_at, delete_requested_at, delete_backups, \
          delete_command_id, version, created_at, updated_at, max_players, memory_min_mb, \
-         memory_max_mb"
+         memory_max_mb, game_token_secret_id"
     };
 }
 
@@ -629,7 +635,8 @@ mod sql {
         "INSERT INTO game_servers (",
         columns!(),
         ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)"
+         $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, \
+         $34)"
     );
     pub const GET: &str = concat!("SELECT ", columns!(), " FROM game_servers WHERE id = $1");
     pub const UPDATE: &str = "UPDATE game_servers SET name = $2, shared_profile_id = $3, \
@@ -853,6 +860,7 @@ impl GameServerRepo for SqlGameServerRepo {
                 .bind(s.max_players)
                 .bind(s.memory_min_mb)
                 .bind(s.memory_max_mb)
+                .bind(&s.game_token_secret_id)
                 .execute(c)
                 .await?
                 .rows_affected()
@@ -1174,20 +1182,25 @@ impl GameServerRepo for SqlGameServerRepo {
         generated: bool,
         at: &str,
     ) -> Result<(), DbError> {
+        let flag = column.generated();
         let statement = format!(
-            "UPDATE game_servers SET {} = $2, {} = $3, updated_at = $4, version = version + 1 \
+            "UPDATE game_servers SET {} = $2, updated_at = $3{}, version = version + 1 \
              WHERE id = $1",
             column.column(),
-            column.generated()
+            flag.map_or_default(|name| format!(", {name} = $4"))
         );
-        one(in_tx!(tx, |c| sqlx::query(sqlx::AssertSqlSafe(statement))
-            .bind(id)
-            .bind(secret_id)
-            .bind(generated && secret_id.is_some())
-            .bind(at)
-            .execute(c)
-            .await?
-            .rows_affected()))
+        one(in_tx!(tx, |c| {
+            let query = sqlx::query(sqlx::AssertSqlSafe(statement))
+                .bind(id)
+                .bind(secret_id)
+                .bind(at);
+            let query = if flag.is_some() {
+                query.bind(generated && secret_id.is_some())
+            } else {
+                query
+            };
+            query.execute(c).await?.rows_affected()
+        }))
     }
 
     async fn mark_generated_in(
@@ -1196,9 +1209,11 @@ impl GameServerRepo for SqlGameServerRepo {
         id: &str,
         column: SecretColumn,
     ) -> Result<(), DbError> {
+        let Some(flag) = column.generated() else {
+            return Ok(());
+        };
         let statement = format!(
-            "UPDATE game_servers SET {} = {} IS NOT NULL WHERE id = $1",
-            column.generated(),
+            "UPDATE game_servers SET {flag} = {} IS NOT NULL WHERE id = $1",
             column.column()
         );
         one(in_tx!(tx, |c| sqlx::query(sqlx::AssertSqlSafe(statement))

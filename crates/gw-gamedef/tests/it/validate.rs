@@ -890,6 +890,37 @@ fn an_archive_folder_is_a_plain_path_with_wildcard_parts() {
 }
 
 #[test]
+fn a_token_comes_with_a_help_text_and_an_official_page() {
+    let check = |spec: serde_json::Value| {
+        let json = serde_json::json!({
+            "schema_version": 1, "resources": [], "launch": [],
+            "values": { "game_token": spec },
+        });
+        validate_definition(&Definition::from_json(&json.to_string()).expect("parses"))
+    };
+    let page = |url: &str| serde_json::json!({ "help": "Create one per server", "url": url });
+    assert!(check(page("https://dev.example.com/tokens?app=1#new")).is_ok());
+    for bad in [
+        "http://example.com/",
+        "https://",
+        "https://localhost/",
+        "https://user@example.com/",
+        "https://example.com:8443/",
+        "https://example.com\\@evil.example/",
+        "https://example.com/a b",
+        "https://example.com/\"onclick",
+        "javascript:alert(1)",
+        "//example.com/",
+        "https://exämple.com/",
+    ] {
+        assert!(check(page(bad)).is_err(), "{bad}");
+    }
+    assert!(check(serde_json::json!({ "required": true, "generate": true })).is_err());
+    assert!(check(serde_json::json!({ "help": "line\nbreak" })).is_err());
+    assert!(check(serde_json::json!({ "help": "x".repeat(501) })).is_err());
+}
+
+#[test]
 fn values_name_what_a_user_sets_and_only_passwords_are_generated() {
     let json = |values: serde_json::Value| {
         serde_json::json!({ "schema_version": 1, "values": values }).to_string()

@@ -3189,9 +3189,9 @@ export interface paths {
 		};
 		get?: never;
 		/**
-		 * Set, generate or clear a password of the server: `password`, `admin_password` or
-		 *     `rcon_password`. The value is sealed. 400 when the game needs a password that would be
-		 *     cleared. Needs `server.edit`.
+		 * Set, generate or clear a secret of the server: `password`, `admin_password`,
+		 *     `rcon_password` or `game_token`, which cannot be generated. The value is sealed. 400 when the
+		 *     game needs a secret that would be cleared. Needs `server.edit`.
 		 */
 		put: operations["servers_set_secret"];
 		post?: never;
@@ -4745,7 +4745,7 @@ export interface components {
 			currency: components["schemas"]["CurrencyOption"] | null;
 			/** @description Every host the caller can see, with eligibility. */
 			hosts: components["schemas"]["HostOption"][];
-			/** @description The passwords the game cannot start without. */
+			/** @description The passwords the game says something about, and its token when it takes one. */
 			passwords: components["schemas"]["PasswordOption"][];
 			ports: components["schemas"]["PortPreview"] | null;
 			/** @description Settings the definition uses. */
@@ -4772,6 +4772,8 @@ export interface components {
 			eula_accepted?: boolean;
 			/** @description The game it runs; it must support the host's operating system. */
 			game_id: string;
+			/** @description Token of the company behind the game, write-only; only for a game that takes one. */
+			game_token?: string | null;
 			/** @description The host it goes on. */
 			host_id: string;
 			/** @description Hide it from lists of users without a grant on it. */
@@ -6252,6 +6254,8 @@ export interface components {
 				favorite: boolean;
 				/** @description The game it runs. */
 				game_id: string;
+				/** @description Whether a token of the company behind the game is set. */
+				game_token_set: boolean;
 				/**
 				 * @description The passwords Gameweaver made up, which can be shown again: `password`,
 				 *     `admin_password` or `rcon_password`. Filled in by the answers about one server; empty in
@@ -6280,7 +6284,7 @@ export interface components {
 				 */
 				memory_min_mb: number | null;
 				/**
-				 * @description What the game needs to start and the server lacks: a kind of password, `max_players`,
+				 * @description What the game needs to start and the server lacks: a kind of secret, `max_players`,
 				 *     `memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in
 				 *     lists.
 				 */
@@ -6305,6 +6309,11 @@ export interface components {
 				state_reason: string | null;
 				/** @description Last change of its settings or desired state. */
 				updated_at: string;
+				/**
+				 * @description What the game says about its passwords, token and limits. Holds `game_token` when the game
+				 *     takes one. Filled in by the answers about one server; empty in lists.
+				 */
+				value_help: components["schemas"]["ValueHelp"][];
 				/**
 				 * Format: int64
 				 * @description Version for `If-Match`; also the `ETag` of the server.
@@ -6861,12 +6870,18 @@ export interface components {
 			/** @description Pass as `cursor` to get the next, older page; null on the last page. */
 			next_cursor: string | null;
 		};
-		/** @description A password the game cannot start without. */
+		/** @description A password the game says something about, or its token. */
 		PasswordOption: {
 			/** @description The server gets a random one unless the creator sets one. */
 			generated: boolean;
-			/** @description `password`, `admin_password` or `rcon_password`. */
+			/** @description What it is for and where to get it. */
+			help: string | null;
+			/** @description `password`, `admin_password`, `rcon_password` or `game_token`. */
 			kind: string;
+			/** @description The game cannot start without it. */
+			required: boolean;
+			/** @description The official page about it, an `https` address. */
+			url: string | null;
 		};
 		/** @description Fields to change; at least one. */
 		PatchFile: {
@@ -7989,7 +8004,7 @@ export interface components {
 			generate?: boolean;
 			/**
 			 * @description The password, 1 to 128 characters without control characters and not starting with
-			 *     `-` or `@`; null clears it.
+			 *     `-` or `@`, or the token, up to 1024 bytes without spaces; null clears it.
 			 */
 			value?: string | null;
 		};
@@ -8140,6 +8155,8 @@ export interface components {
 			favorite: boolean;
 			/** @description The game it runs. */
 			game_id: string;
+			/** @description Whether a token of the company behind the game is set. */
+			game_token_set: boolean;
 			/**
 			 * @description The passwords Gameweaver made up, which can be shown again: `password`,
 			 *     `admin_password` or `rcon_password`. Filled in by the answers about one server; empty in
@@ -8168,7 +8185,7 @@ export interface components {
 			 */
 			memory_min_mb: number | null;
 			/**
-			 * @description What the game needs to start and the server lacks: a kind of password, `max_players`,
+			 * @description What the game needs to start and the server lacks: a kind of secret, `max_players`,
 			 *     `memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in
 			 *     lists.
 			 */
@@ -8193,6 +8210,11 @@ export interface components {
 			state_reason: string | null;
 			/** @description Last change of its settings or desired state. */
 			updated_at: string;
+			/**
+			 * @description What the game says about its passwords, token and limits. Holds `game_token` when the game
+			 *     takes one. Filled in by the answers about one server; empty in lists.
+			 */
+			value_help: components["schemas"]["ValueHelp"][];
 			/**
 			 * Format: int64
 			 * @description Version for `If-Match`; also the `ETag` of the server.
@@ -8950,6 +8972,20 @@ export interface components {
 			stages: components["schemas"]["StageResult"][];
 			/** @description The saved settings' status after the check. */
 			status: components["schemas"]["SmtpStatus"];
+		};
+		/** @description What the game says about one value of a server. */
+		ValueHelp: {
+			/** @description What it is for and where to get it. */
+			help: string | null;
+			/**
+			 * @description `password`, `admin_password`, `rcon_password`, `game_token`, `max_players`,
+			 *     `memory_min_mb` or `memory_max_mb`.
+			 */
+			name: string;
+			/** @description The game does not start without it. */
+			required: boolean;
+			/** @description The official page about it, an `https` address. */
+			url: string | null;
 		};
 		/** @description What to fetch and which parts of the answer to use. */
 		VersionCheckConfig: {
@@ -20956,7 +20992,7 @@ export interface operations {
 			path: {
 				/** @description Server id */
 				id: string;
-				/** @description `password`, `admin_password` or `rcon_password` */
+				/** @description `password`, `admin_password`, `rcon_password` or `game_token` */
 				kind: string;
 			};
 			cookie?: never;
@@ -21019,7 +21055,7 @@ export interface operations {
 			path: {
 				/** @description Server id */
 				id: string;
-				/** @description `password`, `admin_password` or `rcon_password` */
+				/** @description `password`, `admin_password`, `rcon_password` or `game_token` */
 				kind: string;
 			};
 			cookie?: never;

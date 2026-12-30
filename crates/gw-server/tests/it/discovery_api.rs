@@ -134,6 +134,7 @@ async fn insert_server(db: &Db, id: &str, host: &str, owner: &str) {
         password_secret_id: None,
         admin_password_secret_id: None,
         rcon_password_secret_id: None,
+        game_token_secret_id: None,
         is_private: false,
         eula_accepted_by: None,
         eula_accepted_at: None,

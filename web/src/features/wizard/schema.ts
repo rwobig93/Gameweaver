@@ -4,6 +4,7 @@ import type { PasswordName, PasswordOption, PortRole, SettingOption } from "./ap
 /** Limits the server enforces; the wizard mirrors them so errors show before the request. */
 export const NAME_MAX = 64;
 export const PASSWORD_MAX = 128;
+const TOKEN_MAX = 1024;
 export const MIN_PORT = 1024;
 export const MAX_PORT = 65535;
 
@@ -38,9 +39,13 @@ export interface WizardValues {
 	password: string;
 	adminPassword: string;
 	rconPassword: string;
+	gameToken: string;
 }
 
-export type PersistedValues = Omit<WizardValues, "password" | "adminPassword" | "rconPassword">;
+/** The fields that are never stored in the browser. */
+export type PasswordKey = "password" | "adminPassword" | "rconPassword" | "gameToken";
+
+export type PersistedValues = Omit<WizardValues, PasswordKey>;
 
 export const EMPTY_VALUES: WizardValues = {
 	gameId: "",
@@ -57,12 +62,13 @@ export const EMPTY_VALUES: WizardValues = {
 	password: "",
 	adminPassword: "",
 	rconPassword: "",
+	gameToken: "",
 };
 
 /** What a step needs besides the values: the server's description of the game and host. */
 export interface StepContext {
 	settings: readonly SettingOption[];
-	/** Passwords the game cannot start without. */
+	/** Passwords the game says something about, and its token when it takes one. */
 	passwords: readonly PasswordOption[];
 	/** Roles the chosen host would allocate; manual ports are asked for these. */
 	portRoles: readonly PortRole[];
@@ -71,11 +77,12 @@ export interface StepContext {
 	eligibleHosts: ReadonlySet<string>;
 }
 
-const passwordRule = z
+const secretRule = z
 	.string()
-	.max(PASSWORD_MAX, `At most ${PASSWORD_MAX} characters`)
 	.refine((value) => !CONTROL.test(value), "Must not contain control characters")
 	.refine((value) => !/^[-@]/.test(value), "Must not start with - or @");
+const passwordRule = secretRule.max(PASSWORD_MAX, `At most ${PASSWORD_MAX} characters`);
+const tokenRule = secretRule.max(TOKEN_MAX, `At most ${TOKEN_MAX} characters`).refine((value) => !/\s/.test(value), "Must not contain spaces");
 
 /** Zod schema of the issues of one step; paths name the `WizardValues` field. */
 export function stepSchema(step: StepId, context: StepContext): z.ZodType<WizardValues> {
@@ -122,12 +129,12 @@ export function stepSchema(step: StepId, context: StepContext): z.ZodType<Wizard
 				}
 				for (const needed of context.passwords) {
 					const field = passwordKey(needed.kind);
-					if (!needed.generated && !values[field]) {
+					if (needed.required && !needed.generated && !values[field]) {
 						ctx.addIssue({ code: "custom", path: [field], message: "The game does not start without it" });
 					}
 				}
-				for (const field of ["password", "adminPassword", "rconPassword"] as const) {
-					const parsed = passwordRule.safeParse(values[field]);
+				for (const field of ["password", "adminPassword", "rconPassword", "gameToken"] as const) {
+					const parsed = (field === "gameToken" ? tokenRule : passwordRule).safeParse(values[field]);
 					if (values[field] && !parsed.success) {
 						ctx.addIssue({ code: "custom", path: [field], message: parsed.error.issues[0]?.message ?? "Not allowed" });
 					}
@@ -167,7 +174,7 @@ export function settingKey(name: SettingOption["name"]): "maxPlayers" | "memoryM
 }
 
 /** The values field that holds a password. */
-export function passwordKey(name: PasswordName): "password" | "adminPassword" | "rconPassword" {
+export function passwordKey(name: PasswordName): PasswordKey {
 	switch (name) {
 		case "password":
 			return "password";
@@ -175,6 +182,8 @@ export function passwordKey(name: PasswordName): "password" | "adminPassword" | 
 			return "adminPassword";
 		case "rcon_password":
 			return "rconPassword";
+		case "game_token":
+			return "gameToken";
 	}
 }
 

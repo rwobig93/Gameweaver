@@ -13,8 +13,8 @@ export type ActivityList = Schemas["ListPage_ActivityView"];
 export type Grant = Schemas["GrantView"];
 export type Game = Schemas["GameView"];
 export type PortRole = keyof Schemas["PortsView"];
-/** The passwords of a server, as the API names them. */
-export type SecretKind = "password" | "admin_password" | "rcon_password";
+/** The passwords and the token of a server, as the API names them. */
+export type SecretKind = "password" | "admin_password" | "rcon_password" | "game_token";
 export type PortReport = Schemas["PortReport"];
 export type Reachability = Schemas["Reachability"];
 export type Backup = Schemas["BackupView"];

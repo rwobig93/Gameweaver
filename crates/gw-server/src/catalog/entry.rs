@@ -7,7 +7,9 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use gw_gamedef::{ConfigItem, ContentType, Definition, Interpreter, ItemId, Os, formats};
+use gw_gamedef::{
+    ConfigItem, ContentType, Definition, Interpreter, ItemId, Os, Placeholder, formats,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -97,9 +99,12 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
-    // Values the game cannot start without.
+    // What the game needs of the values of a server, and a token of its company.
     Feature {
-        used: |entry| entry.parsed().is_some_and(|d| !d.values.is_empty()),
+        used: |entry| {
+            let definition = entry.parsed();
+            definition.is_some_and(|d| !d.values.is_empty() || d.uses(Placeholder::GameToken))
+        },
         server: "0.3.0",
         woven: "0.3.0",
     },
@@ -671,6 +676,16 @@ impl Entry {
                     "definition: values.{value}: no config item, argument or environment variable \
                      uses it"
                 ));
+            }
+            let token = definition.values.get(&Placeholder::GameToken);
+            if definition.uses(Placeholder::GameToken)
+                && !token.is_some_and(|spec| spec.help.is_some() && spec.url.is_some())
+            {
+                problems.push(
+                    "definition: values.game_token: say with `help` and `url` where to get the \
+                     token"
+                        .to_owned(),
+                );
             }
             self.changes.check(definition, &mut problems);
         }

@@ -36,7 +36,7 @@ export class DraftStore {
 	}
 
 	public save(step: StepId, values: WizardValues): void {
-		const { password: _password, adminPassword: _admin, rconPassword: _rcon, ...rest } = values;
+		const { password: _password, adminPassword: _admin, rconPassword: _rcon, gameToken: _token, ...rest } = values;
 		try {
 			this.#storage?.setItem(this.#key, JSON.stringify({ step, values: rest }));
 		} catch {

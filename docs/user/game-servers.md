@@ -72,6 +72,12 @@ Some games are open to everybody, or do not finish their first start, without a 
 
 This can happen to an existing server after an update of the game's profile. The server keeps running, and Gameweaver never sets a password by itself
 
+## Enter a game token
+
+Some games need a token from the company that makes them, for example to show your server in the server list. For such a game, the wizard and the **Config** tab have the field **Game token** with a link to the page where you get one
+
+Gameweaver stores the token encrypted and never shows it again. If a token expires, enter a new one and restart the server
+
 ## Ports and firewall
 
 On the **Overview** tab, under **Ports**:
@@ -158,7 +164,7 @@ Buttons you may not use are hidden. Each action needs a permission on the server
 
 ## API
 
-Send `POST /api/v1/servers` with `name`, `host_id`, `game_id` and optionally `shared_profile_id`, `is_private`, `eula_accepted`, `max_players`, `memory_min_mb`, `memory_max_mb`, `password`, `admin_password` and `rcon_password`. Add an `Idempotency-Key` header to make a retry safe: a repeat within 10 minutes creates nothing new. `GET /api/v1/servers/create-options?game_id=<id>&host_id=<id>` (and `shared_profile_id`) shows where a game can be created and why not
+Send `POST /api/v1/servers` with `name`, `host_id`, `game_id` and optionally `shared_profile_id`, `is_private`, `eula_accepted`, `max_players`, `memory_min_mb`, `memory_max_mb`, `password`, `admin_password`, `rcon_password` and `game_token`. Add an `Idempotency-Key` header to make a retry safe: a repeat within 10 minutes creates nothing new. `GET /api/v1/servers/create-options?game_id=<id>&host_id=<id>` (and `shared_profile_id`) shows where a game can be created and why not
 
 Actions answer `202` with an `activity_id`. See [activity](activity.md)
 

@@ -217,7 +217,10 @@ async fn a_password_that_is_not_generated_can_be_set_after_the_creation() {
         let (_, options) = send(&world, Who::Owner, Method::GET, &path, None).await;
         assert_eq!(
             options["passwords"],
-            json!([{ "kind": "admin_password", "generated": false }])
+            json!([{
+                "kind": "admin_password", "required": true, "generated": false,
+                "help": null, "url": null,
+            }])
         );
 
         let server = create(&world, "Later", None).await;
@@ -266,6 +269,74 @@ async fn a_host_that_cannot_take_a_setting_out_gets_no_empty_one() {
         change(&world, &server, "admin_password", json!({ "value": null })).await;
         let (status, body) = act(&world, &server, "restart").await;
         assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_only_for_a_game_that_takes_one_and_is_never_shown() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let server = world.entities.server_own.clone();
+        let path = format!("{SERVERS}/{server}");
+        let token = format!("tk^{}", uuid::Uuid::new_v4().simple());
+        let set = || json!({ "value": token });
+
+        // A game without a token: nothing to fill in and nothing to store.
+        let (status, refused) = change(&world, &server, "game_token", set()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(refused.to_string().contains("takes no token"), "{refused}");
+        assert!(!refused.to_string().contains(&token));
+        let (_, read) = send(&world, Who::Owner, Method::GET, &path, None).await;
+        assert_eq!(read["value_help"], json!([]));
+
+        let mut definition = default_definition();
+        definition["launch"][0]["args"] = json!(["-token={{gw.game_token}}"]);
+        let page = "https://example.com/tokens";
+        let told = json!({ "required": true, "help": "Create one per server", "url": page });
+        definition["values"] = json!({ "game_token": told });
+        set_definition(&world, &definition).await;
+        let options = format!("{SERVERS}/create-options?game_id={GAME}");
+        let (_, options) = send(&world, Who::Owner, Method::GET, &options, None).await;
+        assert_eq!(options["passwords"][0]["kind"], "game_token");
+        assert_eq!(options["passwords"][0]["url"], page);
+        let (_, read) = send(&world, Who::Owner, Method::GET, &path, None).await;
+        assert_eq!(read["missing_values"], json!(["game_token"]));
+        assert_eq!(read["value_help"][0]["help"], "Create one per server");
+        let (_, refused) = act(&world, &server, "start").await;
+        assert_eq!(refused["code"], "value_required");
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.contains("a game token") && !message.contains("generated"));
+
+        // Only the company behind the game can make one.
+        let generate = json!({ "value": null, "generate": true });
+        let (status, _) = change(&world, &server, "game_token", generate).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        for bad in ["a b", "a\n", "-a", ""] {
+            let (status, _) = change(&world, &server, "game_token", json!({ "value": bad })).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}");
+        }
+        let (status, body) = change(&world, &server, "game_token", set()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        let (_, read) = send(&world, Who::Owner, Method::GET, &path, None).await;
+        assert_eq!(read["game_token_set"], true);
+        assert_eq!(read["generated_passwords"], json!([]));
+        assert!(!read.to_string().contains(&token));
+        let (status, refused) = reveal(&world, Who::Owner, &server, "game_token").await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(!refused.to_string().contains(&token));
+        assert_eq!(act(&world, &server, "start").await.0, StatusCode::ACCEPTED);
+        assert!(!format!("{:?}", world.app.audit.events()).contains(&token));
+
+        // A new server takes it with the creation.
+        let mut body = json!({
+            "name": "With token", "host_id": world.entities.host_own, "game_id": GAME,
+        });
+        body["game_token"] = json!(token);
+        let (status, made) = send(&world, Who::Owner, Method::POST, SERVERS, Some(body)).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{made}");
+        assert_eq!(made["server"]["game_token_set"], true);
         world.app.state.shutdown.cancel();
     })
     .await;

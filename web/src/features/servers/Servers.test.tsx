@@ -71,6 +71,7 @@ function server(over: Partial<Server> = {}): Server {
 		password_set: true,
 		admin_password_set: false,
 		rcon_password_set: false,
+		game_token_set: false,
 		is_private: false,
 		eula_accepted_at: null,
 		eula_accepted_by: null,
@@ -80,6 +81,7 @@ function server(over: Partial<Server> = {}): Server {
 		deleting: false,
 		generated_passwords: [],
 		missing_values: [],
+		value_help: [],
 		degraded_steps: [],
 		favorite: false,
 		version: 3,
@@ -336,6 +338,25 @@ describe("ServerDetailPage", () => {
 		expect(reveal).toHaveBeenCalledWith("s1", "admin_password");
 		await user.click(screen.getByRole("button", { name: "Hide" }));
 		expect(screen.queryByText(value)).not.toBeInTheDocument();
+	});
+
+	it("asks for a token only when the game takes one, with the official page", async () => {
+		stub(server());
+		const { unmount } = await renderWithApp(page("config"));
+		expect(await screen.findByLabelText("Admin password")).toBeInTheDocument();
+		expect(screen.queryByLabelText("Game token")).not.toBeInTheDocument();
+		unmount();
+		stub(
+			server({
+				missing_values: ["game_token"],
+				value_help: [{ name: "game_token", required: true, help: "Create one per server", url: "https://example.com/tokens" }],
+			}),
+		);
+		await renderWithApp(page("config"));
+		expect(await screen.findByLabelText("Game token")).toBeInTheDocument();
+		expect(screen.getByText(/Create one per server/)).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /example.com/ })).toHaveAttribute("href", "https://example.com/tokens");
+		expect(screen.queryByRole("button", { name: "Generate and save" })).not.toBeInTheDocument();
 	});
 
 	it("says which value the game needs and generates a password only when asked", async () => {

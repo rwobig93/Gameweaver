@@ -20,6 +20,7 @@ use axum::response::{IntoResponse, Response};
 use gw_db::repo::game_servers::{
     GameServerQuery, GameServerRepo, GameServerRow, GameServerSort, SqlGameServerRepo,
 };
+use gw_gamedef::{Placeholder, ValueSpec};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -213,14 +214,19 @@ pub struct ServerView {
     admin_password_set: bool,
     /// Whether an RCON password is set.
     rcon_password_set: bool,
+    /// Whether a token of the company behind the game is set.
+    game_token_set: bool,
     /// The passwords Gameweaver made up, which can be shown again: `password`,
     /// `admin_password` or `rcon_password`. Filled in by the answers about one server; empty in
     /// lists.
     generated_passwords: Vec<&'static str>,
-    /// What the game needs to start and the server lacks: a kind of password, `max_players`,
+    /// What the game needs to start and the server lacks: a kind of secret, `max_players`,
     /// `memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in
     /// lists.
     missing_values: Vec<&'static str>,
+    /// What the game says about its passwords, token and limits. Holds `game_token` when the game
+    /// takes one. Filled in by the answers about one server; empty in lists.
+    value_help: Vec<ValueHelp>,
     /// Launch steps that are down while the primary step runs, in start order. Filled in by
     /// the answers about one server; empty in lists.
     degraded_steps: Vec<String>,
@@ -253,6 +259,33 @@ pub struct ServerView {
     updated_at: String,
 }
 
+/// What the game says about one value of a server.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ValueHelp {
+    /// `password`, `admin_password`, `rcon_password`, `game_token`, `max_players`,
+    /// `memory_min_mb` or `memory_max_mb`.
+    name: &'static str,
+    /// The game does not start without it.
+    required: bool,
+    /// What it is for and where to get it.
+    #[schema(required = true)]
+    help: Option<String>,
+    /// The official page about it, an `https` address.
+    #[schema(required = true)]
+    url: Option<String>,
+}
+
+impl ValueHelp {
+    pub(super) fn new((value, spec): (Placeholder, ValueSpec)) -> Self {
+        Self {
+            name: field_of(value),
+            required: spec.required,
+            help: spec.help,
+            url: spec.url,
+        }
+    }
+}
+
 impl ServerView {
     fn new(row: GameServerRow, favorite: bool) -> Self {
         Self {
@@ -265,9 +298,11 @@ impl ServerView {
             password_set: row.password_secret_id.is_some(),
             admin_password_set: row.admin_password_secret_id.is_some(),
             rcon_password_set: row.rcon_password_secret_id.is_some(),
+            game_token_set: row.game_token_secret_id.is_some(),
             deleting: row.delete_requested_at.is_some(),
             generated_passwords: Vec::new(),
             missing_values: Vec::new(),
+            value_help: Vec::new(),
             degraded_steps: Vec::new(),
             favorite,
             id: row.id,
@@ -317,11 +352,12 @@ pub(super) async fn with_etag(
         .await
         .map_err(ApiError::internal)?;
     let servers = state.servers()?;
-    let missing = servers.missing_values(&row).await?;
+    let needs = servers.value_needs(&row).await?;
     let generated = servers.generated_passwords(&row).await?;
     let mut view = ServerView::new(row, favorite);
     view.degraded_steps = degraded;
-    view.missing_values = missing.into_iter().map(field_of).collect();
+    view.missing_values = needs.missing.into_iter().map(field_of).collect();
+    view.value_help = needs.told.into_iter().map(ValueHelp::new).collect();
     view.generated_passwords = generated.into_iter().map(PasswordKind::as_str).collect();
     let mut response = (status, Json(view)).into_response();
     response.headers_mut().insert(ETAG, etag(version));
@@ -475,6 +511,10 @@ struct CreateServer {
     #[serde(default)]
     #[schema(value_type = Option<String>)]
     rcon_password: Option<SecretString>,
+    /// Token of the company behind the game, write-only; only for a game that takes one.
+    #[serde(default)]
+    #[schema(value_type = Option<String>)]
+    game_token: Option<SecretString>,
 }
 
 /// A queued create.
@@ -548,6 +588,7 @@ async fn create(
         (PasswordKind::Password, body.password),
         (PasswordKind::AdminPassword, body.admin_password),
         (PasswordKind::RconPassword, body.rcon_password),
+        (PasswordKind::GameToken, body.game_token),
     ]
     .into_iter()
     .filter_map(|(kind, value)| value.map(|v| (kind, v)))
@@ -999,7 +1040,7 @@ async fn kill(
 #[serde(deny_unknown_fields)]
 struct SecretBody {
     /// The password, 1 to 128 characters without control characters and not starting with
-    /// `-` or `@`; null clears it.
+    /// `-` or `@`, or the token, up to 1024 bytes without spaces; null clears it.
     #[schema(value_type = Option<String>)]
     value: Option<SecretString>,
     /// Make a random password up instead; `value` stays out.
@@ -1007,9 +1048,9 @@ struct SecretBody {
     generate: bool,
 }
 
-/// Set, generate or clear a password of the server: `password`, `admin_password` or
-/// `rcon_password`. The value is sealed. 400 when the game needs a password that would be
-/// cleared. Needs `server.edit`.
+/// Set, generate or clear a secret of the server: `password`, `admin_password`,
+/// `rcon_password` or `game_token`, which cannot be generated. The value is sealed. 400 when the
+/// game needs a secret that would be cleared. Needs `server.edit`.
 #[utoipa::path(
     put,
     path = "/api/v1/servers/{id}/secrets/{kind}",
@@ -1018,7 +1059,7 @@ struct SecretBody {
     security(("session_cookie" = [])),
     params(
         ("id" = String, Path, description = "Server id"),
-        ("kind" = String, Path, description = "`password`, `admin_password` or `rcon_password`"),
+        ("kind" = String, Path, description = "`password`, `admin_password`, `rcon_password` or `game_token`"),
     ),
     request_body = SecretBody,
     responses(
@@ -1074,7 +1115,7 @@ struct RevealedSecret {
     security(("session_cookie" = [])),
     params(
         ("id" = String, Path, description = "Server id"),
-        ("kind" = String, Path, description = "`password`, `admin_password` or `rcon_password`"),
+        ("kind" = String, Path, description = "`password`, `admin_password`, `rcon_password` or `game_token`"),
     ),
     responses(
         (status = 200, description = "The password", body = RevealedSecret),
@@ -1107,7 +1148,9 @@ async fn reveal_secret(
 
 fn password_kind(text: &str) -> Result<PasswordKind, ApiError> {
     PasswordKind::parse(text).ok_or_else(|| {
-        ApiError::not_found("no such password; use password, admin_password or rcon_password")
+        ApiError::not_found(
+            "no such secret; use password, admin_password, rcon_password or game_token",
+        )
     })
 }
 

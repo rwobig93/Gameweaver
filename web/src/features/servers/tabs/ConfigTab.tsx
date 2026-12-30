@@ -14,14 +14,25 @@ import { useFailureToast } from "../notify";
 import { type ServerAccess, VERBS } from "../permissions";
 import classes from "../Servers.module.css";
 import type { ServerDraft } from "../useServerDraft";
+import { ValueNote } from "../ValueNote";
 
 const SECRETS: ReadonlyArray<{ kind: SecretKind; label: string; flag: (server: Server) => boolean }> = [
 	{ kind: "password", label: "Join password", flag: (server) => server.password_set },
 	{ kind: "admin_password", label: "Admin password", flag: (server) => server.admin_password_set },
 	{ kind: "rcon_password", label: "RCON password", flag: (server) => server.rcon_password_set },
+	{ kind: "game_token", label: "Game token", flag: (server) => server.game_token_set },
 ];
 
-function hintOf(isSet: boolean, generated: boolean, needed: boolean): string {
+/** The token field is there only for a game that takes one, or while an old one is left. */
+function secretsOf(server: Server) {
+	const takesToken = server.game_token_set || server.value_help.some((value) => value.name === "game_token");
+	return SECRETS.filter((secret) => secret.kind !== "game_token" || takesToken);
+}
+
+function hintOf(isSet: boolean, generated: boolean, needed: boolean, token: boolean): string {
+	if (needed && token) {
+		return "The game does not start without it.";
+	}
 	if (needed) {
 		return "The game does not start without it. Enter one or have it generated.";
 	}
@@ -41,6 +52,8 @@ function PasswordRow({ server, kind, label, isSet, access }: { server: Server; k
 	const name = label.toLowerCase();
 	const generated = server.generated_passwords.includes(kind);
 	const needed = server.missing_values.includes(kind);
+	const token = kind === "game_token";
+	const note = server.value_help.find((value) => value.name === kind);
 	const changed = (title: string) => {
 		setValue("");
 		setShown(null);
@@ -69,13 +82,14 @@ function PasswordRow({ server, kind, label, isSet, access }: { server: Server; k
 	});
 	return (
 		<Stack gap="sm">
-			<SecretField label={label} hint={hintOf(isSet, generated, needed)} value={value} onValueChange={setValue} />
+			<SecretField label={label} hint={hintOf(isSet, generated, needed, token)} value={value} onValueChange={setValue} />
+			{note ? <ValueNote help={note.help} url={note.url} /> : null}
 			{shown !== null && generated ? <CodeBlock code={shown} label={`Generated ${name}`} /> : null}
 			<Stack direction="row" gap="sm">
 				<Button intent="neutral" pending={save.isPending} disabled={value === ""} onClick={() => save.mutate(value)}>
 					Save {name}
 				</Button>
-				{needed ? (
+				{needed && !token ? (
 					<Button intent="neutral" pending={generate.isPending} onClick={() => generate.mutate()}>
 						Generate and save
 					</Button>
@@ -159,7 +173,7 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 			<Section title="Passwords">
 				{access.can(VERBS.edit) ? (
 					<div className={classes.fields}>
-						{SECRETS.map((secret) => (
+						{secretsOf(server).map((secret) => (
 							<PasswordRow
 								key={secret.kind}
 								server={server}

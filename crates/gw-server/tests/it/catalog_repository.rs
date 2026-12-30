@@ -519,6 +519,26 @@ fn needed_values_are_checked_and_need_a_newer_woven() {
 }
 
 #[test]
+fn a_game_token_needs_a_page_to_get_it_and_a_newer_woven() {
+    let catalog = |values: serde_json::Value| {
+        Catalog::with(|e| {
+            e["definition"]["values"] = values;
+            e["definition"]["launch"][0]["args"] = json!(["-token={{gw.game_token}}"]);
+        })
+    };
+    let told = json!({ "help": "Create one per server", "url": "https://example.com/tokens" });
+    let entry = catalog(json!({ "game_token": told }));
+    assert_eq!(entry.findings(), Vec::<String>::new());
+    assert_eq!(
+        lowest_versions(&entry),
+        ("0.3.0".to_owned(), "0.3.0".to_owned())
+    );
+    for silent in [json!({}), json!({ "game_token": { "required": true } })] {
+        assert_finding(&catalog(silent).findings(), ENTRY, "values.game_token");
+    }
+}
+
+#[test]
 fn an_option_left_out_while_empty_needs_a_newer_woven() {
     let catalog = |argument: &str| {
         Catalog::with(|e| {

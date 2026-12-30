@@ -15,7 +15,7 @@ use std::net::IpAddr;
 
 use axum::http::StatusCode;
 use gw_db::repo::game_servers::{DESIRED_RUNNING, GameServerRepo, GameServerRow, SecretColumn};
-use gw_gamedef::{Definition, Placeholder};
+use gw_gamedef::{Definition, Placeholder, ValueSpec};
 use secrecy::SecretString;
 
 use super::config::ConfigBuilder;
@@ -44,6 +44,7 @@ const fn label_of(value: Placeholder) -> &'static str {
         Placeholder::Password => "a join password",
         Placeholder::AdminPassword => "an admin password",
         Placeholder::RconPassword => "an RCON password",
+        Placeholder::GameToken => "a game token",
         Placeholder::MaxPlayers => "a player limit",
         Placeholder::MemoryMin => "a minimum memory",
         Placeholder::MemoryMax => "a maximum memory",
@@ -53,7 +54,12 @@ const fn label_of(value: Placeholder) -> &'static str {
 
 impl PasswordKind {
     /// Every kind.
-    pub const ALL: [Self; 3] = [Self::Password, Self::AdminPassword, Self::RconPassword];
+    pub const ALL: [Self; 4] = [
+        Self::Password,
+        Self::AdminPassword,
+        Self::RconPassword,
+        Self::GameToken,
+    ];
 
     /// The placeholder the password fills.
     pub const fn placeholder(self) -> Placeholder {
@@ -61,6 +67,7 @@ impl PasswordKind {
             Self::Password => Placeholder::Password,
             Self::AdminPassword => Placeholder::AdminPassword,
             Self::RconPassword => Placeholder::RconPassword,
+            Self::GameToken => Placeholder::GameToken,
         }
     }
 
@@ -70,6 +77,7 @@ impl PasswordKind {
             SecretColumn::Password => Self::Password,
             SecretColumn::AdminPassword => Self::AdminPassword,
             SecretColumn::RconPassword => Self::RconPassword,
+            SecretColumn::GameToken => Self::GameToken,
         }
     }
 }
@@ -94,6 +102,26 @@ pub fn missing(row: &GameServerRow, definition: &Definition) -> Vec<Placeholder>
         .collect()
 }
 
+/// What a game needs of the values of one server.
+#[derive(Debug, Default)]
+pub struct ValueNeeds {
+    /// The values the server lacks.
+    pub missing: Vec<Placeholder>,
+    /// The values the definition has something to say about, and the token when the game takes
+    /// one.
+    pub told: Vec<(Placeholder, ValueSpec)>,
+}
+
+/// See [`ValueNeeds::told`].
+pub fn told(definition: &Definition) -> Vec<(Placeholder, ValueSpec)> {
+    let mut values = definition.values.clone();
+    values.entry(Placeholder::GameToken).or_default();
+    values
+        .into_iter()
+        .filter(|(value, _)| definition.uses(*value))
+        .collect()
+}
+
 /// Whether the game does not start without the password `kind`.
 pub(super) fn needs(definition: &Definition, kind: PasswordKind) -> bool {
     definition
@@ -103,7 +131,7 @@ pub(super) fn needs(definition: &Definition, kind: PasswordKind) -> bool {
 
 fn refusal(missing: &[Placeholder]) -> ApiError {
     let names: Vec<&str> = missing.iter().copied().map(label_of).collect();
-    let generate = if missing.iter().any(|value| value.is_secret()) {
+    let generate = if missing.iter().any(|value| value.is_password()) {
         " or have a password generated there"
     } else {
         ""
@@ -119,12 +147,18 @@ fn refusal(missing: &[Placeholder]) -> ApiError {
 }
 
 impl ServerService {
-    /// The values the game of `row` needs and `row` lacks. A game without a default profile
-    /// needs none.
-    pub async fn missing_values(&self, row: &GameServerRow) -> Result<Vec<Placeholder>, ApiError> {
+    /// What the game of `row` needs of its values. A game without a default profile needs
+    /// nothing.
+    pub async fn value_needs(&self, row: &GameServerRow) -> Result<ValueNeeds, ApiError> {
         match self.effective_config(row).await {
-            Ok(effective) => Ok(missing(row, &effective.resolved.to_definition())),
-            Err(ApiError::Coded { .. }) => Ok(Vec::new()),
+            Ok(effective) => {
+                let definition = effective.resolved.to_definition();
+                Ok(ValueNeeds {
+                    missing: missing(row, &definition),
+                    told: told(&definition),
+                })
+            }
+            Err(ApiError::Coded { .. }) => Ok(ValueNeeds::default()),
             Err(error) => Err(error),
         }
     }
@@ -144,7 +178,7 @@ impl ServerService {
         if !starts {
             return Ok(());
         }
-        let missing = self.missing_values(row).await?;
+        let missing = self.value_needs(row).await?.missing;
         if missing.is_empty() {
             Ok(())
         } else {

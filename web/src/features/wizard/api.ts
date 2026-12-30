@@ -12,7 +12,7 @@ export type HostOption = components["schemas"]["HostOption"];
 export type PortOption = Omit<components["schemas"]["PortOption"], "role"> & { role: PortRole };
 export type PortPreviewData = Omit<components["schemas"]["PortPreview"], "ports"> & { ports: PortOption[] };
 export type SettingOption = Omit<components["schemas"]["SettingOption"], "name"> & { name: SettingName };
-export type PasswordName = "password" | "admin_password" | "rcon_password";
+export type PasswordName = "password" | "admin_password" | "rcon_password" | "game_token";
 export type PasswordOption = Omit<components["schemas"]["PasswordOption"], "kind"> & { kind: PasswordName };
 export type CreateOptions = Omit<components["schemas"]["CreateOptions"], "ports" | "settings" | "passwords"> & {
 	ports: PortPreviewData | null;
@@ -22,7 +22,7 @@ export type CreateOptions = Omit<components["schemas"]["CreateOptions"], "ports"
 
 const PORT_ROLES: readonly string[] = ["game", "peer", "query", "rcon"];
 const SETTING_NAMES: readonly string[] = ["max_players", "memory_min_mb", "memory_max_mb"];
-const PASSWORD_NAMES: readonly string[] = ["password", "admin_password", "rcon_password"];
+const PASSWORD_NAMES: readonly string[] = ["password", "admin_password", "rcon_password", "game_token"];
 
 /** Keeps the ports, settings and passwords this UI has a field for; the schema types their names as plain strings. */
 export function narrowOptions(options: components["schemas"]["CreateOptions"]): CreateOptions {

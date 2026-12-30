@@ -160,6 +160,7 @@ fn server(f: &Fixture, name: &str, override_profile: &str) -> GameServerRow {
         password_secret_id: None,
         admin_password_secret_id: None,
         rcon_password_secret_id: None,
+        game_token_secret_id: None,
         is_private: false,
         eula_accepted_by: None,
         eula_accepted_at: None,
@@ -350,7 +351,7 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
         repo.generated_secrets(&alpha.id).await.expect("generated"),
         Vec::<SecretColumn>::new()
     );
-    let sealed = SecretRow {
+    let secret = || SecretRow {
         id: new_id(),
         key_id: "k".into(),
         wrapped_dek: vec![1; 60],
@@ -358,10 +359,11 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
         ciphertext: vec![1; 24],
         aad_hash: vec![1; 32],
     };
-    SqlSecretRepo::new(db.clone())
-        .insert(&sealed)
-        .await
-        .expect("secret");
+    let (sealed, token) = (secret(), secret());
+    for row in [&sealed, &token] {
+        let secrets = SqlSecretRepo::new(db.clone());
+        secrets.insert(row).await.expect("secret");
+    }
     let (write, id) = (repo.clone(), alpha.id.clone());
     tx(&db, move |tx| {
         Box::pin(async move {
@@ -388,6 +390,35 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
     assert_eq!(
         repo.generated_secrets(&alpha.id).await.expect("generated"),
         [SecretColumn::AdminPassword]
+    );
+
+    // A token has no such mark.
+    let (write, id, token) = (repo.clone(), alpha.id.clone(), token.id.clone());
+    tx(&db, move |tx| {
+        Box::pin(async move {
+            write
+                .set_secret_in(tx, &id, SecretColumn::GameToken, Some(&token), true, T1)
+                .await?;
+            write
+                .mark_generated_in(tx, &id, SecretColumn::GameToken)
+                .await
+        })
+    })
+    .await
+    .expect("token");
+    assert!(
+        repo.get(&alpha.id)
+            .await
+            .expect("get")
+            .game_token_secret_id
+            .is_some()
+    );
+    assert_eq!(
+        repo.generated_secrets(&alpha.id)
+            .await
+            .expect("generated")
+            .len(),
+        1
     );
 
     // Lists filter by every column and by favorites.

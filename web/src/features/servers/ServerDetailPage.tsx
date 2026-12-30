@@ -42,6 +42,7 @@ const MISSING_LABEL: Partial<Record<string, string>> = {
 	password: "a join password",
 	admin_password: "an admin password",
 	rcon_password: "an RCON password",
+	game_token: "a game token",
 	max_players: "a player limit",
 	memory_min_mb: "a minimum memory",
 	memory_max_mb: "a maximum memory",

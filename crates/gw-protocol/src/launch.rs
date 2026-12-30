@@ -11,8 +11,9 @@ use crate::command::Sensitive;
 use crate::limits::{self, Validate, ValidationError, ValidationResult};
 
 /// Names a launch value may have: the placeholders of the game definition, except the
-/// install directory, which only Woven knows.
-pub const LAUNCH_VALUE_NAMES: [&str; 12] = [
+/// install directory, which only Woven knows. A Woven before 0.3.0 refuses a set with `game_token`,
+/// so the server leaves it out while it is not set.
+pub const LAUNCH_VALUE_NAMES: [&str; 13] = [
     "server_name",
     "password",
     "admin_password",
@@ -25,6 +26,7 @@ pub const LAUNCH_VALUE_NAMES: [&str; 12] = [
     "memory_min",
     "memory_max",
     "eula_accepted",
+    "game_token",
 ];
 
 /// Most launch step keys a list in a message holds (the game definition's cap).

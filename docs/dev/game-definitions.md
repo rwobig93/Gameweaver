@@ -102,7 +102,7 @@ Templates use `{{gw.<name>}}`:
 | Placeholder | Kind |
 | --- | --- |
 | `server_name` | text |
-| `password`, `admin_password`, `rcon_password` | secret |
+| `password`, `admin_password`, `rcon_password`, `game_token` | secret |
 | `game_port`, `peer_port`, `query_port`, `rcon_port`, `max_players` | number |
 | `install_dir` | absolute host path |
 | `memory_min`, `memory_max` | text (JVM heap such as `1024M`) |
@@ -134,15 +134,37 @@ A template with an unset password renders with empty text. For some games that i
 
 | Field | Meaning |
 | --- | --- |
-| `required` | No start while the value is unset or empty. Allowed for the three passwords, `max_players`, `memory_min` and `memory_max` |
+| `required` | No start while the value is unset or empty. Allowed for the three passwords, `game_token`, `max_players`, `memory_min` and `memory_max` |
 | `generate` | A new server gets a random value unless its creator sets one. Passwords only |
+| `help` | What the value is for and where to get it, up to 500 bytes on one line. Shown next to the field |
+| `url` | The official page about it: `https`, a host name, no user name and no port |
 
 - A value counts only while a template of the effective definition uses it. A profile that replaces the item or argument lifts the requirement. A catalog entry with a value nothing uses is refused
 - A generated password has 24 letters and digits from the random source of the operating system and is sealed like every other one (`servers/required_values.rs`). `game_servers.*_password_generated` remembers which ones were made up. Only those can be shown again, see [Generated passwords](api.md#generated-passwords)
 - Generating happens at the creation only. When a new version of the definition needs a password that an existing server lacks, the server keeps running and nothing is made up: a password nobody knows about would lock out its players or hide who is admin. Start and restart are refused with 409 `value_required` until somebody sets a value or asks for a generated one. An update of a server that should run is refused as well, before it is stopped, because it ends with a start
 - A required password cannot be cleared
 - Woven checks again: `build_launch` fails with `LaunchError::ValueRequired`. It knows the values of config items too, because it gets every value with the start
-- `values` counts for `definition_hash` when there are any. A Woven before 0.3.0 refuses the definition, so an entry with them needs Woven 0.3.0
+- The required values count for `definition_hash`, help texts and addresses do not. A Woven before 0.3.0 refuses the definition, so an entry with them needs Woven 0.3.0
+
+### Tokens of the game's company
+
+Some games start or show up in the server list only with a token that the user gets from the company behind the game. `{{gw.game_token}}` holds it, in arguments and in files:
+
+```json
+"values": {
+  "game_token": {
+    "required": true,
+    "help": "Create a token for each server. It expires after 3 months.",
+    "url": "https://example.com/server-tokens"
+  }
+}
+```
+
+- A server has one token. It is sealed like the passwords (`game_servers.game_token_secret_id`), up to 1024 bytes without spaces, and is never generated and never shown again
+- The forms offer the field only when a template of the effective definition uses the token. For other games the API answers 400
+- A catalog entry that uses the token needs `help` and `url`, and Woven 0.3.0
+- The server sends the launch value `game_token` only while a token is set, because a Woven before 0.3.0 refuses a set with a name it does not know
+- An argument of a process can be read by accounts on the host that may list processes. Prefer a file when the game reads the token from one
 
 ## Settings left out while empty
 
@@ -155,7 +177,7 @@ A template with an unset password renders with empty text. For some games that i
 - An argument needs a launch option for it: `{ "key": "join", "enabled": true, "omit_when_empty": true, "args": ["-password", "{{gw.password}}"] }`. All arguments of the option go together
 - Items work in INI and JSON files only. When the file stays (`load_existing`), the item is taken out of it: an INI key with all its lines, an INI tuple sub-key, or a JSON member. Of an INI key that repeats, only the marked lines go
 - A JSON array element needs an earlier item that sets the whole array. In an array that stays from one apply to the next, the same index would take out another element each time
-- The value must hold a password, `max_players`, `memory_min` or `memory_max`. Everything else is always there
+- The value must hold a password, `game_token`, `max_players`, `memory_min` or `memory_max`. Everything else is always there
 - A limit that is only used in such places may stay unset when a server is created
 - Profiles cannot set the mark. An item whose value a profile changes keeps it
 - The server marks such items with `remove` in `config_apply`, only for a Woven that announces `config_remove`. Other hosts get 409 `woven_too_old` while a value is empty. An entry with the mark needs Woven 0.3.0

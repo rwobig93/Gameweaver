@@ -8,7 +8,7 @@ describe("DraftStore", () => {
 	it("restores the step and values but never a password", () => {
 		const secret = crypto.randomUUID();
 		const store = new DraftStore("u1");
-		store.save("access", { ...EMPTY_VALUES, name: "Alpha", password: secret, adminPassword: secret, rconPassword: secret });
+		store.save("access", { ...EMPTY_VALUES, name: "Alpha", password: secret, adminPassword: secret, rconPassword: secret, gameToken: secret });
 		expect(JSON.stringify({ ...sessionStorage })).not.toContain(secret);
 		const loaded = store.load();
 		expect(loaded?.step).toBe("access");

@@ -54,7 +54,7 @@ fn definition() -> Value {
             "key": "server", "executable": "java",
             "args": [
                 "-jar", "server.jar", "--port", "{{gw.game_port}}",
-                "--admin", "{{gw.admin_password}}"
+                "--admin", "{{gw.admin_password}}", "--token={{gw.game_token}}"
             ]
         }],
         "values": { "admin_password": { "required": true, "generate": true } },
@@ -170,9 +170,11 @@ async fn launch_values_appear_only_on_the_wire_to_the_host() {
     // Built at runtime so no credential-shaped literal sits in the source.
     let join = ["join", "canary", "7f3a"].join("-");
     let rcon = ["rcon", "canary", "7f3c"].join("-");
+    let token = ["game", "canary", "7f3d"].join("-");
 
     with_each_backend(|db, _| {
-        let (capture, join, rcon) = (capture.clone(), join.clone(), rcon.clone());
+        let (capture, join) = (capture.clone(), join.clone());
+        let (rcon, token) = (rcon.clone(), token.clone());
         async move {
             let world = setup(db.clone()).await;
             let (port, _handle) = serve(&world).await;
@@ -251,6 +253,21 @@ async fn launch_values_appear_only_on_the_wire_to_the_host() {
             assert!(status.is_success(), "{body}");
             answers.push(body.to_string());
             let wire = next_launch_set(&mut woven).await;
+            // A Woven that knows no tokens would refuse the set.
+            assert!(
+                !wire.contains("game_token"),
+                "a token that is not set was sent"
+            );
+            let (status, body) = send(
+                &world,
+                Method::PUT,
+                &format!("{path}/secrets/game_token"),
+                Some(json!({ "value": token })),
+            )
+            .await;
+            assert!(status.is_success(), "{body}");
+            answers.push(body.to_string());
+            let wire = next_launch_set(&mut woven).await;
             // The admin password was generated; this answer is the one place that shows it.
             let reveal = format!("{path}/secrets/admin_password/reveal");
             let (status, shown) = send(&world, Method::POST, &reveal, None).await;
@@ -267,6 +284,7 @@ async fn launch_values_appear_only_on_the_wire_to_the_host() {
                 ("password", &join),
                 ("admin_password", &admin),
                 ("rcon_password", &rcon),
+                ("game_token", &token),
             ] {
                 assert!(
                     wire.contains(&format!("{name}={value}")),
@@ -297,7 +315,7 @@ async fn launch_values_appear_only_on_the_wire_to_the_host() {
                 ("browser events", &browser),
                 ("API answers", &api),
             ] {
-                for secret in [&join, &admin, &rcon] {
+                for secret in [&join, &admin, &rcon, &token] {
                     assert!(!text.contains(secret.as_str()), "{place} leaked a value");
                 }
             }

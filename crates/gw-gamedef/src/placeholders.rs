@@ -54,6 +54,8 @@ pub enum Placeholder {
     MemoryMax,
     /// `true` once a user accepted the game's end user license agreement, otherwise `false`.
     EulaAccepted,
+    /// Token a user gets from the company behind the game.
+    GameToken,
 }
 
 /// What kind of value a placeholder holds; decides where it may appear.
@@ -71,7 +73,7 @@ pub enum ValueKind {
 
 impl Placeholder {
     /// Every placeholder.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::ServerName,
         Self::Password,
         Self::AdminPassword,
@@ -85,6 +87,7 @@ impl Placeholder {
         Self::MemoryMin,
         Self::MemoryMax,
         Self::EulaAccepted,
+        Self::GameToken,
     ];
 
     /// The name used in `{{gw.<name>}}`.
@@ -103,6 +106,7 @@ impl Placeholder {
             Self::MemoryMin => "memory_min",
             Self::MemoryMax => "memory_max",
             Self::EulaAccepted => "eula_accepted",
+            Self::GameToken => "game_token",
         }
     }
 
@@ -130,7 +134,9 @@ impl Placeholder {
             Self::ServerName | Self::MemoryMin | Self::MemoryMax | Self::EulaAccepted => {
                 ValueKind::Text
             }
-            Self::Password | Self::AdminPassword | Self::RconPassword => ValueKind::Secret,
+            Self::Password | Self::AdminPassword | Self::RconPassword | Self::GameToken => {
+                ValueKind::Secret
+            }
             Self::GamePort
             | Self::PeerPort
             | Self::QueryPort
@@ -450,6 +456,12 @@ impl PlaceholderValues {
     #[must_use]
     pub fn with_eula_accepted(self, accepted: bool) -> Self {
         self.with(Placeholder::EulaAccepted, accepted.to_string())
+    }
+
+    /// Sets the token of the company behind the game.
+    #[must_use]
+    pub fn with_game_token(self, value: impl Into<String>) -> Self {
+        self.with(Placeholder::GameToken, value.into())
     }
 
     /// The value for `placeholder`, if set.
