@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use futures_util::future::BoxFuture;
 use gw_common::hash::{HashAlgorithm, digest_reader};
@@ -194,6 +195,50 @@ fn archive_skips_hard_links_and_restores_into_a_fresh_server() {
         |d| d.flatten().map(|e| e.file_name()).collect(),
     );
     assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+/// Sets the change time of `path` to `secs` and half a second after the epoch.
+fn set_time(path: &Path, secs: u64) {
+    let time = SystemTime::UNIX_EPOCH + Duration::from_millis(secs * 1000 + 500);
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
+}
+
+fn time(path: &Path) -> SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
+}
+
+#[test]
+fn a_restore_brings_back_which_save_is_the_newest() {
+    let rig = Rig::new();
+    let source_dir = rig.server("source");
+    // The order of the names is not the order of the times.
+    let saves = [("a.zip", 3000), ("b.zip", 1000), ("c.zip", 2000)];
+    for (name, secs) in saves {
+        let path = source_dir.join("world").join(name);
+        write(&path, name.as_bytes());
+        set_time(&path, 1_600_000_000 + secs);
+    }
+    write(&source_dir.join("world/future.zip"), b"future");
+    set_time(&source_dir.join("world/future.zip"), 32_503_680_000);
+    let (source, backup) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut request = rig.request(source, backup, &source_dir);
+    request.include = vec!["world".to_owned()];
+    let report = create::create(&request).unwrap();
+
+    let target_dir = rig.server("fresh");
+    write(&target_dir.join("world/a.zip"), b"now");
+    let extract = extract_request(&rig, source, backup, &report.sha256, &target_dir);
+    let unpacked = restore::extract(&extract).unwrap();
+    let server = Confined::open_root(&target_dir).unwrap();
+    restore::swap(&server, &unpacked.staging, backup, &request.include).unwrap();
+
+    for (name, secs) in saves {
+        let stored = SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000 + secs);
+        assert_eq!(time(&target_dir.join("world").join(name)), stored, "{name}");
+    }
+    let now = SystemTime::now() + Duration::from_secs(2);
+    assert!(time(&target_dir.join("world/future.zip")) < now);
 }
 
 #[test]

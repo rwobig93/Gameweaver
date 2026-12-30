@@ -29,6 +29,7 @@ pub fn check(data: &[u8]) {
             LinkPolicy::Reject
         },
         strip_components: usize::from(selector >> 4 & 3),
+        keep_times: true,
     };
     let tmp = tempfile::tempdir().expect("temp dir");
     let root = tmp.path().join("root");

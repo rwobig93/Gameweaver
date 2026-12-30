@@ -679,6 +679,7 @@ fn place(
                 },
                 links: LinkPolicy::Reject,
                 strip_components: usize::try_from(*strip_components).unwrap_or(usize::MAX),
+                keep_times: false,
             };
             let (_, hashes) = archive::extract_hashed(&mut file, kind, install, &stage, &options)?;
             if install.sub(&stage)?.list_dir("")?.is_empty() {

@@ -101,6 +101,8 @@ pub fn extract(request: &ExtractRequest) -> Result<ExtractReport, BackupError> {
             limits: LIMITS,
             links: LinkPolicy::Reject,
             strip_components: 0,
+            // Some games load the save that changed last.
+            keep_times: true,
         };
         let report = archive::extract(&mut tar, ArchiveKind::Tar, &server, &staging, &options)
             .map_err(|e| {

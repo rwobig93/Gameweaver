@@ -6,6 +6,7 @@
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use gw_common::archive::{
     ArchiveError, ArchiveKind, ExtractOptions, Limits, LinkPolicy, SpecialKind, extract,
@@ -558,6 +559,49 @@ fn hard_link_and_device_entries_are_rejected() {
             "{err:?}"
         );
         fx.assert_nothing_extracted();
+    }
+}
+
+#[test]
+fn file_times_are_kept_only_when_asked_for_and_only_when_they_are_past() {
+    let past = 1_500_000_000;
+    let far = u64::MAX;
+    let file = |name: &[u8], time: u64| {
+        let mut header = raw_header(name, tar::EntryType::Regular, 1, 0o644);
+        header.set_mtime(time);
+        header
+    };
+    let mut dir = raw_header(b"saves/", tar::EntryType::Directory, 0, 0o755);
+    dir.set_mtime(past);
+    let mut broken = file(b"saves/broken", past);
+    broken.as_old_mut().mtime = *b"not a number";
+    let tar = tar_of(&[
+        (dir, b""),
+        (file(b"saves/past", past), b"x"),
+        (file(b"saves/none", 0), b"x"),
+        (file(b"saves/later", 32_503_680_000), b"x"),
+        (file(b"saves/far", far), b"x"),
+        (broken, b"x"),
+    ]);
+    let keep = ExtractOptions {
+        keep_times: true,
+        ..ExtractOptions::default()
+    };
+    for (options, kept) in [(keep, true), (ExtractOptions::default(), false)] {
+        let fx = Fixture::new();
+        // File systems store times less precisely than the clock.
+        let before = SystemTime::now() - Duration::from_secs(2);
+        run_with(&fx, tar.clone(), ArchiveKind::Tar, &options).unwrap();
+        let after = SystemTime::now() + Duration::from_secs(2);
+        let time = |path: &str| {
+            let meta = fs::metadata(fx.root.join("out").join(path)).unwrap();
+            meta.modified().unwrap()
+        };
+        for path in ["saves", "saves/none", "saves/later", "saves/far", "saves/broken"] {
+            assert!((before..after).contains(&time(path)), "{path}");
+        }
+        let stored = SystemTime::UNIX_EPOCH + Duration::from_secs(past);
+        assert_eq!(time("saves/past") == stored, kept);
     }
 }
 

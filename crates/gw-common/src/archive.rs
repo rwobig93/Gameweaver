@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::hash::{Digest, HashAlgorithm, Hasher};
 use crate::paths::{Confined, FsError, PathError, validate_relative};
@@ -104,6 +104,11 @@ pub struct ExtractOptions {
     /// Leading path components dropped from every entry (like `tar --strip-components`);
     /// entries with no components left are ignored.
     pub strip_components: usize,
+    /// Give files the change time their tar entry names, in whole seconds. A missing, unreadable
+    /// or future time leaves the time of the extraction, and so does a file system that refuses.
+    /// Folders always keep the time of the extraction. Zip entries name a time without its zone,
+    /// so they have none here.
+    pub keep_times: bool,
 }
 
 /// Result of a successful extraction.
@@ -428,6 +433,7 @@ impl<'a> Sink<'a> {
         raw: &str,
         mut reader: impl Read,
         mode: Option<u32>,
+        modified: Option<SystemTime>,
         entry_budget: Option<u64>,
     ) -> Result<(), ArchiveError> {
         let Placed::At(rel) = self.place(raw)? else {
@@ -491,6 +497,12 @@ impl<'a> Sink<'a> {
         }
         #[cfg(not(unix))]
         let _ = mode;
+        if self.options.keep_times
+            && let Some(time) = modified.filter(|time| *time < SystemTime::now())
+        {
+            // A file with another time is still whole.
+            let _ = file.set_modified(time);
+        }
         self.report.files += 1;
         if let (Some(hashes), Some(hasher)) = (&mut self.hashes, hasher) {
             hashes.insert(rel, hasher.finalize());
@@ -600,7 +612,7 @@ fn extract_zip<R: Read + Seek>(src: R, sink: &mut Sink<'_>) -> Result<(), Archiv
             .compressed_size()
             .saturating_mul(sink.options.limits.max_ratio)
             .max(RATIO_FLOOR);
-        sink.file(&name, entry, mode, Some(budget))?;
+        sink.file(&name, entry, mode, None, Some(budget))?;
     }
     Ok(())
 }
@@ -621,6 +633,12 @@ fn bytes_after_nul(header: &tar::Header) -> Option<String> {
             .contains(&0)
             .then(|| String::from_utf8_lossy(field).escape_debug().to_string())
     })
+}
+
+/// The change time a tar header names. Zero is what archivers write without one.
+fn modified(header: &tar::Header) -> Option<SystemTime> {
+    let secs = header.mtime().ok().filter(|secs| *secs > 0)?;
+    UNIX_EPOCH.checked_add(Duration::from_secs(secs))
 }
 
 fn extract_tar<R: Read>(src: R, sink: &mut Sink<'_>) -> Result<(), ArchiveError> {
@@ -652,7 +670,8 @@ fn extract_tar<R: Read>(src: R, sink: &mut Sink<'_>) -> Result<(), ArchiveError>
         let mode = header.mode().ok();
         match header.entry_type() {
             tar::EntryType::Regular | tar::EntryType::Continuous | tar::EntryType::GNUSparse => {
-                sink.file(&name, entry, mode, None)?;
+                let modified = modified(header);
+                sink.file(&name, entry, mode, modified, None)?;
             }
             tar::EntryType::Directory => sink.dir(&name)?,
             tar::EntryType::Symlink => sink.special(&name, SpecialKind::Symlink)?,

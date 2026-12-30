@@ -89,6 +89,7 @@ pub fn unpack(archive: Vec<u8>, dest: &Confined, target: &str) -> Result<(), Cop
         limits: LIMITS,
         links: LinkPolicy::Reject,
         strip_components: 1,
+        keep_times: false,
     };
     extract(
         Cursor::new(archive),

@@ -82,6 +82,7 @@ fn options(links: LinkPolicy) -> ExtractOptions {
         },
         links,
         strip_components: 0,
+        keep_times: true,
     }
 }
 

@@ -794,6 +794,7 @@ impl ModInstaller {
                     links: LinkPolicy::Reject,
                     strip_components: usize::try_from(layout.strip_components)
                         .unwrap_or(usize::MAX),
+                    keep_times: false,
                 };
                 archive::extract(&mut file, kind, &install, &payload, &options)?;
             } else {
