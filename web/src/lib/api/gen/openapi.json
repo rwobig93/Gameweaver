@@ -20648,7 +20648,7 @@
 			"CreateOptions": {
 				"type": "object",
 				"description": "What the wizard needs for one game and host.",
-				"required": ["hosts", "ports", "acceptances", "settings", "passwords", "currency"],
+				"required": ["hosts", "ports", "acceptances", "settings", "passwords", "variables", "currency"],
 				"properties": {
 					"acceptances": {
 						"type": "array",
@@ -20699,6 +20699,13 @@
 							"$ref": "#/components/schemas/SettingOption"
 						},
 						"description": "Settings the definition uses."
+					},
+					"variables": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/VariableOption"
+						},
+						"description": "The named values the creator has to set; one that the shared profile sets is not here."
 					}
 				}
 			},
@@ -20789,6 +20796,16 @@
 					"shared_profile_id": {
 						"type": ["string", "null"],
 						"description": "A shared profile of the game to inherit from."
+					},
+					"variables": {
+						"type": "object",
+						"description": "Values of the game's variables by name; the required ones have to be here unless the\nshared profile sets them. They are not secret and become part of the override.",
+						"additionalProperties": {
+							"type": "string"
+						},
+						"propertyNames": {
+							"type": "string"
+						}
 					}
 				},
 				"additionalProperties": false
@@ -23607,6 +23624,7 @@
 								"game_token_set",
 								"generated_passwords",
 								"missing_values",
+								"missing_variables",
 								"value_help",
 								"degraded_steps",
 								"license",
@@ -23734,6 +23752,13 @@
 										"type": "string"
 									},
 									"description": "What the game needs to start and the server lacks: a kind of secret, `max_players`,\n`memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in\nlists."
+								},
+								"missing_variables": {
+									"type": "array",
+									"items": {
+										"$ref": "#/components/schemas/VariableView"
+									},
+									"description": "The named values of the game that nobody chose and it does not start without. Filled in by\nthe answers about one server; empty in lists."
 								},
 								"name": {
 									"type": "string",
@@ -24898,7 +24923,7 @@
 			"PasswordOption": {
 				"type": "object",
 				"description": "A password the game says something about, or its token.",
-				"required": ["kind", "required", "generated", "help", "url"],
+				"required": ["kind", "label", "required", "generated", "help", "url"],
 				"properties": {
 					"generated": {
 						"type": "boolean",
@@ -24911,6 +24936,10 @@
 					"kind": {
 						"type": "string",
 						"description": "`password`, `admin_password`, `rcon_password` or `game_token`."
+					},
+					"label": {
+						"type": ["string", "null"],
+						"description": "What the company behind the game calls it."
 					},
 					"required": {
 						"type": "boolean",
@@ -27304,6 +27333,7 @@
 					"game_token_set",
 					"generated_passwords",
 					"missing_values",
+					"missing_variables",
 					"value_help",
 					"degraded_steps",
 					"license",
@@ -27431,6 +27461,13 @@
 							"type": "string"
 						},
 						"description": "What the game needs to start and the server lacks: a kind of secret, `max_players`,\n`memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in\nlists."
+					},
+					"missing_variables": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/VariableView"
+						},
+						"description": "The named values of the game that nobody chose and it does not start without. Filled in by\nthe answers about one server; empty in lists."
 					},
 					"name": {
 						"type": "string",
@@ -29035,7 +29072,7 @@
 			"ValueHelp": {
 				"type": "object",
 				"description": "What the game says about one value of a server.",
-				"required": ["name", "required", "default", "help", "url"],
+				"required": ["name", "label", "required", "default", "help", "url"],
 				"properties": {
 					"default": {
 						"type": ["integer", "null"],
@@ -29046,6 +29083,10 @@
 					"help": {
 						"type": ["string", "null"],
 						"description": "What it is for and where to get it."
+					},
+					"label": {
+						"type": ["string", "null"],
+						"description": "What the company behind the game calls it."
 					},
 					"name": {
 						"type": "string",
@@ -29058,6 +29099,51 @@
 					"url": {
 						"type": ["string", "null"],
 						"description": "The official page about it, an `https` address."
+					}
+				}
+			},
+			"VariableOption": {
+				"type": "object",
+				"description": "A named value the game cannot start without, which the creator has to set. It is not secret.",
+				"required": ["name", "label", "choices", "help", "url"],
+				"properties": {
+					"choices": {
+						"type": "array",
+						"items": {
+							"type": "string"
+						},
+						"description": "The values to choose from; empty when any will do."
+					},
+					"help": {
+						"type": ["string", "null"],
+						"description": "What it is for and where to get it."
+					},
+					"label": {
+						"type": "string",
+						"description": "What to call it."
+					},
+					"name": {
+						"type": "string",
+						"description": "Its name, the key in `variables` of the create request."
+					},
+					"url": {
+						"type": ["string", "null"],
+						"description": "The official page about it, an `https` address."
+					}
+				}
+			},
+			"VariableView": {
+				"type": "object",
+				"description": "A named value of the game.",
+				"required": ["name", "label"],
+				"properties": {
+					"label": {
+						"type": "string",
+						"description": "What to call it."
+					},
+					"name": {
+						"type": "string",
+						"description": "Its name in the definition."
 					}
 				}
 			},

@@ -11,7 +11,7 @@ import { SchedulesPanel } from "@/features/schedules";
 import { describeError } from "@/lib/api/describeError";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
-import { serversApi } from "./api";
+import { type Server, serversApi } from "./api";
 import { DeleteServerDialog } from "./DeleteServerDialog";
 import { EditGuard } from "./EditGuard";
 import { LicenseQuestion } from "./LicenseQuestion";
@@ -48,6 +48,12 @@ const MISSING_LABEL: Partial<Record<string, string>> = {
 	memory_min_mb: "a minimum memory",
 	memory_max_mb: "a maximum memory",
 };
+
+/** What the server lacks, in the words of the game where it has some. */
+function missingOf(server: Server): string[] {
+	const own = (name: string) => server.value_help.find((value) => value.name === name)?.label;
+	return [...server.missing_values.map((name) => own(name) ?? MISSING_LABEL[name] ?? name), ...server.missing_variables.map((variable) => variable.label)];
+}
 
 export interface ServerDetailPageProps {
 	serverId: string;
@@ -210,6 +216,8 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 	];
 	const current = tabs.some((item) => item.value === tab) ? tab : "overview";
 
+	const missing = missingOf(server);
+
 	return (
 		<PageLayout>
 			<EditGuard dirty={draft.dirty || filesDirty} />
@@ -238,13 +246,10 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 			{server.license && server.eula_accepted_at === null ? (
 				<LicenseQuestion server={server} url={server.license.url} game={gameData?.name ?? "this game"} canAccept={access.can(VERBS.edit)} />
 			) : null}
-			{server.missing_values.length > 0 ? (
+			{missing.length > 0 ? (
 				<Alert tone="warning" role="note">
 					<Stack gap="sm">
-						<span>
-							The game does not start without {server.missing_values.map((name) => MISSING_LABEL[name] ?? name).join(" and ")}. A running server
-							keeps running until it is stopped.
-						</span>
+						<span>The game does not start without {missing.join(" and ")}. A running server keeps running until it is stopped.</span>
 						{tab !== "config" ? (
 							<div>
 								<Button intent="neutral" onClick={() => goTo("config")}>

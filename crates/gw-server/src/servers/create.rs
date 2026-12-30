@@ -80,6 +80,8 @@ pub struct CreateRequest {
     pub eula_accepted: bool,
     /// Player and memory limits; the game's definition decides which are required.
     pub limits: super::limits::ServerLimits,
+    /// Values of the variables the game's definition declares.
+    pub variables: std::collections::BTreeMap<String, String>,
 }
 
 /// What every hook sees.

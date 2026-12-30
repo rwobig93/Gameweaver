@@ -27,7 +27,8 @@ const SECRETS: ReadonlyArray<{ kind: SecretKind; label: string; flag: (server: S
 /** The token field is there only for a game that takes one, or while an old one is left. */
 function secretsOf(server: Server) {
 	const takesToken = server.game_token_set || server.value_help.some((value) => value.name === "game_token");
-	return SECRETS.filter((secret) => secret.kind !== "game_token" || takesToken);
+	const labelOf = (kind: SecretKind) => server.value_help.find((value) => value.name === kind)?.label;
+	return SECRETS.filter((secret) => secret.kind !== "game_token" || takesToken).map((secret) => ({ ...secret, label: labelOf(secret.kind) ?? secret.label }));
 }
 
 function hintOf(isSet: boolean, generated: boolean, needed: boolean, token: boolean): string {

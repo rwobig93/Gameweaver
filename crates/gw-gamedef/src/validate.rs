@@ -1341,11 +1341,10 @@ fn check_values(c: &mut Collector, def: &Definition) {
             c.text(&format!("{loc}.help"), help, MAX_HELP_BYTES);
         }
         if spec.url.as_deref().is_some_and(|url| !is_page_address(url)) {
-            c.push(
-                format!("{loc}.url"),
-                IssueCode::InvalidValue,
-                "needs an https address with a host name and without a port or user name",
-            );
+            c.push(format!("{loc}.url"), IssueCode::InvalidValue, PAGE_RULE);
+        }
+        if let Some(label) = &spec.label {
+            c.text(&format!("{loc}.label"), label, MAX_KEY_BYTES);
         }
         if let Some(default) = spec.default {
             let fits = value
@@ -1372,6 +1371,8 @@ fn check_values(c: &mut Collector, def: &Definition) {
     }
 }
 
+const PAGE_RULE: &str = "needs an https address with a host name and without a port or user name";
+
 /// Without this a server that sets no memory could not start.
 fn check_memory_defaults(c: &mut Collector, def: &Definition) {
     let (min, max) = (Placeholder::MemoryMin, Placeholder::MemoryMax);
@@ -1387,7 +1388,7 @@ fn check_memory_defaults(c: &mut Collector, def: &Definition) {
 }
 
 /// The declarations of the variables and the templates that use them. A definition that was
-/// resolved has neither.
+/// resolved has only those without a value.
 fn check_variables(c: &mut Collector, def: &Definition) {
     if !c.count("variables", def.variables.len(), MAX_VARIABLES) {
         return;
@@ -1422,7 +1423,28 @@ fn check_variables(c: &mut Collector, def: &Definition) {
                 }
             }
         }
-        if !variable.takes(&variable.default) {
+        if variable
+            .url
+            .as_deref()
+            .is_some_and(|url| !is_page_address(url))
+        {
+            c.push(format!("{loc}.url"), IssueCode::InvalidValue, PAGE_RULE);
+        }
+        if variable.required {
+            if !variable.default.is_empty() {
+                c.push(
+                    format!("{loc}.required"),
+                    IssueCode::Conflict,
+                    "a value with a default is never missing",
+                );
+            }
+        } else if variable.default.is_empty() {
+            c.push(
+                format!("{loc}.default"),
+                IssueCode::InvalidValue,
+                "needs a default, or `required` when only the user knows the value",
+            );
+        } else if !variable.takes(&variable.default) {
             c.push(
                 format!("{loc}.default"),
                 IssueCode::InvalidValue,

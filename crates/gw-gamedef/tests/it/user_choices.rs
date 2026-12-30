@@ -183,6 +183,57 @@ fn declarations_and_templates_have_to_match() {
 }
 
 #[test]
+fn a_required_value_has_no_default_and_keeps_the_game_from_starting() {
+    let asked = |change: fn(&mut Value)| {
+        definition(|d| {
+            d["variables"]["session"] = json!({
+                "label": "Address", "required": true, "url": "https://example.com/address",
+            });
+            change(d);
+        })
+    };
+    let base = asked(|_| {});
+    assert!(validate_definition(&base).is_ok());
+    for (at, change) in [
+        (
+            "variables.session.required",
+            (|d| d["variables"]["session"]["default"] = json!("x")) as fn(&mut Value),
+        ),
+        ("variables.session.default", |d| {
+            d["variables"]["session"] = json!({});
+        }),
+        ("variables.session.url", |d| {
+            d["variables"]["session"]["url"] = json!("http://example.com");
+        }),
+    ] {
+        let issues = validate_definition(&asked(change)).unwrap_err().issues;
+        assert_eq!(issues.len(), 1, "{at}: {issues:?}");
+        assert_eq!(issues[0].location, at);
+    }
+
+    // Without a value the definition says so, and nothing can be started from it.
+    let open = resolve(&base, None, &ProfileOverlay::default());
+    assert_eq!(
+        open.missing_variables().keys().collect::<Vec<_>>(),
+        ["session"]
+    );
+    let unfinished = open.to_definition();
+    assert!(validate_definition(&unfinished).is_ok());
+    let os = Os::Linux;
+    assert!(build_launch(&unfinished, os, &PlaceholderValues::default()).is_err());
+
+    let chosen = resolve(&base, None, &overlay(&json!({ "session": "192.0.2.10" })));
+    assert!(chosen.missing_variables().is_empty());
+    assert!(chosen.to_definition().variables.is_empty());
+    // A default that comes or goes with a new version of the game is named.
+    let was = definition(|_| {});
+    assert_eq!(
+        overlay_between(&was, &base).lost[0].location,
+        "variables.session"
+    );
+}
+
+#[test]
 fn a_memory_default_gives_way_to_the_bound_that_is_set() {
     let game = definition(|d| {
         d["launch"][0]["args"] = json!(["{{gw.memory_min}}", "{{gw.memory_max}}"]);

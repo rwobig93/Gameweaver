@@ -15,7 +15,7 @@ const MAX_PLAYERS: SettingOption = {
 };
 
 function context(overrides: Partial<StepContext> = {}): StepContext {
-	return { settings: [], passwords: [], portRoles: ["game", "query"], eulaRequired: false, eligibleHosts: new Set(["h1"]), ...overrides };
+	return { settings: [], passwords: [], variables: [], portRoles: ["game", "query"], eulaRequired: false, eligibleHosts: new Set(["h1"]), ...overrides };
 }
 
 function values(overrides: Partial<WizardValues> = {}): WizardValues {
@@ -54,10 +54,21 @@ describe("validateStep", () => {
 	});
 
 	it("asks for a password the game needs unless the server makes one up", () => {
-		const needs = (generated: boolean) => context({ passwords: [{ kind: "admin_password", required: true, generated, help: null, url: null }] });
+		const needs = (generated: boolean) =>
+			context({ passwords: [{ kind: "admin_password", label: null, required: true, generated, help: null, url: null }] });
 		expect(validateStep("access", values({ name: "Fine" }), needs(false))).toEqual({ adminPassword: "The game does not start without it" });
 		expect(validateStep("access", values({ name: "Fine", adminPassword: "ok-pass" }), needs(false))).toEqual({});
 		expect(validateStep("access", values({ name: "Fine" }), needs(true))).toEqual({});
+	});
+
+	it("asks for the named values the game needs", () => {
+		const needs = context({ variables: [{ name: "address", label: "Host address", choices: [], help: null, url: null }] });
+		const step = (address: string) => validateStep("settings", values({ variables: { address } }), needs);
+		expect(step(" ")).toEqual({ "variables.address": "The game does not start without it" });
+		expect(step("192.0.2.10")).toEqual({});
+		for (const bad of ["a..b", "a  b", "-x", "a;b"]) {
+			expect(step(bad)["variables.address"]).toMatch(/letters, digits/);
+		}
 	});
 
 	it("validates manual ports only when they are manual", () => {

@@ -14,6 +14,7 @@ export type PortPreviewData = Omit<components["schemas"]["PortPreview"], "ports"
 export type SettingOption = Omit<components["schemas"]["SettingOption"], "name"> & { name: SettingName };
 export type PasswordName = "password" | "admin_password" | "rcon_password" | "game_token";
 export type PasswordOption = Omit<components["schemas"]["PasswordOption"], "kind"> & { kind: PasswordName };
+export type VariableOption = components["schemas"]["VariableOption"];
 export type CreateOptions = Omit<components["schemas"]["CreateOptions"], "ports" | "settings" | "passwords"> & {
 	ports: PortPreviewData | null;
 	settings: SettingOption[];
@@ -48,8 +49,13 @@ export class WizardApi {
 		return page.items.filter((profile) => profile.game_id === gameId && profile.kind === "shared");
 	}
 
-	public async options(gameId: string, hostId: string | null): Promise<CreateOptions> {
-		const query = hostId ? { game_id: gameId, host_id: hostId } : { game_id: gameId };
+	/** With a shared profile the answer leaves out the values that the profile sets. */
+	public async options(gameId: string, hostId: string | null, sharedProfileId: string | null): Promise<CreateOptions> {
+		const query = {
+			game_id: gameId,
+			...(hostId ? { host_id: hostId } : {}),
+			...(sharedProfileId ? { shared_profile_id: sharedProfileId } : {}),
+		};
 		return narrowOptions(unwrap(await api.GET("/api/v1/servers/create-options", { params: { query } })));
 	}
 

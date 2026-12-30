@@ -49,7 +49,7 @@ export function GameStep({ values, errors, change, games }: GameStepProps) {
 				error={errors.gameId}
 				value={values.gameId}
 				onChange={(gameId) =>
-					change({ gameId, hostId: "", sharedProfileId: "", eulaAccepted: false, maxPlayers: "", memoryMinMb: "", memoryMaxMb: "" })
+					change({ gameId, hostId: "", sharedProfileId: "", eulaAccepted: false, maxPlayers: "", memoryMinMb: "", memoryMaxMb: "", variables: {} })
 				}
 				options={shown.map((game) => ({
 					value: game.id,
@@ -108,6 +108,8 @@ export interface SettingsStepProps extends StepProps {
 /** Shared profile to inherit and the settings the game's definition uses; the advanced ones are collapsed. */
 export function SettingsStep({ values, errors, change, blur, options, profiles }: SettingsStepProps) {
 	const settings = options?.settings ?? [];
+	const variables = options?.variables ?? [];
+	const setVariable = (name: string, value: string) => change({ variables: { ...values.variables, [name]: value } });
 	const basic = settings.filter((setting) => !setting.advanced);
 	const advanced = settings.filter((setting) => setting.advanced);
 	const field = (setting: (typeof settings)[number]) => {
@@ -138,6 +140,33 @@ export function SettingsStep({ values, errors, change, blur, options, profiles }
 					options={[{ value: DEFAULT_PROFILE, label: "Game default" }, ...profiles.map((profile) => ({ value: profile.id, label: profile.name }))]}
 				/>
 			</div>
+			{variables.map(({ name, label, choices, help, url }) => {
+				const key = `variables.${name}`;
+				const shared = { label, value: values.variables[name] ?? "", error: errors[key] };
+				return (
+					<Stack key={name} gap="sm">
+						{choices.length > 0 ? (
+							<Select
+								{...shared}
+								showLabel
+								placeholder="Choose a value"
+								options={choices.map((choice) => ({ value: choice, label: choice }))}
+								onValueChange={(value) => setVariable(name, value)}
+							/>
+						) : (
+							<TextField
+								{...shared}
+								required
+								autoComplete="off"
+								spellCheck={false}
+								onChange={(event) => setVariable(name, event.target.value)}
+								onBlur={() => blur(key)}
+							/>
+						)}
+						<ValueNote help={help} url={url} />
+					</Stack>
+				);
+			})}
 			{basic.map(field)}
 			{advanced.length > 0 ? (
 				<details className={classes.advanced} open={advanced.some((setting) => errors[settingKey(setting.name)])}>
@@ -145,7 +174,7 @@ export function SettingsStep({ values, errors, change, blur, options, profiles }
 					<Stack>{advanced.map(field)}</Stack>
 				</details>
 			) : null}
-			{settings.length === 0 && profiles.length === 0 ? <Text tone="muted">This game needs no extra settings.</Text> : null}
+			{settings.length === 0 && variables.length === 0 && profiles.length === 0 ? <Text tone="muted">This game needs no extra settings.</Text> : null}
 		</Stack>
 	);
 }
@@ -177,6 +206,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 		const option = passwordOption(kind);
 		return option ? <ValueNote help={option.help} url={option.url} /> : null;
 	};
+	const labelOf = (kind: PasswordName, otherwise: string) => passwordOption(kind)?.label ?? otherwise;
 	const setPort = (role: PortRole, text: string) => change({ ports: { ...values.ports, [role]: text } });
 	return (
 		<Stack>
@@ -196,7 +226,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 				}
 			/>
 			<SecretField
-				label="Join password"
+				label={labelOf("password", "Join password")}
 				value={values.password}
 				onValueChange={(password) => change({ password })}
 				onBlur={() => blur("password")}
@@ -205,7 +235,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 			/>
 			{passwordNote("password")}
 			<SecretField
-				label="Admin password"
+				label={labelOf("admin_password", "Admin password")}
 				value={values.adminPassword}
 				onValueChange={(adminPassword) => change({ adminPassword })}
 				onBlur={() => blur("adminPassword")}
@@ -214,7 +244,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 			/>
 			{passwordNote("admin_password")}
 			<SecretField
-				label="RCON password"
+				label={labelOf("rcon_password", "RCON password")}
 				value={values.rconPassword}
 				onValueChange={(rconPassword) => change({ rconPassword })}
 				onBlur={() => blur("rconPassword")}
@@ -224,7 +254,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 			{passwordNote("rcon_password")}
 			{passwordOption("game_token") ? (
 				<TextField
-					label="Game token"
+					label={labelOf("game_token", "Game token")}
 					type="password"
 					value={values.gameToken}
 					autoComplete="off"
@@ -292,6 +322,7 @@ export interface ReviewStepProps extends StepProps {
 export function ReviewStep({ values, errors, change, options, game, profileName, hostName, edit }: ReviewStepProps) {
 	const eula = options?.acceptances.find((a) => a.kind === "eula" && a.required);
 	const settings = options?.settings ?? [];
+	const labelOf = (kind: PasswordName, otherwise: string) => options?.passwords.find((password) => password.kind === kind)?.label ?? otherwise;
 	const unset = (kind: PasswordName) => (options?.passwords.some((password) => password.kind === kind && password.generated) ? "Generated" : "None");
 	const row = (label: string, value: ReactNode, step: StepId) => ({
 		label,
@@ -322,13 +353,14 @@ export function ReviewStep({ values, errors, change, options, game, profileName,
 					),
 					row("Host", hostName, "host"),
 					row("Profile", profileName, "settings"),
+					...(options?.variables ?? []).map(({ name, label }) => row(label, values.variables[name] || "None", "settings")),
 					...settings.map((setting) => row(setting.label, values[settingKey(setting.name)] || "None", "settings")),
 					row("Name", values.name.trim(), "access"),
-					row("Join password", values.password ? "Set" : unset("password"), "access"),
-					row("Admin password", values.adminPassword ? "Set" : unset("admin_password"), "access"),
-					row("RCON password", values.rconPassword ? "Set" : "Generated", "access"),
+					row(labelOf("password", "Join password"), values.password ? "Set" : unset("password"), "access"),
+					row(labelOf("admin_password", "Admin password"), values.adminPassword ? "Set" : unset("admin_password"), "access"),
+					row(labelOf("rcon_password", "RCON password"), values.rconPassword ? "Set" : "Generated", "access"),
 					...(options?.passwords.some((password) => password.kind === "game_token")
-						? [row("Game token", values.gameToken ? "Set" : "None", "access")]
+						? [row(labelOf("game_token", "Game token"), values.gameToken ? "Set" : "None", "access")]
 						: []),
 					row("Private", values.isPrivate ? "Yes" : "No", "access"),
 					row(

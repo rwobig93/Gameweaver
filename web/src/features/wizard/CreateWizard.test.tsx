@@ -26,6 +26,7 @@ const OPTIONS: CreateOptions = {
 	ports: { state: "ports", ports: [{ role: "game", port: 25565, transports: ["tcp"] }] },
 	acceptances: [{ kind: "eula", required: true, url: "https://example.test/eula" }],
 	passwords: [],
+	variables: [],
 	currency: null,
 	settings: [{ name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, game_default: null, required: true, advanced: false }],
 };
@@ -142,6 +143,35 @@ describe("CreateWizard", () => {
 		await user.clear(screen.getByLabelText(/Initial memory/));
 		await next();
 		expect(await screen.findByRole("alert")).toHaveTextContent("Enter initial memory");
+	});
+
+	it("asks for the named values of the game as plain text and sends them", async () => {
+		const create = vi.spyOn(wizardApi, "create").mockResolvedValue(CREATED);
+		const variables = [
+			{ name: "address", label: "Host address", choices: [], help: "Players connect to it", url: "https://example.test/address" },
+			{ name: "region", label: "Region", choices: ["EU", "US"], help: null, url: null },
+		];
+		vi.spyOn(wizardApi, "options").mockResolvedValue({ ...OPTIONS, acceptances: [], variables });
+		const { container } = renderWizard();
+		await user.click(await screen.findByRole("radio", { name: /Minecraft/ }));
+		await next();
+		await user.click(await screen.findByRole("radio", { name: /Alpha/ }));
+		await next();
+		const field = await screen.findByLabelText(/Host address/);
+		expect(field).not.toHaveAttribute("type", "password");
+		expect(await axeViolations(container)).toEqual([]);
+		await next();
+		expect(await screen.findByRole("alert")).toHaveTextContent("The game does not start without it");
+		await enter(field, "192.0.2.10");
+		await user.click(screen.getByRole("combobox", { name: /Region/ }));
+		await user.click(await screen.findByRole("option", { name: "EU" }));
+		await next();
+		await enter(await screen.findByLabelText(/Server name/), "Alpha one");
+		await next();
+		expect(await screen.findByText("192.0.2.10")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Create" }));
+		await waitFor(() => expect(create).toHaveBeenCalled());
+		expect(create.mock.calls[0]?.[0].variables).toEqual({ address: "192.0.2.10", region: "EU" });
 	});
 
 	it("walks every step and creates and starts the server", async () => {

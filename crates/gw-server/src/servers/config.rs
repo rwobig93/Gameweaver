@@ -38,7 +38,7 @@ pub struct SkippedItem {
     /// Item identity (locator and key; never a value).
     pub item: String,
     /// Name of the placeholder without a value.
-    pub placeholder: &'static str,
+    pub placeholder: String,
 }
 
 /// The files of one `config_apply` and what was left out of them.
@@ -74,9 +74,10 @@ fn coded(code: &'static str, message: String) -> ApiError {
 }
 
 /// The placeholder a render failure is about when the only problem is a missing value.
-fn missing_value(error: &RenderError) -> Option<Placeholder> {
+fn missing_value(error: &RenderError) -> Option<String> {
     match error {
-        RenderError::MissingValue(placeholder) => Some(*placeholder),
+        RenderError::MissingValue(placeholder) => Some(placeholder.name().to_owned()),
+        RenderError::Variable(name) => Some(format!("var.{name}")),
         RenderError::Item { source, .. } => missing_value(source),
         _ => None,
     }
@@ -321,7 +322,7 @@ impl ConfigBuilder {
                             Some(placeholder) => skipped.push(SkippedItem {
                                 resource: resource.key.clone(),
                                 item: item.id().to_string(),
-                                placeholder: placeholder.name(),
+                                placeholder,
                             }),
                             None => {
                                 return Err(coded("config_value_rejected", safe_text(&error)));
@@ -420,7 +421,7 @@ mod tests {
             [SkippedItem {
                 resource: "server-properties".into(),
                 item: "[]max-players".into(),
-                placeholder: "max_players",
+                placeholder: "max_players".to_owned(),
             }]
         );
         assert!(!format!("{plan:?}").contains("pw1"));

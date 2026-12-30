@@ -120,9 +120,14 @@ export interface ResolvedLaunchStep {
 	extra_args_provenance: Layer;
 }
 
+/** What the value of a variable may look like; the server checks the same rule. */
+export const VARIABLE_VALUE = /^(?!.*(?: {2}|\.\.))[A-Za-z0-9](?:[A-Za-z0-9_. -]{0,62}[A-Za-z0-9])?$/;
+export const VARIABLE_RULE = "Up to 64 letters, digits, spaces, _ - and ., with a letter or digit at both ends";
+
 /** A value the game lets the user choose, with the one in effect. */
 export interface ResolvedVariable {
-	spec: { label?: string; default: string; choices?: string[]; help?: string };
+	spec: { label?: string; default?: string; required?: boolean; choices?: string[]; help?: string; url?: string };
+	/** Empty while nobody chose a value the game needs. */
 	value: string;
 	provenance: Layer;
 }

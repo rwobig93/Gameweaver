@@ -235,7 +235,7 @@ async fn a_password_that_is_not_generated_can_be_set_after_the_creation() {
             options["passwords"],
             json!([{
                 "kind": "admin_password", "required": true, "generated": false,
-                "help": null, "url": null,
+                "label": null, "help": null, "url": null,
             }])
         );
 
@@ -407,6 +407,82 @@ async fn a_limit_with_a_default_may_stay_unset_and_a_variable_is_open_to_editors
         );
         let (status, _) = choose(json!({ "map": "a\" -x" })).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_required_named_value_is_asked_at_the_creation_and_before_a_start() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let mut definition = default_definition();
+        definition["launch"][0]["args"] =
+            json!(["-address", "{{gw.var.address}}", "-token", "{{gw.game_token}}"]);
+        definition["variables"] = json!({
+            "address": { "label": "Host address", "help": "Players connect to it", "required": true },
+        });
+        definition["values"] = json!({ "game_token": { "label": "Player ID", "required": true } });
+        let old = create(&world, "Old", None).await;
+        set_definition(&world, &definition).await;
+
+        let options = format!("{SERVERS}/create-options?game_id={GAME}");
+        let (_, options) = send(&world, Who::Owner, Method::GET, &options, None).await;
+        assert_eq!(
+            options["variables"],
+            json!([{
+                "name": "address", "label": "Host address", "choices": [],
+                "help": "Players connect to it", "url": null,
+            }])
+        );
+        assert_eq!(options["passwords"][0]["label"], "Player ID");
+        let new = async |variables: Option<Value>| {
+            let mut body = json!({
+                "name": "New", "host_id": world.entities.host_own, "game_id": GAME,
+            });
+            if let Some(variables) = variables {
+                body["variables"] = variables;
+            }
+            send(&world, Who::Owner, Method::POST, SERVERS, Some(body)).await
+        };
+        for (variables, why) in [
+            (None, "Host address"),
+            (Some(json!({ "address": "a b\"" })), "variables.address"),
+            (Some(json!({ "address": "192.0.2.10", "other": "x" })), "variables.other"),
+        ] {
+            let (status, refused) = new(variables).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+            assert!(refused.to_string().contains(why), "{refused}");
+        }
+        let (status, made) = new(Some(json!({ "address": "192.0.2.10" }))).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{made}");
+        let path = format!("{SERVERS}/{}", made["server"]["id"].as_str().unwrap());
+        let config = format!("{path}/effective-config");
+        let (_, config) = send(&world, Who::Owner, Method::GET, &config, None).await;
+        let step = &config["resolved"]["launch"][0]["step"];
+        assert_eq!(step["args"][1], "192.0.2.10", "{config}");
+        let (_, server) = send(&world, Who::Owner, Method::GET, &path, None).await;
+        assert_eq!(server["missing_variables"], json!([]));
+
+        // A server from before the update of the game is asked, and can still be edited.
+        let id = old["id"].as_str().unwrap();
+        let path = format!("{SERVERS}/{id}");
+        let (_, server) = send(&world, Who::Owner, Method::GET, &path, None).await;
+        assert_eq!(
+            server["missing_variables"],
+            json!([{ "name": "address", "label": "Host address" }])
+        );
+        for action in ["start", "restart", "update"] {
+            let (status, refused) = act(&world, id, action).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{action}: {refused}");
+            assert_eq!(refused["code"], "value_required", "{refused}");
+            assert!(refused.to_string().contains("Host address"), "{refused}");
+        }
+        let (_, refused) = act(&world, id, "start").await;
+        assert!(refused.to_string().contains("Player ID"), "{refused}");
+        let body = json!({ "expected_version": server["version"], "name": "Renamed" });
+        let (status, saved) = send(&world, Who::Owner, Method::PATCH, &path, Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
         world.app.state.shutdown.cancel();
     })
     .await;

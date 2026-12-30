@@ -71,8 +71,8 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 	});
 	const client = useQueryClient();
 	const options = useQuery({
-		queryKey: queryKeys.wizard.options(values.gameId, values.hostId || null),
-		queryFn: () => wizardApi.options(values.gameId, values.hostId || null),
+		queryKey: queryKeys.wizard.options(values.gameId, values.hostId || null, values.sharedProfileId || null),
+		queryFn: () => wizardApi.options(values.gameId, values.hostId || null, values.sharedProfileId || null),
 		enabled: Boolean(values.gameId),
 		placeholderData: keepPreviousData,
 	});
@@ -95,6 +95,7 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 		() => ({
 			settings: options.data?.settings ?? [],
 			passwords: options.data?.passwords ?? [],
+			variables: options.data?.variables ?? [],
 			portRoles: options.data?.ports?.ports.map((port) => port.role) ?? [],
 			eulaRequired: options.data?.acceptances.some((a) => a.kind === "eula" && a.required) ?? false,
 			eligibleHosts: new Set(options.data?.hosts.filter((host) => host.eligible && host.affordable).map((host) => host.id)),
@@ -142,7 +143,7 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 
 	const create = useMutation({
 		mutationFn: async (start: boolean) => {
-			const body = buildBody(values);
+			const body = buildBody(values, context.variables);
 			const signature = JSON.stringify(body);
 			if (attempt.current?.signature !== signature) {
 				attempt.current = { signature, key: crypto.randomUUID() };
@@ -349,7 +350,7 @@ function portsOf(values: WizardValues, roles: readonly PortRole[]): Partial<Reco
 }
 
 /** The create request for `values`: empty optional fields are left out. */
-export function buildBody(values: WizardValues): CreateBody {
+export function buildBody(values: WizardValues, variables: StepContext["variables"] = []): CreateBody {
 	const body: CreateBody = {
 		name: values.name.trim(),
 		host_id: values.hostId,
@@ -371,6 +372,10 @@ export function buildBody(values: WizardValues): CreateBody {
 	}
 	if (values.gameToken) {
 		body.game_token = values.gameToken;
+	}
+	const chosen = variables.map(({ name }) => [name, (values.variables[name] ?? "").trim()]).filter(([, value]) => value);
+	if (chosen.length > 0) {
+		body.variables = Object.fromEntries(chosen);
 	}
 	for (const [name, text] of [
 		["max_players", values.maxPlayers],

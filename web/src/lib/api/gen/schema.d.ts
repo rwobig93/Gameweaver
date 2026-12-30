@@ -4754,6 +4754,8 @@ export interface components {
 			ports: components["schemas"]["PortPreview"] | null;
 			/** @description Settings the definition uses. */
 			settings: components["schemas"]["SettingOption"][];
+			/** @description The named values the creator has to set; one that the shared profile sets is not here. */
+			variables: components["schemas"]["VariableOption"][];
 		};
 		/** @description A profile to add. */
 		CreateProfile: {
@@ -4806,6 +4808,13 @@ export interface components {
 			rcon_password?: string | null;
 			/** @description A shared profile of the game to inherit from. */
 			shared_profile_id?: string | null;
+			/**
+			 * @description Values of the game's variables by name; the required ones have to be here unless the
+			 *     shared profile sets them. They are not secret and become part of the override.
+			 */
+			variables?: {
+				[key: string]: string;
+			};
 		};
 		/** @description A token just created: its details and, once, its text. */
 		CreatedToken: {
@@ -6305,6 +6314,11 @@ export interface components {
 				 *     lists.
 				 */
 				missing_values: string[];
+				/**
+				 * @description The named values of the game that nobody chose and it does not start without. Filled in by
+				 *     the answers about one server; empty in lists.
+				 */
+				missing_variables: components["schemas"]["VariableView"][];
 				/** @description Name. */
 				name: string;
 				/** @description Its own override profile. */
@@ -6894,6 +6908,8 @@ export interface components {
 			help: string | null;
 			/** @description `password`, `admin_password`, `rcon_password` or `game_token`. */
 			kind: string;
+			/** @description What the company behind the game calls it. */
+			label: string | null;
 			/** @description The game cannot start without it. */
 			required: boolean;
 			/** @description The official page about it, an `https` address. */
@@ -8213,6 +8229,11 @@ export interface components {
 			 *     lists.
 			 */
 			missing_values: string[];
+			/**
+			 * @description The named values of the game that nobody chose and it does not start without. Filled in by
+			 *     the answers about one server; empty in lists.
+			 */
+			missing_variables: components["schemas"]["VariableView"][];
 			/** @description Name. */
 			name: string;
 			/** @description Its own override profile. */
@@ -9010,6 +9031,8 @@ export interface components {
 			default: number | null;
 			/** @description What it is for and where to get it. */
 			help: string | null;
+			/** @description What the company behind the game calls it. */
+			label: string | null;
 			/**
 			 * @description `password`, `admin_password`, `rcon_password`, `game_token`, `max_players`,
 			 *     `memory_min_mb` or `memory_max_mb`.
@@ -9019,6 +9042,26 @@ export interface components {
 			required: boolean;
 			/** @description The official page about it, an `https` address. */
 			url: string | null;
+		};
+		/** @description A named value the game cannot start without, which the creator has to set. It is not secret. */
+		VariableOption: {
+			/** @description The values to choose from; empty when any will do. */
+			choices: string[];
+			/** @description What it is for and where to get it. */
+			help: string | null;
+			/** @description What to call it. */
+			label: string;
+			/** @description Its name, the key in `variables` of the create request. */
+			name: string;
+			/** @description The official page about it, an `https` address. */
+			url: string | null;
+		};
+		/** @description A named value of the game. */
+		VariableView: {
+			/** @description What to call it. */
+			label: string;
+			/** @description Its name in the definition. */
+			name: string;
 		};
 		/** @description What to fetch and which parts of the answer to use. */
 		VersionCheckConfig: {

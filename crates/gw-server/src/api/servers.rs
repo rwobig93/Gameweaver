@@ -229,6 +229,9 @@ pub struct ServerView {
     /// `memory_min_mb` or `memory_max_mb`. Filled in by the answers about one server; empty in
     /// lists.
     missing_values: Vec<&'static str>,
+    /// The named values of the game that nobody chose and it does not start without. Filled in by
+    /// the answers about one server; empty in lists.
+    missing_variables: Vec<VariableView>,
     /// What the game says about its passwords, token and limits. Holds `game_token` when the game
     /// takes one. Filled in by the answers about one server; empty in lists.
     value_help: Vec<ValueHelp>,
@@ -277,12 +280,24 @@ pub struct LicenseView {
     url: Option<String>,
 }
 
+/// A named value of the game.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct VariableView {
+    /// Its name in the definition.
+    name: String,
+    /// What to call it.
+    label: String,
+}
+
 /// What the game says about one value of a server.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ValueHelp {
     /// `password`, `admin_password`, `rcon_password`, `game_token`, `max_players`,
     /// `memory_min_mb` or `memory_max_mb`.
     name: &'static str,
+    /// What the company behind the game calls it.
+    #[schema(required = true)]
+    label: Option<String>,
     /// The game does not start without it.
     required: bool,
     /// The limit the game gets while none is set.
@@ -300,6 +315,7 @@ impl ValueHelp {
     pub(super) fn new((value, spec): (Placeholder, ValueSpec)) -> Self {
         Self {
             name: field_of(value),
+            label: spec.label,
             required: spec.required,
             default: spec.default,
             help: spec.help,
@@ -324,6 +340,7 @@ impl ServerView {
             deleting: row.delete_requested_at.is_some(),
             generated_passwords: Vec::new(),
             missing_values: Vec::new(),
+            missing_variables: Vec::new(),
             value_help: Vec::new(),
             degraded_steps: Vec::new(),
             license: None,
@@ -385,6 +402,14 @@ pub(super) async fn with_etag(
     view.degraded_steps = degraded;
     view.license = license.map(|license| LicenseView { url: license.url });
     view.missing_values = needs.missing.into_iter().map(field_of).collect();
+    view.missing_variables = needs
+        .missing_variables
+        .into_iter()
+        .map(|variable| VariableView {
+            name: variable.name,
+            label: variable.label,
+        })
+        .collect();
     view.value_help = needs.told.into_iter().map(ValueHelp::new).collect();
     view.generated_passwords = generated.into_iter().map(PasswordKind::as_str).collect();
     let mut response = (status, Json(view)).into_response();
@@ -543,6 +568,10 @@ struct CreateServer {
     #[serde(default)]
     #[schema(value_type = Option<String>)]
     game_token: Option<SecretString>,
+    /// Values of the game's variables by name; the required ones have to be here unless the
+    /// shared profile sets them. They are not secret and become part of the override.
+    #[serde(default)]
+    variables: std::collections::BTreeMap<String, String>,
 }
 
 /// A queued create.
@@ -611,6 +640,7 @@ async fn create(
             memory_min_mb: body.memory_min_mb,
             memory_max_mb: body.memory_max_mb,
         },
+        variables: body.variables,
     };
     let passwords = [
         (PasswordKind::Password, body.password),

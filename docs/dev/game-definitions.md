@@ -145,6 +145,7 @@ A template with an unset password renders with empty text. For some games that i
 | `required` | No start while the value is unset or empty. Allowed for the three passwords, `game_token`, `max_players`, `memory_min` and `memory_max` |
 | `default` | The number the game gets while the user sets none: `max_players`, or `memory_min` and `memory_max` in megabytes. Not together with `required` |
 | `generate` | A new server gets a random value unless its creator sets one. Passwords only |
+| `label` | What the company behind the game calls the value, such as "Server login token". The forms and refusals use it instead of the general name |
 | `help` | What the value is for and where to get it, up to 500 bytes on one line. Shown next to the field |
 | `url` | The official page about it: `https`, a host name, no user name and no port |
 
@@ -154,7 +155,7 @@ A template with an unset password renders with empty text. For some games that i
 - A required password cannot be cleared
 - Without a default, a limit in an argument or file must be set when a server is created. With one it may stay empty. The server fills it in for files and Woven for arguments, both from the definition. When the user sets only one of the two memory limits, the default of the other gives way to it, so the minimum never ends up above the maximum
 - Woven checks again: `build_launch` fails with `LaunchError::ValueRequired`. It knows the values of config items too, because it gets every value with the start
-- The required values and the defaults count for `definition_hash`, help texts and addresses do not. A Woven before 0.3.0 refuses the definition, so an entry with them needs Woven 0.3.0
+- The required values and the defaults count for `definition_hash`, labels, help texts and addresses do not. A Woven before 0.3.0 refuses the definition, so an entry with them needs Woven 0.3.0
 
 ### License
 
@@ -197,6 +198,9 @@ Some games start or show up in the server list only with a token that the user g
 ```
 
 - A shared profile or the override of a server sets them: `"variables": { "map": "Ragnarok" }`. Every editor of the profile may, because the game author decides where the value goes
+- `"required": true` instead of a `default` is for a value only the user knows, such as the address of the host or a player id. The create wizard asks for it, and `POST /api/v1/servers` takes it in `variables` and answers 400 without it, unless the shared profile sets it. A server that exists when the entry starts to need it keeps running; its next start, restart, install or update answers 409 `value_required` until somebody sets it in the configuration. A catalog entry needs `label` and `help` for it, because every creator reads them
+- Named values are shown as typed. A value that is no secret belongs here, not into `game_token`, which is sealed and never shown again
+- `url` is the official page about the value, with the rules of [`values`](#values-the-game-needs)
 - A value has up to 64 letters, digits, single spaces, `_`, `-` and `.`, no `..`, and starts and ends with a letter or digit. No context gives such text a meaning, so it needs no escaping. Values are not secret
 - `choices` limits the values further, up to 128
 - `resolve` writes the value into the templates as text. Woven gets a definition without variables, so an entry with them needs server 0.3.0 and any Woven

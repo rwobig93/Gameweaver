@@ -3,7 +3,8 @@
 //! A definition declares a variable with its default and, if it wants to, the values to choose
 //! from. Templates use it as `{{gw.var.<name>}}`, and a profile sets it. [`crate::resolve()`] writes
 //! the chosen value into the templates as plain text, so Woven never sees a variable and an older
-//! one takes such a definition as well.
+//! one takes such a definition as well. Without a default, a variable is `required`: the server
+//! refuses to start the game until a profile sets it.
 //!
 //! A value goes into arguments, environment variables and files of every format without
 //! escaping. [`is_value`] allows only text that has no meaning of its own in any of them.
@@ -32,14 +33,22 @@ pub struct Variable {
     /// Display name in the UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// The value while no profile sets one.
+    /// The value while no profile sets one. Not together with `required`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default: String,
+    /// The game does not start until somebody sets a value, and the creator of a server is asked
+    /// for one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub required: bool,
     /// The values to choose from; without any, every value that [`is_value`] takes will do.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
     /// What the value is for, in one or two sentences.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub help: Option<String>,
+    /// The official page about the value (`https` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 impl Variable {

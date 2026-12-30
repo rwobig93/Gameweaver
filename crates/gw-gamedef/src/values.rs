@@ -15,6 +15,9 @@ use crate::placeholders::{Placeholder, PlaceholderValues, Template};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ValueSpec {
+    /// What the company behind the game calls the value, for the forms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// The server does not start while the value is unset or empty.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,

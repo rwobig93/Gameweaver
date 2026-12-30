@@ -56,6 +56,14 @@ pub fn overlay_between(base: &Definition, target: &Definition) -> Kept {
             Some(now) if now.takes(value) => {
                 overlay.variables.insert(name.clone(), value.clone());
             }
+            Some(now) if value.is_empty() => lost.push(Difference::new(
+                format!("variables.{name}"),
+                format!("no longer asked for; the default `{}` applies", now.default),
+            )),
+            None if value.is_empty() => lost.push(Difference::new(
+                format!("variables.{name}"),
+                "no longer declared; write its value where it is used",
+            )),
             _ => {
                 fixed.insert(name.clone(), value.clone());
                 lost.push(Difference::new(

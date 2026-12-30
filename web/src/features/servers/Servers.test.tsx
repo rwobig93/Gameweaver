@@ -82,6 +82,7 @@ function server(over: Partial<Server> = {}): Server {
 		deleting: false,
 		generated_passwords: [],
 		missing_values: [],
+		missing_variables: [],
 		value_help: [],
 		degraded_steps: [],
 		license: null,
@@ -338,7 +339,7 @@ describe("ServerDetailPage", () => {
 	});
 
 	it("says which limits the game uses while they are empty", async () => {
-		const fallback = (name: string, value: number) => ({ name, required: false, default: value, help: "", url: "" });
+		const fallback = (name: string, value: number) => ({ name, label: null, required: false, default: value, help: "", url: "" });
 		stub(server({ value_help: [fallback("max_players", 8), fallback("memory_min_mb", 1024), fallback("memory_max_mb", 4096)] }));
 		await renderWithApp(page("config"));
 		expect(await screen.findByLabelText("Player limit")).toHaveAccessibleDescription("Empty for 8");
@@ -375,11 +376,15 @@ describe("ServerDetailPage", () => {
 		stub(
 			server({
 				missing_values: ["game_token"],
-				value_help: [{ name: "game_token", required: true, default: null, help: "Create one per server", url: "https://example.com/tokens" }],
+				missing_variables: [{ name: "address", label: "Host address" }],
+				value_help: [
+					{ name: "game_token", label: "Player ID", required: true, default: null, help: "Create one per server", url: "https://example.com/tokens" },
+				],
 			}),
 		);
 		await renderWithApp(page("config"));
-		expect(await screen.findByLabelText("Game token")).toBeInTheDocument();
+		expect(await screen.findByLabelText("Player ID")).toBeInTheDocument();
+		expect(screen.getByText(/does not start without Player ID and Host address/)).toBeInTheDocument();
 		expect(screen.getByText(/Create one per server/)).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: /example.com/ })).toHaveAttribute("href", "https://example.com/tokens");
 		expect(screen.queryByRole("button", { name: "Generate and save" })).not.toBeInTheDocument();

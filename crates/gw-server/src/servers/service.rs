@@ -46,7 +46,7 @@ use super::host_profile::{StartWith, archive_folder_on, definition_hash, paths_o
 use super::install_plan;
 use super::license::License;
 use super::limits::{ServerLimits, host_memory_bytes};
-use super::required_values::needs;
+use super::required_values::{check_chosen, needs};
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent};
 use crate::auth::{AuthState, now, timestamp};
@@ -806,6 +806,12 @@ impl ServerService {
         if !has_rcon {
             sealed.push(self.seal_generated(&server_id, SecretColumn::RconPassword)?);
         }
+        let chosen = ProfileOverlay {
+            variables: request.variables.clone(),
+            ..ProfileOverlay::default()
+        }
+        .normalized();
+        gw_gamedef::validate_overlay(&chosen).map_err(|e| ApiError::Validation(e.to_string()))?;
         let override_profile = ProfileRow {
             id: gw_db::new_id(),
             game_id: game.id.clone(),
@@ -815,8 +821,8 @@ impl ServerService {
             allow_auto_delete: false,
             origin: gw_db::repo::profiles::ORIGIN_NATIVE.to_owned(),
             review_required: false,
-            definition_json: format!(r#"{{"schema_version":{}}}"#, gw_gamedef::SCHEMA_VERSION),
-            schema_version: i64::from(gw_gamedef::SCHEMA_VERSION),
+            definition_json: serde_json::to_string(&chosen).map_err(ApiError::internal)?,
+            schema_version: i64::from(chosen.schema_version),
             version: 1,
             created_at: at.clone(),
             updated_at: at.clone(),
@@ -865,7 +871,8 @@ impl ServerService {
         };
         let (manual, profile) = {
             let layers = self.layers(&row).await?;
-            let effective = layers.effective(&stored_overlay(&override_profile)?);
+            let effective = layers.effective(&chosen);
+            check_chosen(&effective.resolved, &chosen)?;
             let definition = effective.resolved.to_definition();
             self.check_woven(&game.id, &definition, &host).await?;
             if let Some(license) = License::of(&self.db, &game.id, Some(&definition)).await? {

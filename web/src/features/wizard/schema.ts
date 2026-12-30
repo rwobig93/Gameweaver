@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { PasswordName, PasswordOption, PortRole, SettingOption } from "./api";
+import { VARIABLE_RULE, VARIABLE_VALUE } from "@/features/profiles/definition";
+import type { PasswordName, PasswordOption, PortRole, SettingOption, VariableOption } from "./api";
 
 /** Limits the server enforces; the wizard mirrors them so errors show before the request. */
 export const NAME_MAX = 64;
@@ -40,6 +41,8 @@ export interface WizardValues {
 	adminPassword: string;
 	rconPassword: string;
 	gameToken: string;
+	/** Named values of the game; not secret. */
+	variables: Record<string, string>;
 }
 
 /** The fields that are never stored in the browser. */
@@ -63,6 +66,7 @@ export const EMPTY_VALUES: WizardValues = {
 	adminPassword: "",
 	rconPassword: "",
 	gameToken: "",
+	variables: {},
 };
 
 /** What a step needs besides the values: the server's description of the game and host. */
@@ -70,6 +74,8 @@ export interface StepContext {
 	settings: readonly SettingOption[];
 	/** Passwords the game says something about, and its token when it takes one. */
 	passwords: readonly PasswordOption[];
+	/** Named values the game cannot start without. */
+	variables: readonly VariableOption[];
 	/** Roles the chosen host would allocate; manual ports are asked for these. */
 	portRoles: readonly PortRole[];
 	eulaRequired: boolean;
@@ -109,6 +115,13 @@ export function stepSchema(step: StepId, context: StepContext): z.ZodType<Wizard
 					const message = numberIssue(values[key], setting);
 					if (message) {
 						ctx.addIssue({ code: "custom", path: [key], message });
+					}
+				}
+				for (const variable of context.variables) {
+					const value = (values.variables[variable.name] ?? "").trim();
+					const message = value === "" ? "The game does not start without it" : VARIABLE_VALUE.test(value) ? null : VARIABLE_RULE;
+					if (message) {
+						ctx.addIssue({ code: "custom", path: ["variables", variable.name], message });
 					}
 				}
 				const min = Number(values.memoryMinMb);
@@ -231,7 +244,7 @@ export function validateStep(step: StepId, values: WizardValues, context: StepCo
 export function stepOfField(field: string): StepId {
 	if (field === "gameId") return "game";
 	if (field === "hostId") return "host";
-	if (field === "sharedProfileId" || field === "maxPlayers" || field.startsWith("memory")) return "settings";
+	if (field === "sharedProfileId" || field === "maxPlayers" || field.startsWith("memory") || field.startsWith("variables.")) return "settings";
 	if (field === "eulaAccepted") return "review";
 	return "access";
 }
@@ -250,6 +263,7 @@ export const persistedSchema = z.object({
 		memoryMinMb: z.string().max(12),
 		memoryMaxMb: z.string().max(12),
 		portMode: z.enum(["auto", "manual"]),
+		variables: z.record(z.string().max(32), z.string().max(128)).default({}),
 		ports: z.object({ game: z.string().max(6), peer: z.string().max(6), query: z.string().max(6), rcon: z.string().max(6) }),
 	}),
 });

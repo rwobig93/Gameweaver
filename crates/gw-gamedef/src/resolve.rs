@@ -5,7 +5,7 @@
 //! Resolution never fails: patches that point at something a lower layer no longer has are
 //! skipped and reported as warnings, so a changed game default cannot stop a server.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -347,8 +347,31 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    /// The effective definition without provenance, as Woven receives and re-validates it.
+    /// The effective definition without provenance, as Woven receives and re-validates it. It
+    /// declares only the variables that nobody gave a value yet, and no such definition starts.
     pub fn to_definition(&self) -> Definition {
+        let mut definition = self.without_variables();
+        let open: BTreeSet<&str> = definition.used_variables().collect();
+        let left = self
+            .variables
+            .iter()
+            .filter(|(name, variable)| variable.value.is_empty() && open.contains(name.as_str()));
+        let left = left
+            .map(|(name, variable)| (name.clone(), variable.spec.clone()))
+            .collect();
+        definition.variables = left;
+        definition
+    }
+
+    /// The variables the game needs and no layer sets. One that no template uses any more,
+    /// because a profile replaced it, is not needed.
+    pub fn missing_variables(&self) -> BTreeMap<String, Variable> {
+        let mut left = self.to_definition().variables;
+        left.retain(|_, variable| variable.required);
+        left
+    }
+
+    fn without_variables(&self) -> Definition {
         Definition {
             schema_version: self.schema_version,
             resources: self

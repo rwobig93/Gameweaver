@@ -778,6 +778,14 @@ impl Entry {
                     ));
                 }
             }
+            for (name, variable) in &definition.variables {
+                if variable.required && (variable.label.is_none() || variable.help.is_none()) {
+                    problems.push(format!(
+                        "definition: variables.{name}: a required value needs `label` and `help`, \
+                         because every creator of a server is asked for it"
+                    ));
+                }
+            }
             if definition.steam_branch.is_some() && self.source() == GameSource::Manual {
                 problems.push("definition: steam_branch: only for Steam games".to_owned());
             }

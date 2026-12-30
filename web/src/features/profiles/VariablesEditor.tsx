@@ -1,6 +1,7 @@
 import { Section, Stack } from "@/components/layout";
 import { Button, Select, Text, TextField } from "@/components/ui";
-import type { Overlay, ResolvedVariable } from "./definition";
+import { ValueNote } from "@/features/servers/ValueNote";
+import { type Overlay, type ResolvedVariable, VARIABLE_RULE, VARIABLE_VALUE } from "./definition";
 
 export interface VariablesEditorProps {
 	variables: Readonly<Record<string, ResolvedVariable>> | undefined;
@@ -12,8 +13,7 @@ export interface VariablesEditorProps {
 	onChange: (name: string, value: string | null) => void;
 }
 
-/** The server checks the same rule. */
-const VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9_. -]{0,62}[A-Za-z0-9])?$/;
+const MISSING = "The game does not start without it";
 
 /** The values the game lets the user choose, such as the map. Shows nothing when there are none. */
 export function VariablesEditor({ variables = {}, overlay, readOnly = false, level = 3, onChange }: VariablesEditorProps) {
@@ -28,7 +28,8 @@ export function VariablesEditor({ variables = {}, overlay, readOnly = false, lev
 					const own = overlay?.variables?.[name];
 					const shown = own ?? value;
 					const label = spec.label ?? name;
-					const hint = [spec.help, `Default: ${spec.default}`].filter(Boolean).join(". ");
+					const hint = [spec.help, spec.default ? `Default: ${spec.default}` : ""].filter(Boolean).join(". ");
+					const problem = shown === "" && spec.required ? MISSING : VARIABLE_VALUE.test(shown) ? undefined : VARIABLE_RULE;
 					return (
 						<div key={name}>
 							{spec.choices?.length ? (
@@ -37,6 +38,8 @@ export function VariablesEditor({ variables = {}, overlay, readOnly = false, lev
 									showLabel
 									hint={hint}
 									value={shown}
+									placeholder="Choose a value"
+									error={shown === "" ? MISSING : undefined}
 									disabled={readOnly}
 									options={spec.choices.map((choice) => ({ value: choice, label: choice }))}
 									onValueChange={(next) => onChange(name, next)}
@@ -49,10 +52,11 @@ export function VariablesEditor({ variables = {}, overlay, readOnly = false, lev
 									readOnly={readOnly}
 									autoComplete="off"
 									spellCheck={false}
-									error={VALUE.test(shown) ? undefined : "Up to 64 letters, digits, spaces, _ - and ., with a letter or digit at both ends"}
+									error={problem}
 									onChange={(event) => onChange(name, event.target.value)}
 								/>
 							)}
+							<ValueNote help={null} url={spec.url ?? null} />
 							{own !== undefined && !readOnly ? (
 								<Button intent="neutral" aria-label={`Reset ${label} to the inherited value`} onClick={() => onChange(name, null)}>
 									Reset to inherited

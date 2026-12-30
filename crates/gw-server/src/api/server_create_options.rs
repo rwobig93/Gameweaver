@@ -12,7 +12,7 @@ use gw_db::DbError;
 use gw_db::repo::games::{GameRepo, SqlGameRepo};
 use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
-use gw_gamedef::{Definition, Placeholder, ProfileOverlay};
+use gw_gamedef::{Definition, Placeholder, ProfileOverlay, Resolved, resolve};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
@@ -148,6 +148,9 @@ struct SettingOption {
 struct PasswordOption {
     /// `password`, `admin_password`, `rcon_password` or `game_token`.
     kind: &'static str,
+    /// What the company behind the game calls it.
+    #[schema(required = true)]
+    label: Option<String>,
     /// The game cannot start without it.
     required: bool,
     /// The server gets a random one unless the creator sets one.
@@ -158,6 +161,38 @@ struct PasswordOption {
     /// The official page about it, an `https` address.
     #[schema(required = true)]
     url: Option<String>,
+}
+
+/// A named value the game cannot start without, which the creator has to set. It is not secret.
+#[derive(Debug, Serialize, ToSchema)]
+struct VariableOption {
+    /// Its name, the key in `variables` of the create request.
+    name: String,
+    /// What to call it.
+    label: String,
+    /// The values to choose from; empty when any will do.
+    choices: Vec<String>,
+    /// What it is for and where to get it.
+    #[schema(required = true)]
+    help: Option<String>,
+    /// The official page about it, an `https` address.
+    #[schema(required = true)]
+    url: Option<String>,
+}
+
+impl VariableOption {
+    fn all(resolved: &Resolved) -> Vec<Self> {
+        let missing = resolved.missing_variables().into_iter();
+        missing
+            .map(|(name, variable)| Self {
+                label: variable.label.unwrap_or_else(|| name.clone()),
+                name,
+                choices: variable.choices,
+                help: variable.help,
+                url: variable.url,
+            })
+            .collect()
+    }
 }
 
 /// The currency, present while it is enabled.
@@ -183,6 +218,8 @@ struct CreateOptions {
     settings: Vec<SettingOption>,
     /// The passwords the game says something about, and its token when it takes one.
     passwords: Vec<PasswordOption>,
+    /// The named values the creator has to set; one that the shared profile sets is not here.
+    variables: Vec<VariableOption>,
     /// The currency and the caller's balance; absent while the currency is off.
     #[schema(required = true)]
     currency: Option<CurrencyOption>,
@@ -244,6 +281,7 @@ fn passwords_of(definition: &Definition) -> Vec<PasswordOption> {
         .filter(|(value, _)| value.is_secret())
         .map(|(value, spec)| PasswordOption {
             kind: value.name(),
+            label: spec.label,
             required: spec.required,
             generated: spec.generate,
             help: spec.help,
@@ -311,8 +349,10 @@ async fn options(
             DbError::NotFound => ApiError::not_found("no such game"),
             other => ApiError::internal(other),
         })?;
-    let definition = match &query.shared_profile_id {
-        None => default_definition(&db, &game.id).await?,
+    let resolved = match &query.shared_profile_id {
+        None => default_definition(&db, &game.id)
+            .await?
+            .map(|definition| resolve(&definition, None, &ProfileOverlay::default())),
         Some(id) => {
             let shared = state
                 .servers()?
@@ -326,13 +366,13 @@ async fn options(
                 Some(default) => Some(
                     ProfileLayers::parse(&default, Some(&shared))?
                         .effective(&ProfileOverlay::default())
-                        .resolved
-                        .to_definition(),
+                        .resolved,
                 ),
                 None => None,
             }
         }
     };
+    let definition = resolved.as_ref().map(Resolved::to_definition);
     let woven = state.woven()?;
     let currency = Currency::of(&state)?;
     let creator = authz.account_id().map(str::to_owned);
@@ -435,6 +475,7 @@ async fn options(
         acceptances,
         settings,
         passwords,
+        variables: resolved.as_ref().map_or_default(VariableOption::all),
         currency: shown,
     }))
 }

@@ -15,7 +15,8 @@ use std::net::IpAddr;
 
 use axum::http::StatusCode;
 use gw_db::repo::game_servers::{DESIRED_RUNNING, GameServerRepo, GameServerRow, SecretColumn};
-use gw_gamedef::{Definition, Placeholder, ValueSpec};
+use gw_gamedef::variables::Variable;
+use gw_gamedef::{Definition, Placeholder, ProfileOverlay, Resolved, ValueSpec};
 use secrecy::SecretString;
 
 use super::config::ConfigBuilder;
@@ -102,11 +103,65 @@ pub fn missing(row: &GameServerRow, definition: &Definition) -> Vec<Placeholder>
         .collect()
 }
 
+/// A named value the game needs and a server lacks.
+#[derive(Debug)]
+pub struct MissingVariable {
+    /// Its name in the definition.
+    pub name: String,
+    /// What the forms call it.
+    pub label: String,
+}
+
+impl MissingVariable {
+    fn all(resolved: &Resolved) -> Vec<Self> {
+        let missing = resolved.missing_variables().into_iter();
+        missing
+            .map(|(name, variable)| Self::new(name, &variable))
+            .collect()
+    }
+
+    fn new(name: String, variable: &Variable) -> Self {
+        let label = variable.label.clone().unwrap_or_else(|| name.clone());
+        Self { name, label }
+    }
+}
+
+/// Refuses a new server whose creator chose a named value the game does not take, or left one
+/// out that the game needs.
+pub(super) fn check_chosen(resolved: &Resolved, chosen: &ProfileOverlay) -> Result<(), ApiError> {
+    for (name, value) in &chosen.variables {
+        let Some(variable) = resolved.variables.get(name) else {
+            return Err(ApiError::Validation(format!(
+                "variables.{name}: the game has no such value"
+            )));
+        };
+        if !variable.spec.takes(value) {
+            return Err(ApiError::Validation(format!(
+                "variables.{name}: the game does not offer this value"
+            )));
+        }
+    }
+    let missing = MissingVariable::all(resolved);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = missing
+        .iter()
+        .map(|m| format!("`{}` (variables.{})", m.label, m.name))
+        .collect();
+    Err(ApiError::Validation(format!(
+        "the game does not start without {}; set it",
+        names.join(" and ")
+    )))
+}
+
 /// What a game needs of the values of one server.
 #[derive(Debug, Default)]
 pub struct ValueNeeds {
     /// The values the server lacks.
     pub missing: Vec<Placeholder>,
+    /// The named values of the game that nobody chose for the server.
+    pub missing_variables: Vec<MissingVariable>,
     /// The values the definition has something to say about, and the token when the game takes
     /// one.
     pub told: Vec<(Placeholder, ValueSpec)>,
@@ -129,9 +184,19 @@ pub(super) fn needs(definition: &Definition, kind: PasswordKind) -> bool {
         .any(|value| value == kind.placeholder())
 }
 
-fn refusal(missing: &[Placeholder]) -> ApiError {
-    let names: Vec<&str> = missing.iter().copied().map(label_of).collect();
-    let generate = if missing.iter().any(|value| value.is_password()) {
+fn refusal(needs: &ValueNeeds) -> ApiError {
+    let own = |value: Placeholder| {
+        let mut told = needs.told.iter();
+        let (_, spec) = told.find(|(told, _)| *told == value)?;
+        Some(format!("`{}`", spec.label.as_ref()?))
+    };
+    let values = needs.missing.iter().copied();
+    let variables = needs.missing_variables.iter();
+    let names: Vec<String> = values
+        .map(|value| own(value).unwrap_or_else(|| label_of(value).to_owned()))
+        .chain(variables.map(|variable| format!("`{}`", variable.label)))
+        .collect();
+    let generate = if needs.missing.iter().any(|value| value.is_password()) {
         " or have a password generated there"
     } else {
         ""
@@ -155,6 +220,7 @@ impl ServerService {
                 let definition = effective.resolved.to_definition();
                 Ok(ValueNeeds {
                     missing: missing(row, &definition),
+                    missing_variables: MissingVariable::all(&effective.resolved),
                     told: told(&definition),
                 })
             }
@@ -165,6 +231,7 @@ impl ServerService {
 
     /// Refuses `action` when it starts the game of `row` and a value the game needs is missing.
     /// An update of a running server ends with a start as well, so it does not even stop it.
+    /// Without a named value the definition is not complete, so it goes to no host at all.
     pub(super) async fn check_required_values(
         &self,
         row: &GameServerRow,
@@ -175,14 +242,19 @@ impl ServerService {
             ServerAction::Update { .. } => row.desired_state == DESIRED_RUNNING,
             _ => false,
         };
-        if !starts {
+        let brings =
+            starts || matches!(action, ServerAction::Install | ServerAction::Update { .. });
+        if !brings {
             return Ok(());
         }
-        let missing = self.value_needs(row).await?.missing;
-        if missing.is_empty() {
+        let mut needs = self.value_needs(row).await?;
+        if !starts {
+            needs.missing.clear();
+        }
+        if needs.missing.is_empty() && needs.missing_variables.is_empty() {
             Ok(())
         } else {
-            Err(refusal(&missing))
+            Err(refusal(&needs))
         }
     }
 

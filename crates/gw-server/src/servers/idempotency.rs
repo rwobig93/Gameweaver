@@ -38,6 +38,10 @@ pub const KEY_REUSED: &str = "idempotency_key_reused";
 pub fn request_hash(request: &CreateRequest) -> String {
     let mut hasher = Sha256::new();
     let limit = |value: Option<i64>| value.map_or_else(String::new, |v| v.to_string());
+    let mut add = |part: &str| {
+        hasher.update(part.len().to_le_bytes());
+        hasher.update(part.as_bytes());
+    };
     for part in [
         request.name.as_str(),
         request.host_id.as_str(),
@@ -49,8 +53,11 @@ pub fn request_hash(request: &CreateRequest) -> String {
         limit(request.limits.memory_min_mb).as_str(),
         limit(request.limits.memory_max_mb).as_str(),
     ] {
-        hasher.update(part.len().to_le_bytes());
-        hasher.update(part.as_bytes());
+        add(part);
+    }
+    for (name, value) in &request.variables {
+        add(name);
+        add(value);
     }
     hasher.finalize().iter().fold(String::new(), |mut out, b| {
         let _ = write!(out, "{b:02x}");
@@ -182,6 +189,7 @@ mod tests {
             is_private: false,
             eula_accepted: false,
             limits: crate::servers::limits::ServerLimits::default(),
+            variables: std::collections::BTreeMap::new(),
         }
     }
 
@@ -195,6 +203,9 @@ mod tests {
         assert_ne!(request_hash(&base), request_hash(&other));
         other = request("a");
         other.shared_profile_id = Some("p".into());
+        assert_ne!(request_hash(&base), request_hash(&other));
+        other = request("a");
+        other.variables.insert("map".into(), "Island".into());
         assert_ne!(request_hash(&base), request_hash(&other));
     }
 }

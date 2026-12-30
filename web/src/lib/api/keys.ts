@@ -41,7 +41,7 @@ export const queryKeys = {
 	wizard: {
 		games: () => ["wizard", "games"] as const,
 		profiles: (gameId: string) => ["wizard", "profiles", gameId] as const,
-		options: (gameId: string, hostId: string | null) => ["wizard", "options", gameId, hostId] as const,
+		options: (gameId: string, hostId: string | null, sharedProfileId: string | null) => ["wizard", "options", gameId, hostId, sharedProfileId] as const,
 	},
 	serverConsole: {
 		snapshot: (id: string, step: string | null) => ["server", id, "console", step] as const,
