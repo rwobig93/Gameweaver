@@ -151,6 +151,12 @@ A job that overrides `before_script` drops the preflight; include it again with 
 
 Run it locally to see what a machine has, for example `bash scripts/ci/linux-preflight.sh rust cargo-nextest`.
 
+### Full runner disk
+
+The preflight warns (it never fails) when the build directory or the temp directory has less than 15 GiB free (`GW_PREFLIGHT_MIN_FREE_GIB`).
+
+It cannot warn when the disk is already full: the job then dies in the runner's own shell, before any script of this repository starts. Recognize it by `printf: write error: No space left on device` within seconds of the job start. **Clearing the disk of that runner is the fix** ([Runner host maintenance](ci-runners.md#runner-host-maintenance)). Retrying helps only when the retry lands on another runner.
+
 ## Validating the configuration
 
 GitLab CI Lint needs a token on the API, so validate in the UI: CI/CD > Editor > Validate (or Lint). `lint:ci-config` additionally runs `yq` over the CI YAML when the image provides it and skips otherwise.

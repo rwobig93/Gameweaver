@@ -16,6 +16,9 @@
 #   PIPELINE_IMAGE          image name quoted in error messages
 #   GW_PREFLIGHT_STRICT     1 = version mismatch fails, 0 = warns; default 1 on the
 #                           main branch pipeline (release), otherwise 0
+#   GW_PREFLIGHT_MIN_FREE_GIB
+#                           warn when the build or the temp directory has less free space than
+#                           this many GiB; default 15
 #
 # Exit: 0 all tools present (mismatches warn unless strict); 1 a tool is missing, its
 #   probe failed, or a mismatch occurred in strict mode. Makes no network requests.
@@ -33,6 +36,21 @@ fi
 
 # Memory visible to the job, to size CARGO_BUILD_JOBS from job logs.
 log_info "memory: $(awk '/MemTotal|MemAvailable/ {printf "%s %d MiB; ", $1, $2/1024}' /proc/meminfo 2>/dev/null)cgroup limit $(head -qn 1 /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null | head -n 1), cpus $(nproc 2>/dev/null)"
+
+# A full runner disk surfaces later as unrelated errors, so name it up front. Warns only.
+min_free_gib="${GW_PREFLIGHT_MIN_FREE_GIB:-15}"
+if [[ ! "$min_free_gib" =~ ^[0-9]{1,6}$ ]]; then
+    log_warn "GW_PREFLIGHT_MIN_FREE_GIB is not a whole number; using 15"
+    min_free_gib=15
+fi
+for dir in "${CI_PROJECT_DIR:-$GW_ROOT}" "${TMPDIR:-/tmp}"; do
+    free_kib="$(df -Pk "$dir" 2>/dev/null | awk 'NR == 2 { print $4 }')" || free_kib=""
+    if [[ ! "$free_kib" =~ ^[0-9]+$ ]]; then
+        log_warn "free disk space of $dir could not be read"
+    elif ((free_kib < 10#$min_free_gib * 1048576)); then
+        log_warn "low disk space: $((free_kib / 1048576)) GiB free for $dir, below $min_free_gib GiB; clear the disk of the runner (docs/dev/ci.md#preflight)"
+    fi
+done
 
 first_version() { grep -Eo "${VERSION_RE:-[0-9]+\.[0-9]+\.[0-9]+}" | head -n 1 || true; }
 
