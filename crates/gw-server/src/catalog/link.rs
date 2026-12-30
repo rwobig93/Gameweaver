@@ -668,7 +668,8 @@ impl Links {
                 DbError::Conflict => ApiError::Conflict("the slug is already in use".into()),
                 other => link_error(other),
             })??;
-        Ok(row)
+        // Linking gave the game its default profile.
+        self.games.get(&row.id).await.map_err(ApiError::internal)
     }
 
     /// Let the new `game` follow `target`, in the transaction that creates it.

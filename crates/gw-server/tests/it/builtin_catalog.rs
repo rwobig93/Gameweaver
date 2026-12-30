@@ -30,6 +30,7 @@ async fn adding_minecraft_java_creates_game_profile_and_check() {
 
         let stored = SqlGameRepo::new(db.clone()).get(&game.id).await.unwrap();
         assert!(stored.default_profile_id.is_some());
+        assert_eq!(game.default_profile_id, stored.default_profile_id);
         let profile = SqlProfileRepo::new(db.clone())
             .default_for_game(&game.id)
             .await
