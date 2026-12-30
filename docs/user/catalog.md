@@ -128,7 +128,7 @@ Gameweaver links by itself only games whose default profile and version check no
 
 **Take over games with an edited default profile** in **Admin > Settings** is off by default. When on, the daily check also links games you edited, and their changes move to **Local changes** as above. Games you unlinked stay unlinked
 
-This happens without a preview, so changes that cannot move, such as ports, are lost without a list. To see them first, leave the setting off and link each game by hand
+Changes that cannot move, such as ports, are lost. Admins get one notice for each game that lists the first ten of them, and the entry `game.catalog_link` in **Admin > Audit** lists up to 200. To see them before anything changes, leave the setting off and link each game by hand
 
 ## What Untested means
 

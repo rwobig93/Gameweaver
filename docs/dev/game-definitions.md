@@ -283,7 +283,7 @@ Admins get one notice, not one per run: after 3 failed runs in a row, when the n
 ### Which games get an entry
 
 - A game that follows the catalog gets every newer version of its entry.
-- A game without an entry is linked by itself only when it was never edited: its default profile is empty or equals what an earlier release added (`catalog/released/`), and one entry fits it. With `catalog.overwrite_edited` edited games are linked too, with their edits in the profile **Local changes**.
+- A game without an entry is linked by itself only when it was never edited: its default profile is empty or equals what an earlier release added (`catalog/released/`), and one entry fits it. With `catalog.overwrite_edited` edited games are linked too, with their edits in the profile **Local changes**. What no profile can keep (`not_moved`) goes to the `changes` of the audit entry and to one admin notice per game; an update that drops local settings reports them the same way.
 - A game that follows an upstream, or that somebody unlinked, is left alone. This also holds when it was unlinked while the run was going on.
 - With `catalog.source` = `off` no game is linked by itself, not even a new one of the Steam sync. Admins can still link a game by hand.
 

@@ -186,6 +186,36 @@ async fn an_edited_game_is_taken_over_only_when_the_setting_says_so() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_take_over_lists_what_could_not_be_moved() {
+    with_each_backend(|db, _| async move {
+        let mut edited = released();
+        edited["ports"]["ports"][1]["protocol"] = json!("udp");
+        let source = source(&db, &edited).await;
+        source.publish("github", &Publish::new(1));
+        source.set("catalog.overwrite_edited", json!(true)).await;
+        let report = source.run().await;
+        assert_eq!(report.applied.linked, 1, "{report}");
+
+        let events = source.world.app.audit.events();
+        let event = events
+            .iter()
+            .find(|e| e.action == "game.catalog_link")
+            .unwrap();
+        assert!(event.summary.contains("are lost"), "{}", event.summary);
+        assert_eq!(
+            event.changes,
+            Some(json!({ "ports": { "after": "the ports of the game apply" } }))
+        );
+        let lost = "Local changes of a game were lost";
+        assert_eq!(source.notices().await, [lost]);
+        // Told once: the next run has nothing to do.
+        source.run().await;
+        assert_eq!(source.notices().await, [lost]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_update_reaches_only_what_no_layer_sets() {
     with_each_backend(|db, _| async move {
         let source = linked(&db).await;

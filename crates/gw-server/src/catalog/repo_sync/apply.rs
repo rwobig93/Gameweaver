@@ -17,7 +17,7 @@ use gw_db::repo::catalog::{CatalogRepo, GameCatalogRow, SqlCatalogRepo};
 use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_db::repo::games::{GameManager, GameRepo, GameRow, MANAGED_CATALOG, SqlGameRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
-use gw_gamedef::Definition;
+use gw_gamedef::{Definition, Difference};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -151,12 +151,63 @@ impl Held {
         if self.details.len() > MAX_NAMED {
             lines.push(format!("and {} more", self.details.len() - MAX_NAMED));
         }
-        lines
-            .join("\n")
-            .chars()
-            .filter(|c| *c == '\n' || !c.is_control())
-            .collect()
+        notice_text(&lines)
     }
+}
+
+/// Local changes of a game that no profile could keep when it got its entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotKept {
+    /// The game.
+    pub game_name: String,
+    /// The changes, with what applies instead.
+    pub changes: Vec<Difference>,
+}
+
+impl NotKept {
+    /// The text for admins.
+    pub fn notice(&self) -> String {
+        let mut lines = vec![format!(
+            "{} got its catalog entry, and these local changes could not be moved to a \
+             profile:",
+            label(&self.game_name)
+        )];
+        for change in self.changes.iter().take(MAX_NAMED) {
+            lines.push(format!("{}: {}", label(&change.location), change.message));
+        }
+        if self.changes.len() > MAX_NAMED {
+            lines.push(format!(
+                "and {} more, see the audit log",
+                self.changes.len() - MAX_NAMED
+            ));
+        }
+        notice_text(&lines)
+    }
+
+    /// The changes of the audit entry: by location, what applies instead.
+    fn audited(&self) -> serde_json::Value {
+        let mut fields: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for change in &self.changes {
+            fields
+                .entry(label(&change.location))
+                .or_default()
+                .push(&change.message);
+        }
+        fields
+            .into_iter()
+            .map(|(field, messages)| (field, serde_json::json!({ "after": messages.join("; ") })))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    }
+}
+
+/// The lines of a notice without control characters.
+fn notice_text(lines: &[String]) -> String {
+    lines
+        .join("\n")
+        .chars()
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect()
 }
 
 /// A game that an internal error kept from its entry; the next run tries again.
@@ -183,6 +234,8 @@ pub struct Applied {
     pub busy: usize,
     /// Entries that wait.
     pub held: Vec<Held>,
+    /// Games that got an entry and lost local changes to it.
+    pub not_kept: Vec<NotKept>,
     /// Games with an internal error.
     pub failed: Vec<Failure>,
 }
@@ -484,18 +537,25 @@ impl Applier {
                     applied.updated += 1;
                     ("game.catalog_update", "updated")
                 };
-                self.auth.audit(
-                    AuditEvent::new(action, AuditActor::System { name: JOB_NAME })
-                        .target("game", &game.id)
-                        .summary(format!(
-                            "{what} {} {} the catalog entry {}; {} servers get it at their next \
-                             start",
-                            label(&game.name),
-                            if links { "to" } else { "from" },
-                            entry.id(),
-                            outcome.servers
-                        )),
+                let mut summary = format!(
+                    "{what} {} {} the catalog entry {}; {} servers get it at their next start",
+                    label(&game.name),
+                    if links { "to" } else { "from" },
+                    entry.id(),
+                    outcome.servers
                 );
+                let mut event = AuditEvent::new(action, AuditActor::System { name: JOB_NAME })
+                    .target("game", &game.id);
+                if !outcome.not_moved.is_empty() {
+                    let lost = NotKept {
+                        game_name: game.name.clone(),
+                        changes: outcome.not_moved,
+                    };
+                    summary.push_str("; local changes that no profile can keep are lost");
+                    event = event.changes(lost.audited());
+                    applied.not_kept.push(lost);
+                }
+                self.auth.audit(event.summary(summary));
             }
             Ok(Attempt::Held(held)) => applied.held.push(held),
             // Somebody changed the game at the same time.
@@ -688,6 +748,28 @@ mod tests {
         outcome.servers = 0;
         outcome.servers_with_new_issues.clear();
         assert_eq!(reason(&outcome, false), None);
+    }
+
+    #[test]
+    fn a_notice_lists_what_was_lost_and_says_where_the_rest_is() {
+        let lost = NotKept {
+            game_name: "Game".to_owned(),
+            changes: (0..MAX_NAMED + 2)
+                .map(|i| Difference {
+                    location: format!("ports.p{i:02}\u{7}"),
+                    message: "the ports of the game apply".to_owned(),
+                })
+                .collect(),
+        };
+        let text = lost.notice();
+        assert!(text.contains("ports.p00"), "{text}");
+        assert!(!text.contains("ports.p11"), "{text}");
+        assert!(text.contains("and 2 more"), "{text}");
+        assert!(!text.contains('\u{7}'), "{text}");
+        assert_eq!(
+            lost.audited().as_object().map(serde_json::Map::len),
+            Some(12)
+        );
     }
 
     #[test]

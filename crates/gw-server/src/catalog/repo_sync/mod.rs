@@ -345,6 +345,10 @@ impl CatalogSync {
                     images.request_run();
                 }
                 self.tell_waiting(&report.applied, state).await;
+                for lost in &report.applied.not_kept {
+                    self.tell_admins("Local changes of a game were lost", &lost.notice())
+                        .await;
+                }
             }
         }
         Ok(report)
