@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use gw_gamedef::{Definition, ItemId, Os};
+use gw_gamedef::{ConfigItem, ContentType, Definition, ItemId, Os, formats};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,7 +50,26 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: BASE_WOVEN_VERSION,
     },
+    // XML elements picked by an attribute.
+    Feature {
+        used: |entry| {
+            entry.parsed().is_some_and(|definition| {
+                let mut xml = xml_items(&definition);
+                xml.any(|(_, item)| formats::xml::selects(&item.id()))
+            })
+        },
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
 ];
+
+/// Every item of an XML file with the key of its resource.
+fn xml_items(definition: &Definition) -> impl Iterator<Item = (&str, &ConfigItem)> {
+    let files = definition.resources.iter();
+    files
+        .filter(|resource| resource.content == ContentType::Xml)
+        .flat_map(|resource| resource.items.iter().map(|item| (&*resource.key, item)))
+}
 
 /// Catalog metadata of a game.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, JsonSchema)]
@@ -563,6 +582,11 @@ impl Entry {
                     step.key
                 ));
             }
+            for (resource, item) in xml_items(definition) {
+                if let Err(error) = formats::xml::check_locator(&item.id()) {
+                    problems.push(format!("definition: resource `{resource}`: {error}"));
+                }
+            }
             self.changes.check(definition, &mut problems);
         }
         match definition {
@@ -573,6 +597,11 @@ impl Entry {
             }),
             _ => Err(problems),
         }
+    }
+
+    /// The definition, when it can be read.
+    fn parsed(&self) -> Option<Definition> {
+        Definition::from_json(&self.definition.to_string()).ok()
     }
 
     fn check_version_check(&self, problems: &mut Vec<String>) -> Option<CheckSetup> {

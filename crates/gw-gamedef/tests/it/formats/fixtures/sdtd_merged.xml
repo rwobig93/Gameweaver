@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<ServerSettings>
+	<!-- GENERAL SERVER SETTINGS -->
+	<property name="ServerName"						value="Tom &amp; &quot;Ann&quot;"/>			<!-- Whatever you want the name of the server to be. -->
+	<property name="ServerPort"				value="27000"/>
+	<property value='x' name='ServerPassword' />
+	<!--property name="ServerPort"				value="1"/-->
+	<property name="EACEnabled" value="true"></property>
+	<property name="UserDataFolder" value="./data"/>
+	<!-- <property name="UserDataFolder" value="absolute path" /> -->
+</ServerSettings>

@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<ServerSettings>
+	<!-- GENERAL SERVER SETTINGS -->
+	<property name="ServerName"						value="My Game Host"/>			<!-- Whatever you want the name of the server to be. -->
+	<property name="ServerPort"				value="26900"/>
+	<property value='' name='ServerPassword' />
+	<!--property name="ServerPort"				value="1"/-->
+	<property name="EACEnabled" value="true"></property>
+	<!-- <property name="UserDataFolder" value="absolute path" /> -->
+</ServerSettings>

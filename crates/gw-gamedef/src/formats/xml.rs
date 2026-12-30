@@ -8,8 +8,16 @@
 //! | `a/b/c` | The character data of element `c` |
 //! | `a/b[@attr]` or `a/b/@attr` | The attribute `attr` of element `b` |
 //!
+//! A step below the root may pick one of several elements of the same name by an attribute:
+//! `ServerSettings/property[@name='ServerPort']/@value`. The value stands in single or double
+//! quotes, is compared with the attribute as a reader sees it, and may hold a `/`. More than one
+//! element that fits is a conflict. A step without a selector is the first element of its name.
+//! An item that writes an attribute another item selects by is refused, because the next apply
+//! would pick something else.
+//!
 //! The first step must be the document's root element. Missing elements and attributes are
-//! created (an empty document gets an XML declaration and the new root). Elements with child
+//! created, a selected element with the attribute it is selected by (an empty document gets an
+//! XML declaration and the new root). Elements with child
 //! elements cannot take character data; that is a conflict, never an overwrite. A merge refuses
 //! items that set the text of an element and put another element into it, because the next apply
 //! would meet that conflict.
@@ -24,10 +32,13 @@
 //! limits depth and element count. A document with more than one byte order mark is refused, and
 //! so is a result the engine could not read again.
 
+use std::collections::HashMap;
+
 use quick_xml::Reader;
+use quick_xml::escape::{escape, unescape};
 use quick_xml::events::Event;
 
-use super::{Format, FormatError, Mode, Overlap, Place, check_size, nested, prepare};
+use super::{Format, FormatError, Mode, Overlap, check_size, prepare};
 use crate::model::{ConfigItem, ItemId};
 use crate::placeholders::RenderedItem;
 
@@ -37,6 +48,8 @@ pub struct Xml;
 
 const MAX_DEPTH: usize = 128;
 const MAX_ELEMENTS: usize = 100_000;
+/// Longest value of a selector.
+const MAX_SELECTOR_VALUE: usize = 200;
 const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"utf-8\"?>";
 
 impl Format for Xml {
@@ -76,49 +89,220 @@ impl Format for Xml {
     }
 }
 
-/// The places `targets` set, for [`nested`]: only an item without an attribute sets the text.
-fn places<'a>(targets: impl Iterator<Item = (usize, &'a Target)>) -> Vec<Place<'a>> {
-    targets
-        .map(|(index, target)| Place {
-            index,
-            steps: &target.steps,
-            whole: target.attr.is_none(),
-        })
-        .collect()
+/// Element names from the root down, without selectors.
+type Names<'a> = Vec<&'a str>;
+
+/// The targets that get in each other's way, as indexes into `targets`.
+struct Clashes {
+    /// The first is in an element the second may set the text of: one pair for each lower
+    /// target, with the nearest upper one, and of equal ones the last.
+    nested: Vec<(usize, usize)>,
+    /// The first writes an attribute the second selects by.
+    unstable: Vec<(usize, usize)>,
 }
 
+impl Clashes {
+    fn of(targets: &[Target]) -> Self {
+        let mut texts: HashMap<Names<'_>, Vec<usize>> = HashMap::new();
+        let mut selected: HashMap<(Names<'_>, &str), usize> = HashMap::new();
+        for (index, target) in targets.iter().enumerate() {
+            if target.attr.is_none() {
+                texts.entry(target.names()).or_default().push(index);
+            }
+            for (depth, step) in target.steps.iter().enumerate() {
+                if let Some(select) = &step.select {
+                    let names = target.steps[..=depth].iter().map(|s| s.name.as_str());
+                    selected
+                        .entry((names.collect(), select.attr.as_str()))
+                        .or_insert(index);
+                }
+            }
+        }
+        let nested = |low: &Target| {
+            let names = low.names();
+            (1..names.len()).rev().find_map(|len| {
+                let above = texts.get(&names[..len])?;
+                above.iter().rev().copied().find(|high| {
+                    let mut steps = targets[*high].steps.iter().zip(&low.steps);
+                    steps.all(|(a, b)| a.may_be(b))
+                })
+            })
+        };
+        let numbered = || targets.iter().enumerate();
+        Self {
+            nested: numbered()
+                .filter_map(|(low, target)| Some((low, nested(target)?)))
+                .collect(),
+            unstable: numbered()
+                .filter_map(|(index, target)| {
+                    let key = (target.names(), target.attr.as_deref()?);
+                    Some((index, *selected.get(&key)?))
+                })
+                .collect(),
+        }
+    }
+}
+
+const UNSTABLE: &str = "it sets an attribute that another item selects its element by";
+
 fn check_repeatable(items: &[RenderedItem], targets: &[Target]) -> Result<(), FormatError> {
-    match nested(&places(targets.iter().enumerate())).first() {
-        Some((_, high)) => Err(FormatError::Conflict {
-            item: items[high.index].id.to_string(),
-            reason: "another item puts an element into the one it sets the text of".to_owned(),
-        }),
+    let clashes = Clashes::of(targets);
+    let conflict = |index: usize, reason: &str| {
+        Err(FormatError::Conflict {
+            item: items[index].id.to_string(),
+            reason: reason.to_owned(),
+        })
+    };
+    if let Some((_, high)) = clashes.nested.first() {
+        return conflict(
+            *high,
+            "another item puts an element into the one it sets the text of",
+        );
+    }
+    match clashes.unstable.first() {
+        Some((writer, _)) => conflict(*writer, UNSTABLE),
         None => Ok(()),
     }
 }
 
 /// See [`super::overlaps`].
 pub(super) fn overlaps(items: &[ConfigItem]) -> Vec<Overlap> {
-    let targets: Vec<(usize, Target)> = items
+    let (indexes, targets): (Vec<usize>, Vec<Target>) = items
         .iter()
         .enumerate()
         .filter_map(|(index, item)| Some((index, Target::of(&item.id()).ok()?)))
-        .collect();
-    nested(&places(targets.iter().map(|(i, t)| (*i, t))))
-        .into_iter()
-        .map(|(low, high)| Overlap {
-            item: low.index,
-            reason: format!(
-                "item `{}` sets the text of an element this item is in; a merge refuses both",
-                items[high.index].id()
-            ),
+        .unzip();
+    let clashes = Clashes::of(&targets);
+    let nested = clashes.nested.iter().map(|(low, high)| Overlap {
+        item: indexes[*low],
+        reason: format!(
+            "item `{}` sets the text of an element this item is in; a merge refuses both",
+            items[indexes[*high]].id()
+        ),
+    });
+    let unstable = clashes.unstable.iter().map(|(writer, reader)| Overlap {
+        item: indexes[*writer],
+        reason: format!(
+            "{UNSTABLE}, `{}`; a merge refuses both",
+            items[indexes[*reader]].id()
+        ),
+    });
+    nested.chain(unstable).collect()
+}
+
+/// Whether `id` picks an element by an attribute, which engines before that feature refuse.
+pub fn selects(id: &ItemId) -> bool {
+    Target::of(id).is_ok_and(|target| target.steps.iter().any(|step| step.select.is_some()))
+}
+
+/// Refuses an `id` that names no element or attribute of any document.
+pub fn check_locator(id: &ItemId) -> Result<(), FormatError> {
+    Target::of(id).map(drop)
+}
+
+/// The element of a name whose attribute has a value.
+#[derive(Debug, PartialEq, Eq)]
+struct Select {
+    attr: String,
+    /// As a reader sees it, without entities.
+    value: String,
+}
+
+/// One element of a locator.
+#[derive(Debug, PartialEq, Eq)]
+struct Step {
+    name: String,
+    select: Option<Select>,
+}
+
+impl Step {
+    /// `name` or `name[@attr='value']`.
+    fn parse(text: &str) -> Result<Self, &'static str> {
+        const FORM: &str = "a selector looks like `element[@name='value']`";
+        let Some((name, rest)) = text.split_once('[') else {
+            return Ok(Self {
+                name: checked_name(text)?,
+                select: None,
+            });
+        };
+        let (attr, value) = rest
+            .strip_prefix('@')
+            .and_then(|r| r.strip_suffix(']'))
+            .and_then(|r| r.split_once('='))
+            .ok_or(FORM)?;
+        let quote = value.chars().next().filter(|c| matches!(c, '\'' | '"'));
+        let value = quote
+            .and_then(|q| value.strip_prefix(q)?.strip_suffix(q))
+            .ok_or(FORM)?;
+        if value.is_empty()
+            || value.len() > MAX_SELECTOR_VALUE
+            || value.chars().any(char::is_control)
+            || quote.is_some_and(|q| value.contains(q))
+        {
+            return Err("the value of a selector is 1 to 200 bytes without its own quote");
+        }
+        Ok(Self {
+            name: checked_name(name)?,
+            select: Some(Select {
+                attr: checked_name(attr)?,
+                value: value.to_owned(),
+            }),
         })
-        .collect()
+    }
+
+    /// Whether both can be the same element of the same parent.
+    fn may_be(&self, other: &Self) -> bool {
+        self.name == other.name
+            && match (&self.select, &other.select) {
+                (Some(a), Some(b)) => a.attr != b.attr || a.value == b.value,
+                _ => true,
+            }
+    }
+
+    /// The start of a new element without its closing `>`.
+    fn open(&self) -> String {
+        match &self.select {
+            Some(Select { attr, value }) => {
+                format!("<{} {attr}=\"{}\"", self.name, escape(value.as_str()))
+            }
+            None => format!("<{}", self.name),
+        }
+    }
+}
+
+fn checked_name(name: &str) -> Result<String, &'static str> {
+    if is_name(name) {
+        Ok(name.to_owned())
+    } else {
+        Err("steps must be XML names")
+    }
+}
+
+/// `text` split at each `/` outside the quotes of a selector.
+fn split_steps(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut start, mut quote, mut inside) = (0, None, false);
+    for (at, ch) in text.char_indices() {
+        match (quote, ch) {
+            (Some(open), _) if ch == open => quote = None,
+            (None, '\'' | '"') if inside => quote = Some(ch),
+            (None, '[') => inside = true,
+            (None, ']') => inside = false,
+            (None, '/') => {
+                parts.push(&text[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    parts
 }
 
 /// A parsed locator.
+#[derive(Debug, PartialEq, Eq)]
 struct Target {
-    steps: Vec<String>,
+    steps: Vec<Step>,
     attr: Option<String>,
 }
 
@@ -134,17 +318,19 @@ impl Target {
             (false, false) => format!("{}/{}", id.path, id.key),
         };
         let joined = joined.strip_prefix('/').unwrap_or(&joined);
-        let mut parts: Vec<&str> = joined.split('/').collect();
+        let mut parts = split_steps(joined);
         let mut attr = None;
         if let Some(last) = parts.last().copied() {
             if let Some(name) = last.strip_prefix('@') {
-                attr = Some(name.to_owned());
+                attr = Some(name);
                 parts.pop();
-            } else if let Some((element, rest)) = last.split_once("[@") {
+            } else if let Some((element, rest)) =
+                last.split_once("[@").filter(|_| !last.contains('='))
+            {
                 let name = rest
                     .strip_suffix(']')
-                    .ok_or_else(|| bad("an attribute selector looks like `element[@name]`"))?;
-                attr = Some(name.to_owned());
+                    .ok_or_else(|| bad("an attribute looks like `element[@name]`"))?;
+                attr = Some(name);
                 let len = parts.len();
                 parts[len - 1] = element;
             }
@@ -152,13 +338,24 @@ impl Target {
         if parts.is_empty() || parts.len() > MAX_DEPTH {
             return Err(bad("a path names between 1 and 128 elements"));
         }
-        if parts.iter().any(|p| !is_name(p)) || attr.as_deref().is_some_and(|a| !is_name(a)) {
-            return Err(bad("steps must be XML names"));
+        let steps = parts
+            .into_iter()
+            .map(Step::parse)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(bad)?;
+        let attr = attr.map(checked_name).transpose().map_err(bad)?;
+        if steps[0].select.is_some() {
+            return Err(bad("the root element takes no selector"));
         }
-        Ok(Self {
-            steps: parts.into_iter().map(str::to_owned).collect(),
-            attr,
-        })
+        let own = steps.last().and_then(|step| step.select.as_ref());
+        if own.is_some_and(|select| Some(&select.attr) == attr.as_ref()) {
+            return Err(bad("an item cannot set the attribute it selects by"));
+        }
+        Ok(Self { steps, attr })
+    }
+
+    fn names(&self) -> Names<'_> {
+        self.steps.iter().map(|step| step.name.as_str()).collect()
     }
 }
 
@@ -311,12 +508,40 @@ impl Tree {
         Ok(tree)
     }
 
-    fn child(&self, parent: usize, name: &str) -> Option<usize> {
-        self.elems[parent]
+    /// The child of `parent` that `step` names, or why it is not a single one.
+    fn child(&self, text: &str, parent: usize, step: &Step) -> Result<Option<usize>, &'static str> {
+        let mut named = self.elems[parent]
             .children
             .iter()
             .copied()
-            .find(|c| self.elems[*c].name == name)
+            .filter(|c| self.elems[*c].name == step.name);
+        let Some(select) = &step.select else {
+            return Ok(named.next());
+        };
+        let mut found = None;
+        for child in named {
+            if self.is_selected(text, child, select)? && found.replace(child).is_some() {
+                return Err("more than one element has the attribute it selects by");
+            }
+        }
+        Ok(found)
+    }
+
+    fn is_selected(&self, text: &str, index: usize, select: &Select) -> Result<bool, &'static str> {
+        let elem = &self.elems[index];
+        let tag = &text[elem.start..elem.start_end];
+        let (attrs, _) = scan_attributes(tag);
+        let mut values = attrs
+            .iter()
+            .filter(|a| a.name == select.attr)
+            .map(|a| &tag[a.value.0..a.value.1]);
+        let Some(raw) = values.next() else {
+            return Ok(false);
+        };
+        if values.next().is_some() {
+            return Err("an element has the attribute it selects by twice");
+        }
+        Ok(unescape(raw).is_ok_and(|value| *value == *select.value))
     }
 
     fn edit(
@@ -338,14 +563,14 @@ impl Tree {
             insert_document(text, &target.steps, &leaf);
             return Ok(());
         };
-        if self.elems[root].name != target.steps[0] {
+        if self.elems[root].name != target.steps[0].name {
             return Err(conflict(
                 "the first step is not the document's root element",
             ));
         }
         let mut current = root;
         for (depth, step) in target.steps.iter().enumerate().skip(1) {
-            if let Some(next) = self.child(current, step) {
+            if let Some(next) = self.child(text, current, step).map_err(conflict)? {
                 current = next;
             } else {
                 self.insert_chain(text, current, &target.steps[depth..], &leaf);
@@ -393,7 +618,7 @@ impl Tree {
     }
 
     /// Creates the missing `steps` below `parent`, ending in `leaf`.
-    fn insert_chain(&self, text: &mut String, parent: usize, steps: &[String], leaf: &Leaf<'_>) {
+    fn insert_chain(&self, text: &mut String, parent: usize, steps: &[Step], leaf: &Leaf<'_>) {
         let elem = &self.elems[parent];
         let parent_indent = indent_before(text, elem.start);
         let unit = unit_for(parent_indent.as_deref());
@@ -440,30 +665,31 @@ enum Leaf<'a> {
 }
 
 /// A new element chain; with `pad` (the indent of the first element) it spans lines.
-fn chain(steps: &[String], leaf: &Leaf<'_>, pad: Option<&str>, unit: &str) -> String {
-    let Some((name, rest)) = steps.split_first() else {
+fn chain(steps: &[Step], leaf: &Leaf<'_>, pad: Option<&str>, unit: &str) -> String {
+    let Some((step, rest)) = steps.split_first() else {
         return String::new();
     };
+    let (open, name) = (step.open(), &step.name);
     if rest.is_empty() {
         return match leaf {
-            Leaf::Text(value) => format!("<{name}>{value}</{name}>"),
-            Leaf::Attr(attr, value) => format!("<{name} {attr}=\"{value}\"/>"),
+            Leaf::Text(value) => format!("{open}>{value}</{name}>"),
+            Leaf::Attr(attr, value) => format!("{open} {attr}=\"{value}\"/>"),
         };
     }
     match pad {
         Some(p) => {
             let inner_pad = format!("{p}{unit}");
             format!(
-                "<{name}>\n{inner_pad}{}\n{p}</{name}>",
+                "{open}>\n{inner_pad}{}\n{p}</{name}>",
                 chain(rest, leaf, Some(&inner_pad), unit)
             )
         }
-        None => format!("<{name}>{}</{name}>", chain(rest, leaf, None, unit)),
+        None => format!("{open}>{}</{name}>", chain(rest, leaf, None, unit)),
     }
 }
 
 /// Adds the root element of a document that has none.
-fn insert_document(text: &mut String, steps: &[String], leaf: &Leaf<'_>) {
+fn insert_document(text: &mut String, steps: &[Step], leaf: &Leaf<'_>) {
     let body = chain(steps, leaf, Some(""), "  ");
     if text.trim().is_empty() {
         *text = format!("{DECLARATION}\n{body}\n");

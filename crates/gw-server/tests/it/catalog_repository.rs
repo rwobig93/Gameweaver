@@ -402,6 +402,45 @@ fn the_index_is_reproducible_and_lists_every_file() {
     assert!(!broken.path().join("index.json").exists());
 }
 
+/// The lowest server and Woven version the index names for the entry of `catalog`.
+fn lowest_versions(catalog: &Catalog) -> (String, String) {
+    let stamp = IndexStamp::new(1, "2026-12-29T10:00:00Z", COMMIT).unwrap();
+    let scan = catalog.open().write_index(&stamp).unwrap();
+    assert_eq!(lines(&scan), Vec::<String>::new());
+    let index = std::fs::read(catalog.path().join("index.json")).unwrap();
+    let game = &serde_json::from_slice::<Value>(&index).unwrap()["games"][0];
+    let version = |field: &str| game[field].as_str().unwrap().to_owned();
+    (version("min_server_version"), version("min_woven_version"))
+}
+
+fn xml_resource(path: &str) -> Value {
+    json!({"key": "config", "kind": "config_file", "content": "xml",
+           "path_linux": "serverconfig.xml",
+           "items": [{"path": path, "value": "{{gw.game_port}}"}]})
+}
+
+#[test]
+fn an_xml_selector_is_checked_and_needs_a_newer_woven() {
+    let catalog = |path: &str| {
+        Catalog::with(|e| {
+            let resources = e["definition"]["resources"].as_array_mut().unwrap();
+            resources.push(xml_resource(path));
+        })
+    };
+    let plain = catalog("ServerSettings/port/@value");
+    assert_eq!(lowest_versions(&plain).1, "0.1.0");
+    let selector = catalog("ServerSettings/property[@name='ServerPort']/@value");
+    assert_eq!(
+        lowest_versions(&selector),
+        ("0.3.0".to_owned(), "0.3.0".to_owned())
+    );
+    assert_finding(
+        &catalog("ServerSettings/property[@name=ServerPort]/@value").findings(),
+        ENTRY,
+        "definition: resource `config`",
+    );
+}
+
 #[test]
 fn schemas_are_written_and_stay_valid_content() {
     let catalog = Catalog::new();

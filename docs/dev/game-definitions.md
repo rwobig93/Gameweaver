@@ -173,7 +173,7 @@ Other checks include unique keys, item identities (repeats need `duplicate_key` 
 | Format | Locator (item `path`, `category`, `key`) | Behavior |
 | --- | --- | --- |
 | INI | `category` is the section (empty for keys before the first section), `key` the key, `path` an optional sub-key inside a tuple value | Section and key names match without regard to case and keep the casing of the file. Blanks around a section name do not count, see [INI section names](#ini-section-names). A missing key is appended to its section, a missing section to the file. A non-duplicate item sets every existing line of its key. Items with `duplicate_key` are the complete list of that key in the section: existing lines are reused in order, extra lines removed, more values added after the last. A value `(k=v,...)` merges into an existing Unreal tuple per sub-key and keeps the sub-keys it does not name; an item with a `path` sets one sub-key (conflict if the value is not a tuple). Refused at apply: a sub-key with `=`, `,`, `(`, `)`, `"` or surrounding blanks, a sub-key value with unbalanced quotes or parentheses or a `,` outside them, a tuple value naming a sub-key twice (without `duplicate_key`), and a `path` item next to a non-tuple value for the same key |
-| XML | `path` and `key` are joined with `/`: `a/b/c` is the text of `c`, `a/b[@attr]` and `a/b/@attr` an attribute | The first step is the root element. Missing elements and attributes are created; an empty document gets a declaration and a root. Edits splice by byte range, so the declaration, comments, CDATA, attribute order and quoting stay. An element with child elements takes no text (conflict). Refused when merging: one item that sets the text of an element and another that puts an element into it (`a/b` with `a/b/c`) |
+| XML | `path` and `key` are joined with `/`: `a/b/c` is the text of `c`, `a/b[@attr]` and `a/b/@attr` an attribute. Each element after the root may name an attribute that picks it: `a/b[@name='x']/@value`, see [XML elements picked by an attribute](#xml-elements-picked-by-an-attribute) | The first step is the root element. Missing elements and attributes are created; an empty document gets a declaration and a root. Edits splice by byte range, so the declaration, comments, CDATA, attribute order and quoting stay. An element with child elements takes no text (conflict). Refused when merging: one item that sets the text of an element and another that puts an element into it (`a/b` with `a/b/c`) |
 | JSON | `path` is an RFC 6901 pointer (`""` is the whole document), a non-empty `key` is appended as one more escaped member name | Missing objects are created. In arrays an index equal to the length appends; `-` appends on every apply and so is not idempotent. A scalar in the way is a conflict, a `null` becomes an object. Refused when merging: a later item that replaces the value an earlier one sits in with one that cannot hold it (`/a/b` = 1, then `/a` = 5). Member order and number text are kept; output is pretty-printed with 2 spaces and a final newline |
 | Raw | `path` is `line:N`, `insert:N`, `delete:N` or `content` | `line:N` sets line N (N one past the end appends). `insert:N` adds the line before line N (one past the end appends) unless an equal line exists. `delete:N` removes every line equal to the value (an empty value removes every empty line); N only tells delete items apart. `content` replaces the whole file and cannot be combined with line edits. Line numbers skip every line equal to an insert or delete value: those are the only lines inserts and deletes add or remove, so the numbering is the same before and after an apply and a second apply changes nothing. A value both inserted and deleted, or a `line:N` value equal to an insert or delete value, is refused as a conflict. An empty `line:N` or `insert:N` value gives an empty line that keeps its terminator |
 
@@ -186,6 +186,21 @@ A section name reads back without the blanks around it, so it is also written wi
 - Validation accepts padded names, because Woven validates the stored definition before every start
 
 A file can hold the same section twice, for example when an earlier version added it again on every apply. The next apply sets every existing line of the item's key in all of them and removes no section. Only the surplus lines of a `duplicate_key` list go, as in a single section.
+
+### XML elements picked by an attribute
+
+Some games keep their settings in a list of equal elements, for example `<property name="ServerPort" value="26900"/>` of 7 Days to Die. `[@attribute='value']` behind an element name picks one of them:
+
+```json
+{ "path": "ServerSettings/property[@name='ServerPort']/@value", "value": "{{gw.game_port}}" }
+```
+
+- One selector per element, not on the root. Quotes are `'` or `"`; the value is plain text of 1 to 200 bytes without its own quote character, compared with the value as an XML reader sees it (`&amp;` in the file is `&`)
+- No element matches: a new one with that attribute is created after the last element of its parent
+- Two siblings match, or an element carries the attribute twice: the merge is refused, because either could be the one the game reads
+- An item cannot set an attribute that it or another item picks an element by
+- `gw-server catalog validate` refuses a malformed path. Such a definition written by an admin fails at the next config apply
+- A Woven before 0.3.0 refuses the path and writes nothing (`config_invalid`)
 
 ### Items in each other's way
 
@@ -402,6 +417,7 @@ An entry passes the checks an import applies (name, slug, description, image hos
 - The version check URL, the license URL, the store page and images are `https`
 - No `extra_args` in any launch step
 - `auto_fetch` needs a download URL (`download_url_selector` or `download_url_template`) and its hash (`hash_selector` or `hash_file`), so only where the vendor publishes one. Without a hash the check only notifies
+- The paths of XML items are well formed
 
 #### Version checks
 

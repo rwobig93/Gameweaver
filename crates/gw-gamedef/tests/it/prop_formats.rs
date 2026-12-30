@@ -121,8 +121,22 @@ fn json_items() -> impl Strategy<Value = Vec<RenderedItem>> {
 fn xml_items() -> impl Strategy<Value = Vec<RenderedItem>> {
     let path = proptest::sample::select(
         &[
-            "a", "a/b", "a/b[@x]", "a/b/c", "a/b/c/@y", "a/c", "a/c/@y", "a/c/d", "a[@z]",
+            "a",
+            "a/b",
+            "a/b[@x]",
+            "a/b/c",
+            "a/b/c/@y",
+            "a/c",
+            "a/c/@y",
+            "a/c/d",
+            "a[@z]",
             "a/e/f/g",
+            "a/b[@x='1']",
+            "a/b[@x='1']/@y",
+            "a/b[@x=\"2\"]/@y",
+            "a/b[@x='2']/c",
+            "a/b[@y='1']/@w",
+            "a/b[@x='1']/c[@y='&/']/@w",
         ][..],
     );
     let value = proptest::sample::select(&["1", "x &amp; y", "&lt;t&gt;", "&#10;", ""][..]);
@@ -222,6 +236,7 @@ proptest! {
         text("<>/ab=\"'&;!-[]?cde\n"),
         Just(String::new()),
         Just("<a><b x=\"1\"/><c>t</c></a>".to_owned()),
+        Just("<a>\n <b/><b x='2'>t</b>\n <b x=\"1\" y='1'><c y='&amp;/'/></b></a>".to_owned()),
         Just("<?xml version=\"1.0\"?>\n<a z=\"0\"><!-- c --><b>1</b></a>".to_owned()),
     ]), items in xml_items()) {
         assert_idempotent(ContentType::Xml, &existing, &items)?;
