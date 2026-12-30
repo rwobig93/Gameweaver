@@ -105,6 +105,12 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // The user profile of the game inside its server folder.
+    Feature {
+        used: Used::Definition(|definition| definition.profile_folder.is_some()),
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
     // A step that starts in a folder of its own.
     Feature {
         used: Used::Definition(|definition| {

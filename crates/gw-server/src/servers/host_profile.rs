@@ -179,6 +179,9 @@ pub fn definition_hash(resolved: &Resolved) -> String {
     if resolved.stop.signal != StopSignal::default() {
         parts.push(json!(["stop_signal", resolved.stop.signal]));
     }
+    if let Some(folder) = &resolved.profile_folder {
+        parts.push(json!(["profile_folder", folder]));
+    }
     hex(&Sha256::digest(Value::Array(parts).to_string()))
 }
 
@@ -841,6 +844,20 @@ mod tests {
             hash(json!({ "method": "signal", "signal": "sigint" })),
             usual
         );
+    }
+
+    #[test]
+    fn the_user_profile_of_the_game_counts_once_there_is_one() {
+        let hash = |folder: Option<&str>| {
+            let mut game = json!(default());
+            if let Some(folder) = folder {
+                game["profile_folder"] = json!({ "linux": folder });
+            }
+            let game = Definition::from_json(&game.to_string()).expect("definition");
+            definition_hash(&resolve(&game, None, &ProfileOverlay::default()))
+        };
+        assert_ne!(hash(None), hash(Some("a")));
+        assert_ne!(hash(Some("a")), hash(Some("b")));
     }
 
     #[test]

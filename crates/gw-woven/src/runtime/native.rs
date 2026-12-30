@@ -31,7 +31,9 @@ use uuid::Uuid;
 
 use super::attach::{self, ATTACH_WAIT, Identity};
 use super::ipc_server::IpcHandle;
-use super::isolation::{Instance, ResourceLimits, STOP_MARGIN_SECS, ServerLaunch};
+use super::isolation::{
+    GameOwnerHandBack, Instance, ResourceLimits, STOP_MARGIN_SECS, ServerLaunch,
+};
 use super::launch::{
     self, Interpreters, LaunchPlan, LaunchSet, LaunchValueSource, RecordValues, StepProcess,
     build_plan, build_set,
@@ -139,6 +141,8 @@ pub struct NativeConfig {
     pub unresponsive_after: u32,
     /// Also try to bind each port before a start, besides reading the socket tables.
     pub bind_check: bool,
+    /// Gives folders Woven creates for a game to the account the game runs as.
+    pub hand_back: GameOwnerHandBack,
     /// Pause after a launch step attached before the next step of a server starts.
     pub step_start_gap: Duration,
 }
@@ -157,6 +161,7 @@ impl NativeConfig {
             shim_kill_wait: Duration::from_secs(5),
             health_interval: Duration::from_secs(10),
             unresponsive_after: 3,
+            hand_back: GameOwnerHandBack::detect(),
             bind_check: true,
             step_start_gap: Duration::from_secs(2),
         }
@@ -682,6 +687,7 @@ impl Inner {
         if let Err(conflict) = conflict {
             return Err(RuntimeError::Failed(conflict.to_string()));
         }
+        set.create_profile(&config.hand_back).map_err(failed)?;
         let launch_id = Uuid::new_v4();
         let observed = &self.parts.observed;
         observed.set_steps(server_id, Vec::new());

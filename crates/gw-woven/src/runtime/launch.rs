@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use gw_common::fs_meta::EntryKind;
-use gw_common::paths::Confined;
+use gw_common::paths::{Confined, FsError};
 use gw_gamedef::{
     Definition, Interpreter, Os, PlaceholderValues, PortRole, Program, QueryProtocol, QuerySpec,
     ReadinessCheck, StopMethod, StopSignal, build_launch, primary_index,
@@ -22,7 +22,9 @@ use gw_shim::spec::{
     StopMethod as ShimStopMethod, StopSignal as ShimStopSignal, StopSpec as ShimStopSpec,
 };
 
+use super::isolation::GameOwnerHandBack;
 use super::readiness::{LogPattern, ReadinessPlan, ReadyCheck};
+use crate::exec::handlers::config_apply::OwnershipHandBack;
 use crate::state::ServerRecord;
 
 /// Graceful stop time of a definition without one.
@@ -233,6 +235,14 @@ pub enum LaunchPlanError {
         /// What is wrong with it.
         reason: String,
     },
+    /// The folder for the user profile of the game cannot be used.
+    #[error("the folder `{folder}` for the user profile of the game cannot be used: {reason}")]
+    ProfileFolder {
+        /// The folder, relative to the install directory.
+        folder: String,
+        /// What is wrong with it.
+        reason: String,
+    },
     /// The launch values could not be supplied.
     #[error("launch values: {0}")]
     Values(String),
@@ -290,22 +300,35 @@ impl StepProcess {
             reason,
         };
         let root = Confined::open_root(install_dir).map_err(|e| refused(e.to_string()))?;
-        let mut path = install_dir.to_path_buf();
-        let mut below = String::new();
-        for part in dir.split('/') {
-            if !below.is_empty() {
-                below.push('/');
-            }
-            below.push_str(part);
-            path.push(part);
-            match root.kind(&below).map_err(|e| refused(e.to_string()))? {
-                Some(EntryKind::Dir) => {}
-                Some(EntryKind::Link) => return Err(refused(format!("`{below}` is a link"))),
-                Some(_) => return Err(refused(format!("`{below}` is not a folder"))),
-                None => return Err(refused(format!("`{below}` does not exist"))),
+        for below in folders_to(dir) {
+            if !is_real_folder(&root, below).map_err(refused)? {
+                return Err(refused(format!("`{below}` does not exist")));
             }
         }
-        Ok(path)
+        Ok(join(install_dir, dir))
+    }
+}
+
+/// `path` and every folder above it, from the top.
+fn folders_to(path: &str) -> impl Iterator<Item = &str> {
+    let above = path.match_indices('/').map(|(end, _)| &path[..end]);
+    above.chain([path])
+}
+
+/// The relative `path` below `install_dir`, part by part so it gets the separators of the host.
+fn join(install_dir: &Path, path: &str) -> PathBuf {
+    let mut joined = install_dir.to_path_buf();
+    joined.extend(path.split('/'));
+    joined
+}
+
+/// Whether `rel` is there. Anything but a folder of its own is an error, a link above all.
+fn is_real_folder(root: &Confined, rel: &str) -> Result<bool, String> {
+    match root.kind(rel).map_err(|e| e.to_string())? {
+        Some(EntryKind::Dir) => Ok(true),
+        Some(EntryKind::Link) => Err(format!("`{rel}` is a link")),
+        Some(_) => Err(format!("`{rel}` is not a folder")),
+        None => Ok(false),
     }
 }
 
@@ -330,9 +353,38 @@ pub struct LaunchSet {
     pub primary: usize,
     /// The primary step's plan: its process, stop, readiness and query probe.
     pub plan: LaunchPlan,
+    /// The folders of the game's user profile inside the install directory, as relative paths.
+    pub profile_folders: Vec<String>,
 }
 
 impl LaunchSet {
+    /// Creates the folders of the user profile that are missing and gives them to the game.
+    /// Windows answers a game that asks for one that is not there with an error.
+    pub fn create_profile(&self, owner: &GameOwnerHandBack) -> Result<(), LaunchPlanError> {
+        let install_dir = &self.plan.install_dir;
+        for folder in &self.profile_folders {
+            let refused = |reason: String| LaunchPlanError::ProfileFolder {
+                folder: folder.clone(),
+                reason,
+            };
+            let failed = |e: FsError| refused(e.to_string());
+            let root = Confined::open_root(install_dir).map_err(failed)?;
+            let mut created = false;
+            for below in folders_to(folder) {
+                if !is_real_folder(&root, below).map_err(refused)? {
+                    root.create_dir_all(below).map_err(failed)?;
+                    created = true;
+                }
+            }
+            if created {
+                owner
+                    .hand_back(&root, folder)
+                    .map_err(|e| refused(e.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
     /// The primary step's key.
     pub fn primary_key(&self) -> &str {
         &self.steps[self.primary].key
@@ -382,6 +434,10 @@ pub fn build_set(
         }
         _ => primary_index(&commands).unwrap_or(0),
     };
+    let folder = definition.profile_folder.as_ref();
+    let profile = folder
+        .and_then(|f| f.for_os(os))
+        .map(|folder| UserProfile::new(&server.install_dir, folder, os));
     let graceful_timeout_secs = definition.stop.graceful_timeout_secs;
     let mut steps = Vec::with_capacity(commands.len());
     let mut next_index = 1_u8;
@@ -401,6 +457,7 @@ pub fn build_set(
             Program::Interpreter(interpreter) => interpreters.path(interpreter)?.to_path_buf(),
         };
         let (mut env, inherit_env) = base_env(&install_dir, os);
+        env.extend(profile.iter().flat_map(|p| p.env.clone()));
         env.extend(command.env);
         steps.push(StepProcess {
             key: command.key,
@@ -424,7 +481,47 @@ pub fn build_set(
         steps,
         primary,
         plan,
+        profile_folders: profile.map_or_default(|p| p.folders),
     })
+}
+
+/// A folder of the install directory in the place of the user profile of the game account.
+struct UserProfile {
+    env: Vec<(String, String)>,
+    folders: Vec<String>,
+}
+
+impl UserProfile {
+    fn new(install_dir: &str, folder: &str, os: Os) -> Self {
+        let owned = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        if os == Os::Linux {
+            return Self {
+                env: vec![owned("HOME", &format!("{install_dir}/{folder}"))],
+                folders: vec![folder.to_owned()],
+            };
+        }
+        let home = format!("{install_dir}\\{}", folder.replace('/', "\\"));
+        let local = format!("{home}\\AppData\\Local");
+        let temp = format!("{local}\\Temp");
+        let mut env = vec![
+            owned("USERPROFILE", &home),
+            owned("APPDATA", &format!("{home}\\AppData\\Roaming")),
+            owned("LOCALAPPDATA", &local),
+            owned("TEMP", &temp),
+            owned("TMP", &temp),
+        ];
+        // The two halves of the same path; a share has no drive.
+        if let Some((drive, path)) = home.split_at_checked(2).filter(|(d, _)| d.ends_with(':')) {
+            env.push(owned("HOMEDRIVE", drive));
+            env.push(owned("HOMEPATH", path));
+        }
+        let folders = ["AppData/Roaming", "AppData/Local/Temp", "Documents"]
+            .map(|below| format!("{folder}/{below}"));
+        Self {
+            env,
+            folders: folders.into(),
+        }
+    }
 }
 
 fn primary_plan(
@@ -657,6 +754,103 @@ mod tests {
         assert!(plan.readiness.checks.is_empty());
         assert_eq!(plan.stop.method, ShimStopMethod::Signal);
         assert_eq!(plan.stop.graceful_timeout_secs, DEFAULT_GRACEFUL_SECS);
+    }
+
+    #[test]
+    fn the_user_profile_of_the_game_lies_in_the_install_dir() {
+        let step = serde_json::json!([{ "key": "server", "executable": "server" }]);
+        let folders = serde_json::json!({ "windows": "data/profile", "linux": "data/profile" });
+        let plain = definition(step.clone(), serde_json::json!({}));
+        let own = definition(step, serde_json::json!({ "profile_folder": folders }));
+        let set = |def: &serde_json::Value, install_dir: &str, os: Os| {
+            let mut server = server(def);
+            install_dir.clone_into(&mut server.install_dir);
+            let parsed = super::definition(&server).unwrap();
+            let values = LaunchValues::for_install_dir(install_dir);
+            build_set(&server, &parsed, &values, &Interpreters::default(), os).unwrap()
+        };
+        let set_for = |def: &serde_json::Value, os: Os| set(def, install_dir(), os);
+        for os in [Os::Windows, Os::Linux] {
+            let env = &set_for(&own, os).plan.env;
+            for name in gw_gamedef::profile_variables(os) {
+                let split = ["HOMEDRIVE", "HOMEPATH"].contains(name);
+                if !split || cfg!(windows) {
+                    let value = &env[*name];
+                    assert!(split || value.starts_with(install_dir()), "{name}={value}");
+                }
+            }
+        }
+        assert_eq!(
+            set_for(&own, Os::Linux).plan.env["HOME"],
+            format!("{}/data/profile", install_dir())
+        );
+        assert_eq!(set_for(&plain, Os::Linux).plan.env["HOME"], install_dir());
+        assert_eq!(set_for(&plain, Os::Windows).plan.env.len(), 0);
+
+        #[cfg(windows)]
+        {
+            let env = set_for(&own, Os::Windows).plan.env;
+            assert_eq!(env["HOMEDRIVE"], "C:");
+            assert_eq!(env["HOMEPATH"], r"\srv\one\data\profile");
+            assert_eq!(
+                env["LOCALAPPDATA"],
+                r"C:\srv\one\data\profile\AppData\Local"
+            );
+            let share = set(&own, r"\\host\share\one", Os::Windows).plan.env;
+            assert!(!share.contains_key("HOMEDRIVE"));
+        }
+    }
+
+    /// Unreal Engine and .NET ask Windows for these folders and do not read the environment.
+    #[cfg(windows)]
+    #[test]
+    fn windows_itself_answers_with_the_folders_of_that_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().to_string_lossy().into_owned();
+        let mut server = server(&definition(
+            serde_json::json!([{ "key": "server", "executable": "server.exe" }]),
+            serde_json::json!({ "profile_folder": { "windows": "profile" } }),
+        ));
+        server.install_dir.clone_from(&install);
+        let parsed = super::definition(&server).unwrap();
+        let values = LaunchValues::for_install_dir(&install);
+        let interpreters = Interpreters::default();
+        let set = build_set(&server, &parsed, &values, &interpreters, Os::Windows).unwrap();
+        set.create_profile(&GameOwnerHandBack::default()).unwrap();
+        let script = "[Environment]::GetFolderPath('LocalApplicationData'); \
+                      [Environment]::GetFolderPath('ApplicationData'); \
+                      [Environment]::GetFolderPath('MyDocuments')";
+        let output = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                script,
+            ])
+            .env_clear()
+            .envs(
+                set.plan
+                    .inherit_env
+                    .iter()
+                    .filter_map(|name| std::env::var(name).ok().map(|value| (name.clone(), value))),
+            )
+            .envs(&set.plan.env)
+            .output()
+            .unwrap();
+        let answered = String::from_utf8_lossy(&output.stdout).into_owned();
+        let folders: Vec<&str> = answered.lines().map(str::trim).collect();
+        let profile = format!(r"{install}\profile");
+        assert_eq!(
+            folders,
+            [
+                format!(r"{profile}\AppData\Local"),
+                format!(r"{profile}\AppData\Roaming"),
+                format!(r"{profile}\Documents"),
+            ],
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]

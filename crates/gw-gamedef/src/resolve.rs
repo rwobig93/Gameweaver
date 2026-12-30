@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     ArchiveFolder, ConfigItem, ContentType, Definition, ItemId, ItemPatch, LaunchPatch, LaunchStep,
-    ModSpec, PortRole, PortSpec, ProfileOverlay, QueryProtocol, QuerySpec, ReadinessCheck,
-    ReadinessSpec, Requirements, Resource, ResourceType, StopMethod, StopSpec,
+    ModSpec, PerSystem, PortRole, PortSpec, ProfileOverlay, QueryProtocol, QuerySpec,
+    ReadinessCheck, ReadinessSpec, Requirements, Resource, ResourceType, StopMethod, StopSpec,
 };
 use crate::placeholders::Placeholder;
 use crate::values::ValueSpec;
@@ -308,6 +308,8 @@ pub struct Resolved {
     /// Folder of the server files inside an archive (game default only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_folder: Option<ArchiveFolder>,
+    /// The user profile of the game; never overridden.
+    pub profile_folder: Option<PerSystem>,
     /// What the game needs of the values of a server (game default only).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<Placeholder, ValueSpec>,
@@ -346,6 +348,7 @@ impl Resolved {
             mods: self.mods.clone(),
             backup: self.backup.clone(),
             archive_folder: self.archive_folder.clone(),
+            profile_folder: self.profile_folder.clone(),
             values: self.values.clone(),
             variables: BTreeMap::new(),
         }
@@ -400,6 +403,7 @@ pub fn resolve(
         requires: game_default.requires,
         mods: game_default.mods.clone(),
         archive_folder: game_default.archive_folder.clone(),
+        profile_folder: game_default.profile_folder.clone(),
         values: game_default.values.clone(),
         variables: game_default
             .variables

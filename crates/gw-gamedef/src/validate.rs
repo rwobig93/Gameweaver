@@ -470,6 +470,7 @@ pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErro
     check_host_minimums(&mut c, def);
     check_mods(&mut c, def);
     check_archive_folder(&mut c, def);
+    check_profile_folder(&mut c, def);
     check_values(&mut c, def);
     check_memory_defaults(&mut c, def);
     check_variables(&mut c, def);
@@ -1178,6 +1179,57 @@ fn check_archive_folder(c: &mut Collector, def: &Definition) {
         };
         if c.path(loc, &plain).is_some_and(|path| path != plain) {
             c.push(loc, IssueCode::InvalidPath, "use `/` between the parts");
+        }
+    }
+}
+
+/// The environment variables that point a game on `os` at the profile of its user.
+/// `profile_folder` sets all of them.
+pub const fn profile_variables(os: Os) -> &'static [&'static str] {
+    match os {
+        Os::Windows => &[
+            "USERPROFILE",
+            "HOMEDRIVE",
+            "HOMEPATH",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "TEMP",
+            "TMP",
+        ],
+        Os::Linux => &["HOME"],
+    }
+}
+
+/// The user profile stays inside the install dir, and no step points a part of it elsewhere.
+fn check_profile_folder(c: &mut Collector, def: &Definition) {
+    for os in [Os::Windows, Os::Linux] {
+        let Some(folder) = def.profile_folder.as_ref().and_then(|f| f.for_os(os)) else {
+            continue;
+        };
+        let loc = match os {
+            Os::Windows => "profile_folder.windows",
+            Os::Linux => "profile_folder.linux",
+        };
+        if let Some(path) = c.path(loc, folder) {
+            if path != folder {
+                c.push(loc, IssueCode::InvalidPath, "use `/` between the parts");
+            } else if is_woven_folder(&path) {
+                c.push(loc, IssueCode::InvalidPath, "that folder belongs to Woven");
+            }
+        }
+        for step in def.launch.iter().filter(|s| s.os.is_none_or(|o| o == os)) {
+            for name in step.env.keys() {
+                if profile_variables(os)
+                    .iter()
+                    .any(|v| v.eq_ignore_ascii_case(name))
+                {
+                    c.push(
+                        format!("launch.{}.env.{name}", step.key),
+                        IssueCode::Conflict,
+                        "profile_folder sets this variable",
+                    );
+                }
+            }
         }
     }
 }

@@ -81,12 +81,40 @@ pub struct Definition {
     /// whole archive is installed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archive_folder: Option<ArchiveFolder>,
+    /// Folder inside the install dir that every launch step gets as the profile of its user, for
+    /// games that keep saves or settings there: `%USERPROFILE%` with `AppData` on Windows,
+    /// `$HOME` on Linux. Without it a game on Windows has no profile variables and `$HOME` is
+    /// the install dir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_folder: Option<PerSystem>,
     /// What the game needs of the values of a server, by placeholder name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<Placeholder, ValueSpec>,
     /// Values the user chooses, by name; templates use them as `{{gw.var.<name>}}`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub variables: BTreeMap<String, Variable>,
+}
+
+/// One text per operating system.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PerSystem {
+    /// For Windows hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<String>,
+    /// For Linux hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linux: Option<String>,
+}
+
+impl PerSystem {
+    /// The text for hosts that run `os`.
+    pub fn for_os(&self, os: Os) -> Option<&str> {
+        match os {
+            Os::Windows => self.windows.as_deref(),
+            Os::Linux => self.linux.as_deref(),
+        }
+    }
 }
 
 /// A folder inside an archive per operating system. Its content goes into the install dir,
@@ -170,6 +198,7 @@ impl Definition {
             mods: None,
             backup: None,
             archive_folder: None,
+            profile_folder: None,
             values: BTreeMap::new(),
             variables: BTreeMap::new(),
         }

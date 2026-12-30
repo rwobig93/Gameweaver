@@ -189,7 +189,7 @@ fn a_launch_needs_the_required_values_that_are_used() {
 }
 
 /// Program and arguments of a step with `parts`, and the folder it starts in.
-fn started(parts: Value) -> (gw_gamedef::Program, Vec<String>, Option<String>) {
+fn started(parts: &Value) -> (gw_gamedef::Program, Vec<String>, Option<String>) {
     let mut step = json!({ "key": "server" });
     step.as_object_mut()
         .unwrap()
@@ -204,11 +204,11 @@ fn started(parts: Value) -> (gw_gamedef::Program, Vec<String>, Option<String>) {
 fn a_step_starts_in_its_folder_and_an_interpreter_still_finds_the_file() {
     use gw_gamedef::Program;
 
-    let (program, _, dir) = started(json!({ "executable": "bin64/server" }));
+    let (program, _, dir) = started(&json!({ "executable": "bin64/server" }));
     assert_eq!(program, Program::InstallDir("bin64/server".to_owned()));
     assert_eq!(dir, None);
     // The program itself is always named from the install dir.
-    let (program, _, dir) = started(json!({
+    let (program, _, dir) = started(&json!({
         "executable": "bin64/server", "working_dir": "bin64\\lib"
     }));
     assert_eq!(program, Program::InstallDir("bin64/server".to_owned()));
@@ -222,7 +222,7 @@ fn a_step_starts_in_its_folder_and_an_interpreter_still_finds_the_file() {
         ("bin64/server.jar", "bin", "../bin64/server.jar"),
         ("a/server.jar", "a/b", "../../a/server.jar"),
     ] {
-        let (_, args, dir) = started(json!({
+        let (_, args, dir) = started(&json!({
             "executable": executable, "working_dir": working_dir, "interpreter": "java"
         }));
         assert_eq!(args, ["-jar", script]);

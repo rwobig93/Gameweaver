@@ -594,6 +594,10 @@ impl Comparison<'_> {
             if let Some(folder) = folders.and_then(|f| f.for_os(os)) {
                 paths.insert(format!("archive:{os:?}:{folder}"));
             }
+            let folders = definition.profile_folder.as_ref();
+            if let Some(folder) = folders.and_then(|f| f.for_os(os)) {
+                paths.insert(format!("profile:{os:?}:{folder}"));
+            }
         }
         paths
     }

@@ -33,10 +33,10 @@ pub use launch::{
 pub use model::{
     ArchiveFolder, ConfigItem, ContentType, Definition, Interpreter, ItemId, ItemPatch,
     LaunchOption, LaunchPatch, LaunchStep, ModFileLayout, ModSpec, OVERLAY_SCHEMA_VERSION, Os,
-    ParseError, PortOffset, PortProtocol, PortRequirement, PortRole, PortSpec, ProfileOverlay,
-    ProgramPatch, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessPatch, ReadinessSpec,
-    Requirements, Resource, ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION,
-    StepDefinition, StopMethod, StopPatch, StopSignal, StopSpec,
+    ParseError, PerSystem, PortOffset, PortProtocol, PortRequirement, PortRole, PortSpec,
+    ProfileOverlay, ProgramPatch, QueryProtocol, QuerySpec, ReadinessCheck, ReadinessPatch,
+    ReadinessSpec, Requirements, Resource, ResourceFile, ResourcePatch, ResourceType,
+    SCHEMA_VERSION, StepDefinition, StopMethod, StopPatch, StopSignal, StopSpec,
 };
 pub use placeholders::{
     Escape, Placeholder, PlaceholderValues, RenderError, RenderedItem, Template, TemplateError,
@@ -44,8 +44,8 @@ pub use placeholders::{
 };
 pub use resolve::{Layer, Resolved, ResolvedItem, ResolvedLaunchStep, ResolvedResource, resolve};
 pub use validate::{
-    Issue, IssueCode, PathError, Validated, ValidationErrors, validate_definition,
-    validate_overlay, validate_relative_path,
+    Issue, IssueCode, PathError, Validated, ValidationErrors, profile_variables,
+    validate_definition, validate_overlay, validate_relative_path,
 };
 pub use values::ValueSpec;
 

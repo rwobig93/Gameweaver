@@ -198,6 +198,7 @@ impl Rig {
         config.stop_margin = Duration::from_millis(100);
         config.shim_kill_wait = Duration::from_millis(100);
         config.kill_wait = Duration::from_secs(2);
+        config.hand_back = GameOwnerHandBack::default();
         config.attach_wait = Duration::from_millis(50);
         let parts = NativeParts::new(
             state.clone(),
@@ -362,6 +363,31 @@ async fn a_step_starts_in_its_folder_and_never_through_a_link() {
         *rig.host.folders.lock().unwrap(),
         [install.clone(), install.join("bin").join("x64")]
     );
+}
+
+#[tokio::test]
+async fn the_profile_of_the_game_is_made_before_a_start_and_never_through_a_link() {
+    let rig = Rig::new().await;
+    let folder = "data/profile";
+    let definition = serde_json::json!({
+        "profile_folder": { "windows": folder, "linux": folder }
+    });
+    let server = rig.server(definition, "stopped").await;
+    let install = PathBuf::from(&server.install_dir);
+    let data = install.join("data");
+    let outside = rig.dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    crate::test_support::dir_link(&outside, &data);
+    let error = rig.runtime.start(&server).await.unwrap_err().to_string();
+    assert!(error.contains("`data` is a link"), "{error}");
+    assert_eq!(rig.host.calls(), Vec::<&str>::new());
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+
+    std::fs::remove_dir(&data)
+        .or_else(|_| std::fs::remove_file(&data))
+        .unwrap();
+    rig.runtime.start(&server).await.unwrap();
+    assert!(install.join(folder).is_dir());
 }
 
 #[tokio::test]

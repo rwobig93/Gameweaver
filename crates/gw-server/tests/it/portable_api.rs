@@ -38,16 +38,30 @@ fn default_definition() -> Value {
                 "items": [
                     { "category": "Server", "key": "Name", "value": "{{gw.server_name}}" },
                     { "category": "Server", "key": "Password", "value": "{{gw.password}}" },
-                    { "category": "Server", "key": "Motd", "value": "Welcome" }
+                    { "category": "Server", "key": "Motd", "value": "Welcome" },
+                    { "category": "Server", "key": "Mode", "value": "{{gw.var.mode}}" },
+                    { "category": "Server", "key": "AdminPassword", "omit_when_empty": true,
+                      "value": "{{gw.admin_password}}" }
                 ]
+            },
+            {
+                "key": "server-xml", "kind": "config_file", "content": "xml",
+                "path_linux": "server.xml",
+                "items": [{ "path": "root/property[@name='Port']/@value", "value": "1" }]
             },
             { "key": "notes", "kind": "config_file", "content": "raw", "path_linux": "notes.txt" }
         ],
         "launch": [{
             "key": "server", "executable": "bin/server",
+            "working_dir": "bin",
             "args": ["-port", "{{gw.game_port}}"],
             "options": [{ "key": "log", "args": ["-log"], "enabled": true }]
         }],
+        "stop": { "method": "signal", "signal": "sigint", "graceful_timeout_secs": 60 },
+        "archive_folder": { "linux": "*/Linux" },
+        "profile_folder": { "windows": "profile", "linux": "profile" },
+        "values": { "password": { "required": true, "generate": true } },
+        "variables": { "mode": { "label": "Mode", "default": "pve" } },
         "ports": { "ports": [{ "role": "game", "protocol": "udp" }] }
     })
 }
@@ -248,6 +262,12 @@ async fn export_then_import_round_trips_to_an_equal_definition() {
         let (world, _) = rig(db.clone()).await;
         seed(&world).await;
         let before = default_json(&db, GAME).await;
+
+        // Nothing of a definition gets lost: every part of it is written into both documents.
+        let full = normalized(&default_definition());
+        for part in ["archive_folder", "profile_folder", "values", "variables"] {
+            assert!(full[part].is_object(), "{part}");
+        }
 
         // The default profile: an import of its own export changes nothing.
         let default_id = games(&db).await[0].default_profile_id.clone().unwrap();

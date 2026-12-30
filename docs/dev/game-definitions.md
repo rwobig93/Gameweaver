@@ -32,6 +32,7 @@ A definition has:
 - `requires` - optional host prerequisites. `java_min_major` (1 to 99) is the lowest Java major version the game runs on. The definition only carries it: Woven enforces it. Overlays cannot change it. `min_ram_mb` (1 to 16,777,216) and `min_disk_gb` (1 to 1,048,576) are the memory and disk space the host must have free for one server; the server checks them against the host's latest live sample and its reserves when a server is created (see [architecture](architecture.md#currency-and-host-allotment)); Woven does not enforce them.
 - `mods` - optional mod support (`ModSpec`): `mod_dir` is the key of the `mod_path_root` resource that holds mods, `workshop_app_id` the Steam app whose workshop items the game loads, and `file_layout` is `folder` (one folder per mod, the default) or `flat` (files straight into the directory). Without it the game has no mod management. Overlays cannot change it.
 - `archive_folder` - optional folder of the server files inside an archive, see [Folder inside the archive](#folder-inside-the-archive). Overlays cannot change it.
+- `profile_folder` - optional folder for the user profile of the game, see [User profile of the game](#user-profile-of-the-game). Overlays cannot change it.
 - `values` - optional map of the values the game cannot start without, see [Values the game needs](#values-the-game-needs). Overlays cannot change it.
 - `backup` - optional backup spec (`BackupSpec`, `src/backup.rs`): `include` lists resource keys (at most 64; empty means every save, backup-path and config resource), `exclude_globs` lists paths to leave out (at most 64 patterns of 256 bytes; `*` and `?` stay in one segment, `**` spans segments) and `quiesce` holds console commands sent `before` and `after` the archive (at most 16 of 1024 bytes each, `wait_secs` at most 300, `via` is `console` or `rcon`).
 
@@ -52,7 +53,7 @@ Overlays (`ProfileOverlay`) can:
 - Override `readiness.stall_timeout_secs` and replace `readiness.checks`.
 - Replace the paths of a resource, the program, arguments and environment of a step, `stop`, `query` and `backup`, and add or remove launch steps.
 
-Overlays cannot change ports, `requires`, `mods`, `archive_folder` or `values`. Of `variables` they set the value, not the declaration. Resolution never fails: a patch that points at something a lower layer no longer has is skipped and reported in `Resolved::warnings`, so editing a game default cannot stop servers from starting. The profile page and the configuration tab of a server list these warnings.
+Overlays cannot change ports, `requires`, `mods`, `archive_folder`, `profile_folder` or `values`. Of `variables` they set the value, not the declaration. Resolution never fails: a patch that points at something a lower layer no longer has is skipped and reported in `Resolved::warnings`, so editing a game default cannot stop servers from starting. The profile page and the configuration tab of a server list these warnings.
 
 ### Who may write a patch
 
@@ -221,7 +222,7 @@ A launch step has a `key`, an optional `os`, an `executable` (a relative path in
 - Woven maps `Program::Interpreter` to the absolute path in `[runtime.interpreters]` of `woven.toml` (Linux defaults `/usr/bin/java`, `/usr/bin/dotnet`, `/usr/bin/pwsh`, `/usr/bin/bash`; Windows defaults to Windows PowerShell and `%ProgramFiles%\dotnet\dotnet.exe` and has no Java default), and joins `Program::InstallDir` to the install dir, never passing a bare name that would search `PATH`. A start that needs an interpreter that is not configured fails with an error naming it. The working directory is the install dir, or the `working_dir` of the step.
 - Woven runs up to 4 launch steps per server and OS (`MAX_STEPS_PER_OS`), each as its own supervised process under its own shim, started in priority order (`launch_order`). Validation refuses more than 4 steps for one OS (`launch.too_many_steps`); a step without `os` counts for both.
 - One step per OS is the primary (`primary: true`, overridable by a profile's launch patch); without a marked step it is the last step in start order (`primary_position`, `primary_step`). More than one marked step for an OS is refused (`launch.multiple_primary`). The primary is the game: readiness, the definition's stop method, RCON and the server's state come from it. The other steps are helpers: they get the definition's graceful timeout with a signal stop, and a helper that is down marks the running server `degraded`. See [Woven: Native runtime](woven-runtime.md#native-runtime).
-- The game's environment is minimal: on Linux `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` (the install dir) and `LANG=C.UTF-8`; on Windows the system variables networking and runtimes need (`SystemRoot`, `SystemDrive`, `windir`, `ProgramData`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`, `PATHEXT`, `PATH`). The step's `env` is added on top.
+- The game's environment is minimal: on Linux `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` (the install dir, or the [profile folder](#user-profile-of-the-game)) and `LANG=C.UTF-8`; on Windows the system variables networking and runtimes need (`SystemRoot`, `SystemDrive`, `windir`, `ProgramData`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`, `PATHEXT`, `PATH`). The step's `env` is added on top.
 - For `cmd`, the spawner's own batch-file argument escaping applies; `cmd /c` is never built by hand.
 - `interpreter_args` are for `java` and `dotnet` only, see [.NET rules](#net-rules). For `java` each must be an allowed JVM option: `-Xms`, `-Xmx`, `-Xmn`, `-Xss`, `-Xlog:`, `-Xshare:`, the module options (`--add-opens=`, `--add-exports=`, `--add-modules=`, `--enable-native-access=`, `--enable-preview`), `-server`, `-ea`, `-da`, a list of GC selection switches (`-XX:+UseG1GC`, `-XX:+UseZGC` and similar), `-XX:` tuning options by name (`-XX:MaxRAMPercentage=`, `-XX:MaxGCPauseMillis=` and similar) and `-D` properties for encoding, locale and logging (`-Dfile.encoding=`, `-Dlog4j2.formatMsgNoLookups=` and similar). Every other option is rejected, among them `-XX:Flags=`, `-XX:VMOptionsFile=`, `-XX:+Unlock...`, `-XX:OnError=` and `-D` properties that load classes, libraries or policies.
 - Arguments come from the definition: `args`, then each enabled option's args (the per-game allowlist profiles may toggle), then `extra_args`.
@@ -272,6 +273,24 @@ Woven checks before an install that the configured `dotnet` exists (`dotnet_miss
 - `save_data`, `save_path_root` and `backup_path` resources tell an update which shipped files may hold saves. Declare them for every game
 - Another folder moves every file of the server. An entry that changes it raises `paths_revision`, and the catalog update waits until somebody accepts it. The new definition then reaches a host only together with the files, see [another folder of the archive](#another-folder-of-the-archive). Avoid the change where you can
 - Woven unpacks the whole archive first, so its limits count everything in it
+
+## User profile of the game
+
+`profile_folder` is for games that keep saves or settings in the profile of their user, such as `%LOCALAPPDATA%\FactoryGame` of Satisfactory. It names a folder inside the install dir, per operating system, that every launch step gets as its profile:
+
+```json
+"profile_folder": { "windows": "profile" },
+"resources": [{ "key": "saves", "kind": "save_data", "path_windows": "profile/AppData/Local/FactoryGame/Saved/SaveGames" }]
+```
+
+- Windows: `USERPROFILE`, `HOMEDRIVE` and `HOMEPATH` name the folder, `APPDATA` and `LOCALAPPDATA` its `AppData\Roaming` and `AppData\Local`, `TEMP` and `TMP` its `AppData\Local\Temp`. Linux: `HOME` names it
+- Without it, `HOME` is the install dir on Linux. On Windows the game has no such variables and Windows answers with the profile of the game account, which all servers of the host share and no backup holds
+- The folder follows the path rules, and `.gameweaver` is refused. A path outside the install dir stays refused everywhere
+- No step may set one of these variables itself while there is a `profile_folder` for its system
+- Woven creates the folders before a start and refuses a link or a file in their place
+- Windows answers a game that asks for a folder (`SHGetKnownFolderPath`) from the environment for `AppData\Local`, `AppData\Roaming` and `Documents` only. `AppData\LocalLow` and the profile itself stay those of the account. Java takes `user.home` from there, so a Java game needs an option of its own for its folder. Try a game before you rely on the folder
+- Declare the saves as resources below the folder. Nothing moves files that are elsewhere: an entry that sets or changes the folder raises `paths_revision`, and the catalog update waits until somebody accepts it
+- It counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0
 
 ## Stop and readiness
 

@@ -912,6 +912,64 @@ fn an_archive_folder_is_a_plain_path_with_wildcard_parts() {
 }
 
 #[test]
+fn a_profile_folder_stays_in_the_install_dir_and_owns_its_variables() {
+    let doc = |linux: &str, step: serde_json::Value| {
+        serde_json::json!({
+            "schema_version": 1, "launch": [step],
+            "profile_folder": { "linux": linux, "windows": "profile" }
+        })
+        .to_string()
+    };
+    let step =
+        |env: serde_json::Value| serde_json::json!({ "key": "s", "executable": "s", "env": env });
+    let plain = || step(serde_json::json!({ "MODE": "x" }));
+    for good in ["profile", "data/user profile"] {
+        assert_valid(&doc(good, plain()));
+    }
+    for bad in [
+        "",
+        ".",
+        "../x",
+        "/home/x",
+        "~/x/..",
+        "C:/Users/x",
+        "a\\b",
+        ".gameweaver",
+        ".gameweaver/p",
+    ] {
+        assert_eq!(
+            codes(&doc(bad, plain())),
+            [("profile_folder.linux".to_owned(), IssueCode::InvalidPath)],
+            "{bad}"
+        );
+    }
+    // A step cannot point a part of the profile at another place.
+    let conflict = |name: &str| {
+        let found = codes(&doc(
+            "profile",
+            step(serde_json::json!({ name: "/somewhere" })),
+        ));
+        assert_eq!(
+            found,
+            [(format!("launch.s.env.{name}"), IssueCode::Conflict)]
+        );
+    };
+    for name in ["HOME", "USERPROFILE", "LocalAppData", "TEMP"] {
+        conflict(name);
+    }
+    let mut linux = step(serde_json::json!({ "APPDATA": "x" }));
+    linux["os"] = serde_json::json!("linux");
+    assert_valid(&doc("profile", linux));
+
+    let definition = Definition::from_json(&doc("profile", plain())).expect("parses");
+    let overlay = ProfileOverlay::from_json(r#"{ "schema_version": 1 }"#).expect("parses");
+    let resolved = gw_gamedef::resolve(&definition, None, &overlay).to_definition();
+    assert_eq!(resolved, definition);
+    let patch = r#"{ "schema_version": 1, "profile_folder": { "linux": "x" } }"#;
+    assert!(ProfileOverlay::from_json(patch).is_err());
+}
+
+#[test]
 fn a_token_comes_with_a_help_text_and_an_official_page() {
     let check = |spec: serde_json::Value| {
         let json = serde_json::json!({

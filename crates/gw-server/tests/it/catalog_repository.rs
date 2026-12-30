@@ -474,6 +474,21 @@ fn a_working_folder_needs_a_newer_woven() {
 }
 
 #[test]
+fn a_profile_folder_stays_in_the_server_folder_and_needs_a_newer_woven() {
+    let catalog = |folder: &str| {
+        Catalog::with(|e| e["definition"]["profile_folder"] = json!({"windows": folder}))
+    };
+    assert_eq!(lowest_woven(&catalog("profile")), "0.3.0");
+    for outside in ["../profile", "C:/Users/x", "%LOCALAPPDATA%/../.."] {
+        assert_finding(
+            &catalog(outside).findings(),
+            ENTRY,
+            "profile_folder.windows",
+        );
+    }
+}
+
+#[test]
 fn another_stop_signal_needs_a_newer_woven() {
     let catalog = |signal: &str| {
         Catalog::with(|e| {
@@ -673,6 +688,18 @@ fn compare_keeps_what_servers_depend_on() {
         "raise paths_revision",
     );
     assert_eq!(compare(&Catalog::new(), &unpacked(1)), Vec::<String>::new());
+    let profile = |revision: u32| {
+        Catalog::with(|e| {
+            e["definition"]["profile_folder"] = json!({"windows": "profile"});
+            e["paths_revision"] = json!(revision);
+        })
+    };
+    assert_finding(
+        &compare(&Catalog::new(), &profile(0)),
+        ENTRY,
+        "raise paths_revision",
+    );
+    assert_eq!(compare(&Catalog::new(), &profile(1)), Vec::<String>::new());
     assert_finding(&compare(&moved(2), &moved(1)), ENTRY, "must not go down");
 
     let empty = Catalog::new();

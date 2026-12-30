@@ -263,19 +263,22 @@ fn changed_paths(old: &Definition, next: &Definition) -> Vec<String> {
         .collect()
 }
 
-/// The systems for which `next` takes the files from another folder of the archive than `old`.
-fn changed_folders(old: &Definition, next: &Definition) -> impl Iterator<Item = String> {
-    let folder = |definition: &Definition, os: Os| {
-        let folders = definition.archive_folder.as_ref();
-        folders
-            .and_then(|f| f.for_os(os))
-            .map_or_else(|| "the whole archive".to_owned(), str::to_owned)
-    };
-    [("Windows", Os::Windows), ("Linux", Os::Linux)]
-        .into_iter()
-        .map(move |(name, os)| (name, folder(old, os), folder(next, os)))
-        .filter(|(_, was, is)| was != is)
-        .map(|(name, was, is)| format!("server files on {name}: {was} is now {is}"))
+/// The systems for which `folder` differs between two definitions; `unset` says where the files
+/// are without one.
+fn changed_folders(
+    what: &str,
+    unset: &str,
+    folders: [&Definition; 2],
+    folder: impl Fn(&Definition, Os) -> Option<&str>,
+) -> Vec<String> {
+    let mut changed = Vec::new();
+    for (name, os) in [("Windows", Os::Windows), ("Linux", Os::Linux)] {
+        let [was, is] = folders.map(|d| folder(d, os).unwrap_or(unset));
+        if was != is {
+            changed.push(format!("{what} on {name}: {was} is now {is}"));
+        }
+    }
+    changed
 }
 
 fn document(overlay: &ProfileOverlay) -> Result<String, ApiError> {
@@ -306,8 +309,19 @@ impl Plan {
         let known = before.followed.record.as_ref();
         outcome.paths_changed = changed_paths(&names.renamed(old.clone()), next);
         if game.source_kind == GameSource::Manual.as_str() {
-            outcome.paths_changed.extend(changed_folders(&old, next));
+            outcome.paths_changed.extend(changed_folders(
+                "server files",
+                "the whole archive",
+                [&old, next],
+                |d, os| d.archive_folder.as_ref()?.for_os(os),
+            ));
         }
+        outcome.paths_changed.extend(changed_folders(
+            "user profile of the game",
+            "none",
+            [&old, next],
+            |d, os| d.profile_folder.as_ref()?.for_os(os),
+        ));
         if outcome.paths_changed.is_empty()
             && i64::from(target.entry.paths_revision) > known.map_or(0, |r| r.paths_revision)
         {
@@ -869,6 +883,8 @@ fn link_error(error: DbError) -> ApiError {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
     fn host(held: &str, sent: &str) -> HostProfile {
@@ -878,6 +894,31 @@ mod tests {
             host_configured: true,
             ..HostProfile::default()
         }
+    }
+
+    #[test]
+    fn a_new_user_profile_of_the_game_is_a_place_that_changes() {
+        let game = |folder: Value| {
+            let text = json!({ "schema_version": 1, "profile_folder": folder }).to_string();
+            Definition::from_json(&text).expect("definition")
+        };
+        let changed = |old: Value, next: Value| {
+            changed_folders("profile", "none", [&game(old), &game(next)], |d, os| {
+                d.profile_folder.as_ref()?.for_os(os)
+            })
+        };
+        assert_eq!(
+            changed(json!(null), json!({ "windows": "profile" })),
+            ["profile on Windows: none is now profile"]
+        );
+        assert_eq!(
+            changed(
+                json!({ "linux": "a", "windows": "w" }),
+                json!({ "linux": "b", "windows": "w" })
+            ),
+            ["profile on Linux: a is now b"]
+        );
+        assert_eq!(changed(json!({}), json!(null)), Vec::<String>::new());
     }
 
     #[test]

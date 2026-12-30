@@ -163,6 +163,14 @@ pub fn overlay_between(base: &Definition, target: &Definition) -> Kept {
             "the archive folder of the game applies",
         ));
     }
+    if base.profile_folder.clone().unwrap_or_default()
+        != target.profile_folder.clone().unwrap_or_default()
+    {
+        lost.push(Difference::new(
+            "profile_folder",
+            "the profile folder of the game applies",
+        ));
+    }
     if base.values != target.values {
         lost.push(Difference::new("values", "the values the game needs apply"));
     }
