@@ -6,8 +6,8 @@
 //!   Java, .NET) before anything is downloaded
 //! - [`download`] streams the artifact into a staging directory only Woven can write, with
 //!   resume and a size cap, from the server's file store or an allowlisted vendor host
-//! - [`manual`] verifies the hash, places the artifact and keeps the previous files for a
-//!   rollback
+//! - [`manual`] verifies the hash and places the artifact
+//! - `merge` replaces the files of the last version one by one and keeps them for a rollback
 //! - [`discovery`] starts the server once so the game writes its default files, then stops it
 //!
 //! Every file operation goes through `gw_common` (`Confined`, `atomic`, `hash`, `archive`).
@@ -16,6 +16,7 @@
 pub mod discovery;
 pub mod download;
 pub mod manual;
+mod merge;
 pub mod requirements;
 #[cfg(test)]
 mod tests;
@@ -213,6 +214,18 @@ pub enum InstallError {
     /// The archive has no folder where the definition says the server files are.
     #[error("the archive has no folder {0}, where the game definition expects the server files")]
     ArchiveFolder(String),
+    /// A file or folder of the server has the name of a folder or file of the other version and
+    /// cannot make room without a loss.
+    #[error(
+        "{0} is in the way of a file or folder with the same name; move or rename it, then try again"
+    )]
+    PathConflict(String),
+    /// Files belong into a folder that is a link.
+    #[error("{0} is a link; put a folder in its place, then try again")]
+    LinkedFolder(String),
+    /// The list of files would be larger than Woven keeps.
+    #[error("the version has too many files")]
+    TooManyFiles,
     /// There are no previous files to restore.
     #[error("there are no previous files to restore")]
     NoPrevious,
@@ -257,6 +270,9 @@ impl InstallError {
             Self::ReservedPath => "archive_reserved_path",
             Self::EmptyArchive => "archive_empty",
             Self::ArchiveFolder(_) => "archive_folder_missing",
+            Self::PathConflict(_) => "install_path_conflict",
+            Self::LinkedFolder(_) => "install_linked_folder",
+            Self::TooManyFiles => "install_too_many_files",
             Self::NoPrevious => "no_previous",
             Self::Runtime(_) => crate::exec::codes::RUNTIME_FAILED,
             Self::State(_) => crate::exec::codes::STATE_ERROR,

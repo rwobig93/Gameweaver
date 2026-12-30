@@ -12,10 +12,9 @@
 //!    is copied with the hash checked again as it is written, an archive is extracted with
 //!    `gw_common::archive` (zip-slip, links, entry and size caps, ratio cap).
 //!    On Linux the programs of the definition then get execute bits when the artifact has none.
-//! 5. Entries the new files replace move to `.gameweaver/previous` first, with a manifest, so
-//!    [`ManualInstaller::rollback`] can put them back. A folder at the top of the artifact (or
-//!    of its `archive_folder`) is replaced as a whole, with what the game wrote into it. Every
-//!    other entry of the server directory stays.
+//! 5. The files are merged into the server directory (`merge`): what they replace moves to
+//!    `.gameweaver/previous` with a manifest, so [`ManualInstaller::rollback`] can put it back.
+//!    Files that no install placed stay.
 //! 6. Optionally the server runs once so the game writes its default files.
 
 use std::io::{Read, Seek, SeekFrom};
@@ -23,31 +22,22 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gw_common::archive::{self, ArchiveKind, ExtractOptions, Limits, LinkPolicy};
-use gw_common::atomic::{self, AtomicFile};
+use gw_common::atomic::AtomicFile;
 use gw_common::fs_meta::EntryKind;
 use gw_common::hash::{self, Digest, HashAlgorithm};
 use gw_common::paths::{Confined, FsError, validate_relative};
 use gw_gamedef::{Definition, Os};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::discovery::Discovery;
 use super::download::{Downloader, SourceFactory};
+use super::merge::{self, Merged, STAGING_DIR, SavePaths};
 use super::requirements::{self, CommandJavaProbe, JavaProbe};
 use super::{
     InstallEnv, InstallError, Layout, ManualPlan, ProgressSink, hash_algorithm, is_reserved,
 };
 use crate::runtime::{Runtime, launch};
 use crate::state::{InstalledRelease, NO_DEFINITION, ServerRecord, StateStore, unix_now};
-
-/// Staging trees of the server directory.
-const STAGING_DIR: &str = ".gameweaver/staging";
-/// Where replaced files wait for a rollback.
-const PREVIOUS_DIR: &str = ".gameweaver/previous";
-/// What the previous directory holds.
-const MANIFEST: &str = ".gameweaver/previous/manifest.json";
-/// Largest manifest read back.
-const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
 const STATE_INSTALLING: &str = "installing";
 const STATE_UPDATING: &str = "updating";
@@ -93,18 +83,6 @@ impl std::fmt::Debug for ManualInstaller {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ManualInstaller").finish_non_exhaustive()
     }
-}
-
-/// The manifest of the `previous` directory.
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PreviousManifest {
-    /// Build version the replaced files belonged to.
-    version: Option<String>,
-    /// Paths that existed and now wait in the previous directory.
-    replaced: Vec<String>,
-    /// Paths the install created.
-    added: Vec<String>,
 }
 
 impl ManualInstaller {
@@ -176,6 +154,9 @@ impl ManualInstaller {
         };
         let record = Self::begin(plan, &install_dir, existing, busy);
         self.state.servers.upsert(&record).await?;
+        // The saves of both versions count: an entry can move them.
+        let installed = Definition::from_json(&record.definition_json).ok();
+        let saves = SavePaths::of(installed.iter().chain([definition]));
         let record = ServerRecord {
             definition_json: serde_json::to_string(definition)
                 .map_err(|e| InstallError::InvalidPlan(format!("the game definition: {e}")))?,
@@ -184,7 +165,7 @@ impl ManualInstaller {
         };
 
         let outcome = self
-            .place_and_discover(command_id, plan, &record, previous_version, sink)
+            .place_and_discover(command_id, plan, &record, previous_version, saves, sink)
             .await;
         let settled = if outcome.is_ok() || !first {
             STATE_STOPPED
@@ -213,15 +194,17 @@ impl ManualInstaller {
             .ok_or(InstallError::NoPrevious)?;
         self.stop_for_install(&record, false).await?;
         let dir = PathBuf::from(&record.install_dir);
-        let manifest = blocking(move || {
+        let version = blocking(move || {
             let install = Confined::open_root(&dir)?;
-            restore_previous(&install)
+            merge::restore_previous(&install)
         })
         .await?;
         let mut restored = record;
-        restored.build_version = manifest.version;
+        restored.build_version = version;
         restored.updated_at = unix_now();
         self.state.servers.upsert(&restored).await?;
+        // Only now: until the version is recorded the rollback can be repeated.
+        self.discard_previous(server_id).await?;
         self.env
             .hand_back(std::path::Path::new(&restored.install_dir))?;
         Ok(())
@@ -235,10 +218,7 @@ impl ManualInstaller {
         let dir = PathBuf::from(&record.install_dir);
         blocking(move || {
             let install = Confined::open_root(&dir)?;
-            if install.kind(PREVIOUS_DIR)?.is_some() {
-                install.remove(PREVIOUS_DIR)?;
-            }
-            Ok(())
+            merge::discard(&install)
         })
         .await
     }
@@ -310,6 +290,7 @@ impl ManualInstaller {
         plan: &ManualPlan,
         record: &ServerRecord,
         previous_version: Option<String>,
+        saves: SavePaths,
         sink: &dyn ProgressSink,
     ) -> Result<ManualInstalled, InstallError> {
         let command = command_id.hyphenated().to_string();
@@ -321,6 +302,7 @@ impl ManualInstaller {
                 plan,
                 record,
                 previous_version,
+                saves,
                 &staging,
                 &install,
                 sink,
@@ -338,6 +320,7 @@ impl ManualInstaller {
         plan: &ManualPlan,
         record: &ServerRecord,
         previous_version: Option<String>,
+        saves: SavePaths,
         staging: &Arc<Confined>,
         install: &Arc<Confined>,
         sink: &dyn ProgressSink,
@@ -378,7 +361,7 @@ impl ManualInstaller {
         let placed = {
             let (staging, install) = (Arc::clone(staging), Arc::clone(install));
             let (rel, command, layout) = (artifact_rel, command.to_owned(), plan.layout.clone());
-            let contents = contents(record)?;
+            let (contents, version) = (contents(record)?, plan.version.clone());
             let expected = Digest::from_hex(hash_algorithm(artifact.hash_kind), &artifact.hash)
                 .map_err(|e| InstallError::InvalidPlan(e.to_string()))?;
             let max_download = artifact.max_bytes;
@@ -392,11 +375,14 @@ impl ManualInstaller {
                     max_download,
                     &command,
                     &contents,
+                    &saves,
                     previous_version,
+                    &version,
                 )
             })
             .await?
         };
+        report_kept(&placed, &record.server_id, sink).await;
         self.env
             .hand_back(std::path::Path::new(&record.install_dir))?;
 
@@ -449,7 +435,7 @@ impl ManualInstaller {
         Ok(ManualInstalled {
             build_version: plan.version.clone(),
             artifact_sha256: sha256,
-            previous_kept: placed.previous_kept,
+            previous_kept: true,
             discovered_files,
         })
     }
@@ -479,8 +465,23 @@ fn verify_staged(staging: &Confined, rel: &str, expected: &Digest) -> Result<Str
     Ok(hash::digest_reader(file, HashAlgorithm::Sha256)?.to_hex())
 }
 
-struct Placed {
-    previous_kept: bool,
+/// Says what an install left alone that its user may look for.
+async fn report_kept(merged: &Merged, server: &str, sink: &dyn ProgressSink) {
+    if let Some(first) = merged.kept.first() {
+        let count = merged.kept.len();
+        tracing::info!(%server, count, %first, "the install kept files in save and backup paths");
+        let message = format!(
+            "kept {count} files in the save and backup folders that changed or were there before, such as {first}"
+        );
+        sink.report("placing", None, &message).await;
+    }
+    if let Some(dir) = &merged.set_aside {
+        tracing::warn!(%server, %dir, "kept folders that an older Woven replaced");
+        let message = format!(
+            "folders that an earlier update replaced, with any saves in them, are now in {dir}"
+        );
+        sink.report("placing", None, &message).await;
+    }
 }
 
 /// What the definition says about the files of an install on this host.
@@ -555,17 +556,26 @@ fn place(
     max_download: u64,
     command: &str,
     contents: &Contents,
-    previous_version: Option<String>,
-) -> Result<Placed, InstallError> {
+    saves: &SavePaths,
+    installed_version: Option<String>,
+    version: &str,
+) -> Result<Merged, InstallError> {
+    let recovered = merge::recover(install, installed_version.as_deref())?;
+    let installed_version = match recovered {
+        Some(recovered) => recovered.version,
+        None => installed_version,
+    };
     install.create_dir_all(STAGING_DIR)?;
     let stage = format!("{STAGING_DIR}/{command}");
     if install.kind(&stage)?.is_some() {
         install.remove(&stage)?;
     }
-    let moves = match layout {
+    let root = match layout {
         Layout::Binary { path } => {
-            install.create_dir_all(&stage)?;
-            let staged = format!("{stage}/artifact");
+            let path = validate_relative(path).map_err(FsError::from)?;
+            let staged = format!("{stage}/{path}");
+            let (folder, _) = staged.rsplit_once('/').unwrap_or((&stage, ""));
+            install.create_dir_all(folder)?;
             let mut out = AtomicFile::create_verified(install, &staged, expected.clone())?;
             std::io::copy(&mut file, &mut out).map_err(|e| FsError::Io {
                 path: staged.clone(),
@@ -575,11 +585,10 @@ fn place(
                 FsError::HashMismatch { .. } => InstallError::HashMismatch,
                 other => other.into(),
             })?;
-            let path = validate_relative(path).map_err(FsError::from)?;
             if contents.programs.contains(&path) {
                 allow_running(install, &staged)?;
             }
-            vec![(staged, path)]
+            stage
         }
         Layout::Archive {
             strip_components,
@@ -617,16 +626,10 @@ fn place(
             for program in &contents.programs {
                 allow_running(install, &format!("{root}/{program}"))?;
             }
-            entries
-                .into_iter()
-                .map(|e| (format!("{root}/{}", e.name), e.name))
-                .collect()
+            root
         }
     };
-    swap(install, &moves, previous_version)?;
-    Ok(Placed {
-        previous_kept: true,
-    })
+    merge::merge(install, &root, saves, installed_version, version)
 }
 
 fn read_up_to(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -638,97 +641,4 @@ fn read_up_to(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize
         }
     }
     Ok(filled)
-}
-
-fn parent_of(path: &str) -> Option<&str> {
-    path.rsplit_once('/').map(|(parent, _)| parent)
-}
-
-/// Moves what the new files replace into the previous directory, then moves the new files in.
-/// A failure part way puts everything back.
-fn swap(
-    install: &Confined,
-    moves: &[(String, String)],
-    previous_version: Option<String>,
-) -> Result<(), InstallError> {
-    if install.kind(PREVIOUS_DIR)?.is_some() {
-        install.remove(PREVIOUS_DIR)?;
-    }
-    install.create_dir_all(PREVIOUS_DIR)?;
-    let mut manifest = PreviousManifest {
-        version: previous_version,
-        ..PreviousManifest::default()
-    };
-    for (_, to) in moves {
-        if install.kind(to)?.is_some() {
-            manifest.replaced.push(to.clone());
-        } else {
-            manifest.added.push(to.clone());
-        }
-    }
-    let bytes = serde_json::to_vec(&manifest)
-        .map_err(|e| InstallError::Io(std::io::Error::other(e.to_string())))?;
-    atomic::write(install, MANIFEST, &bytes)?;
-
-    let applied = (|| -> Result<(), InstallError> {
-        for path in &manifest.replaced {
-            let kept = format!("{PREVIOUS_DIR}/{path}");
-            if let Some(parent) = parent_of(&kept) {
-                install.create_dir_all(parent)?;
-            }
-            install.rename(path, &kept)?;
-        }
-        for (from, to) in moves {
-            if let Some(parent) = parent_of(to) {
-                install.create_dir_all(parent)?;
-            }
-            install.rename(from, to)?;
-        }
-        Ok(())
-    })();
-    if let Err(error) = applied {
-        let _ = restore_previous(install);
-        return Err(error);
-    }
-    Ok(())
-}
-
-/// Puts the files listed in the manifest back and removes the previous directory.
-fn restore_previous(install: &Confined) -> Result<PreviousManifest, InstallError> {
-    if install.kind(MANIFEST)?.is_none() {
-        return Err(InstallError::NoPrevious);
-    }
-    let mut text = Vec::new();
-    install
-        .open_read(MANIFEST)?
-        .take(MAX_MANIFEST_BYTES)
-        .read_to_end(&mut text)?;
-    let manifest: PreviousManifest = serde_json::from_slice(&text)
-        .map_err(|e| InstallError::Io(std::io::Error::other(e.to_string())))?;
-    for path in manifest.added.iter().chain(&manifest.replaced) {
-        let path = validate_relative(path).map_err(FsError::from)?;
-        if is_reserved(&path) {
-            return Err(InstallError::ReservedPath);
-        }
-    }
-    for path in &manifest.added {
-        if install.kind(path)?.is_some() {
-            install.remove(path)?;
-        }
-    }
-    for path in &manifest.replaced {
-        let kept = format!("{PREVIOUS_DIR}/{path}");
-        if install.kind(&kept)?.is_none() {
-            continue;
-        }
-        if install.kind(path)?.is_some() {
-            install.remove(path)?;
-        }
-        if let Some(parent) = parent_of(path) {
-            install.create_dir_all(parent)?;
-        }
-        install.rename(&kept, path)?;
-    }
-    install.remove(PREVIOUS_DIR)?;
-    Ok(manifest)
 }

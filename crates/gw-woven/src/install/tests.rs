@@ -331,6 +331,12 @@ async fn install(
         .await
 }
 
+async fn install_version(rig: &Rig, version: &str, data: &[u8]) -> super::ManualInstalled {
+    let mut plan = rig.plan(data, archive_layout());
+    plan.version = version.to_owned();
+    install(rig, data, &plan).await.unwrap()
+}
+
 // ---------------------------------------------------------------------------------------------
 // Verification and placement
 
@@ -721,12 +727,12 @@ async fn an_update_keeps_the_previous_files_and_a_rollback_restores_them() {
     assert!(done.previous_kept);
     assert_eq!(read_file(&dir, "server.jar"), "v2");
     assert_eq!(read_file(&dir, "new.txt"), "added");
-    assert_eq!(read_file(&dir, ".gameweaver/previous/server.jar"), "v1");
+    let kept = files_below(&dir.join(".gameweaver/previous/files"));
+    assert_eq!(kept, ["lib/core.txt", "server.jar"]);
     assert_eq!(read_file(&dir, "world/level.dat"), "saved game");
-    assert_eq!(
-        read_file(&dir, "lib/core.txt"),
-        "core1",
-        "files the update does not ship stay"
+    assert!(
+        !dir.join("lib").exists(),
+        "the new version has no such folder"
     );
     assert_eq!(rig.record().await.build_version.as_deref(), Some("2.0"));
 
@@ -734,6 +740,7 @@ async fn an_update_keeps_the_previous_files_and_a_rollback_restores_them() {
     installer.rollback(rig.server).await.unwrap();
 
     assert_eq!(read_file(&dir, "server.jar"), "v1");
+    assert_eq!(read_file(&dir, "lib/core.txt"), "core1");
     assert!(!dir.join("new.txt").exists());
     assert!(!dir.join(".gameweaver/previous").exists());
     assert_eq!(read_file(&dir, "world/level.dat"), "saved game");
@@ -741,6 +748,22 @@ async fn an_update_keeps_the_previous_files_and_a_rollback_restores_them() {
 
     let again = installer.rollback(rig.server).await.unwrap_err();
     assert_eq!(again.code(), "no_previous");
+}
+
+#[tokio::test]
+async fn saves_inside_the_program_folder_survive_two_updates() {
+    let rig = Rig::new().await;
+    let release = |version: &[u8]| zip_of(&[("factorio/bin/factorio", version)]);
+    install_version(&rig, "1.0", &release(b"1.0")).await;
+    let dir = rig.install_dir();
+    std::fs::create_dir(dir.join("factorio/saves")).unwrap();
+    std::fs::write(dir.join("factorio/saves/world.zip"), "world").unwrap();
+
+    for version in ["2.0", "3.0"] {
+        install_version(&rig, version, &release(version.as_bytes())).await;
+        assert_eq!(read_file(&dir, "factorio/bin/factorio"), version);
+        assert_eq!(read_file(&dir, "factorio/saves/world.zip"), "world");
+    }
 }
 
 #[tokio::test]

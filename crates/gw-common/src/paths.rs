@@ -606,6 +606,18 @@ mod confined {
             remove_tree(&dir, name, 0).map_err(|e| FsError::io(&rel, e))
         }
 
+        /// Removes the directory `rel` if it is empty. Returns whether it was removed; anything
+        /// but an empty directory stays.
+        pub fn remove_empty_dir(&self, rel: &str) -> Result<bool, FsError> {
+            let rel = validate_relative(rel)?;
+            let (parent, name) = split_parent(&rel);
+            let dir = self.parent_dir(parent, &rel)?;
+            match delete_entry(&dir, OsStr::new(name), |info| info.kind == EntryKind::Dir) {
+                Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(false),
+                done => done.map_err(|e| FsError::io(&rel, e)),
+            }
+        }
+
         /// Renames `from` to `to`, replacing a file at `to`. Both parents must exist.
         pub fn rename(&self, from: &str, to: &str) -> Result<(), FsError> {
             let from = validate_relative(from)?;

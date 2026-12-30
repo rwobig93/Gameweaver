@@ -113,9 +113,20 @@ Read the [Minecraft EULA](https://www.minecraft.net/en-us/eula). You accept it p
 
 Servers of a manual game install the current file. [Update and roll back](game-servers.md#update-or-roll-back-the-game) work from the server page
 
-An update replaces each file and folder at the top of the new version's archive as a whole. Everything else in the server's folder stays. One previous version is kept for rollback
+An update works file by file:
 
-If the archive has a single top folder and the game saves into it, an update takes the saves away with the old folder. Set `archive_folder` in the [game definition](../dev/game-definitions.md#folder-inside-the-archive), so that the content of that folder is installed
+- Files of the new version replace the old ones. Files that the last version brought and the new one lacks go away
+- Everything else stays, such as worlds, saves, logs and mods, in every folder
+- In the save and backup folders of the game definition, a file that changed since the last install stays, even if the new version has one with the same name. The activity then says which files were kept. To get the file of the new version, delete yours before the update
+- A file you changed anywhere else, such as a settings file that comes with the game, is replaced if the new version has it. Your copy waits in `.gameweaver/previous/files` until the next update
+
+One previous version is kept. A roll back puts its files back and leaves files that were created since the update alone
+
+### After an update from an older Woven
+
+Woven 0.2.0 and older replaced folders as a whole. If a game saves inside its program folder, one update moved the saves away. The next update with a newer Woven puts everything that was moved into `.gameweaver/kept/1` in the server's folder and never deletes it. Look there for missing saves, copy them back while the server is stopped, then delete the folder
+
+The first update after that cannot tell which files the last version brought, so files the new version no longer has stay. Existing files in save and backup folders stay too
 
 ### When an install fails
 
@@ -129,6 +140,9 @@ If the archive has a single top folder and the game saves into it, an update tak
 | `archive_folder_missing` | The archive has another structure than the game definition expects. Correct `archive_folder` in the game's default profile |
 | `dotnet_missing` | Install the .NET runtime the game needs, or set `dotnet` in `woven.toml` |
 | `hash_mismatch` | The download was damaged or altered. Nothing was changed; try again |
+| `install_path_conflict` | A file or folder of yours has the name that the other version needs for a folder or file. The message names it. Move or rename it. Nothing was changed |
+| `install_linked_folder` | A folder the version writes to is a link. Put a real folder in its place. Links to save folders are fine and stay as they are |
+| `install_too_many_files` | The version has more files than Woven can keep a list of |
 | `server_running` | Stop the server first |
 | `rollback_unsupported`, `server_not_installed`, `no_previous` | There is nothing to roll back |
 

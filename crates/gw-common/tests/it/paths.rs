@@ -410,6 +410,22 @@ fn remove_of_a_tree_with_a_symlink_never_follows_it() {
 }
 
 #[test]
+fn only_an_empty_folder_is_removed_as_one() {
+    let fx = Fixture::new();
+    let c = fx.confined();
+    c.create_dir_all("a/b").unwrap();
+    c.create("file").unwrap();
+    assert!(!c.remove_empty_dir("a").unwrap());
+    assert!(!c.remove_empty_dir("file").unwrap());
+    assert!(c.remove_empty_dir("a/b").unwrap());
+    assert!(c.remove_empty_dir("a").unwrap());
+    assert_eq!(c.kind("a").unwrap(), None);
+    assert!(c.kind("file").unwrap().is_some());
+    assert!(c.remove_empty_dir("../x").is_err());
+    fx.outside_untouched();
+}
+
+#[test]
 fn remove_refuses_a_link_back_to_the_root_as_root() {
     let fx = Fixture::new();
     let c = fx.confined();

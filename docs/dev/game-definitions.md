@@ -176,7 +176,8 @@ Woven checks before an install that the configured `dotnet` exists (`dotnet_miss
 - The part `*` stands for the only folder at its place; files beside it do not count. Every other part follows the path rules
 - Paths of launch steps and resources are relative to the content of that folder
 - A folder that is not there, or several where `*` stands, fails the install (`archive_folder_missing`) before a file of the server changes
-- An update replaces each top entry of what it installs as a whole. A game that saves inside its program folder, such as Factorio in `factorio/`, needs that folder here: then `saves` lies beside the replaced entries and stays
+- Without it the top folder of an archive becomes a folder of the server, and the paths of launch steps and resources begin with it. Saves are safe either way, see [Manual install](woven-content.md#manual-install)
+- `save_data`, `save_path_root` and `backup_path` resources tell an update which shipped files may hold saves. Declare them for every game
 - Woven unpacks the whole archive first, so its limits count everything in it
 
 ## Stop and readiness
