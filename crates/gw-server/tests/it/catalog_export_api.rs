@@ -3,6 +3,7 @@
 //! deny rows of every route.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use crate::servers_manual_install::insert_server;
 use crate::{auth_support, authz, harness, woven_support};
 
 use std::collections::BTreeMap;
@@ -858,14 +859,7 @@ async fn files_of_servers_move_only_when_somebody_looks_at_the_import() {
             .find(|g| g.slug == "world")
             .unwrap()
             .id;
-        crate::woven_support::exec(
-            &db,
-            "UPDATE game_servers SET game_id = ?1 WHERE id = ?2",
-            "UPDATE game_servers SET game_id = $1 WHERE id = $2",
-            &id,
-            &world.entities.server_own,
-        )
-        .await;
+        insert_server(&db, &id, &world.entities.host_own, &world.owner.0.id).await;
         for _ in 0..2 {
             let report = run(game("Renamed", Some("saves/two.zip"))).await;
             let entry = report.held().next().unwrap();
@@ -885,14 +879,7 @@ async fn files_of_servers_move_only_when_somebody_looks_at_the_import() {
             .find(|g| g.slug == "own")
             .unwrap()
             .id;
-        crate::woven_support::exec(
-            &db,
-            "UPDATE game_servers SET game_id = ?1 WHERE id = ?2",
-            "UPDATE game_servers SET game_id = $1 WHERE id = $2",
-            &own,
-            &world.entities.server_own,
-        )
-        .await;
+        insert_server(&db, &own, &world.entities.host_own, &world.owner.0.id).await;
         let file = bundle(&[manual("own", "Own", Some(&creates(Some("saves/two.zip"))))]);
         for dry_run in [true, false] {
             let raw = RawBundle::parse(file.to_string().as_bytes(), 1 << 20).unwrap();

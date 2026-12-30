@@ -126,7 +126,7 @@ async fn setup(db: Db) -> (World, GameFileRow) {
 }
 
 /// Store a server of `game` on `host` directly, with no license acceptance recorded.
-async fn insert_server(db: &Db, game: &str, host: &str, owner: &str) -> String {
+pub(crate) async fn insert_server(db: &Db, game: &str, host: &str, owner: &str) -> String {
     let id = gw_db::new_id();
     let profile = profile_row(game, "server", &json!({ "schema_version": 1 }));
     let row = GameServerRow {

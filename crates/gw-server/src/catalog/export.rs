@@ -15,6 +15,7 @@ use std::io::Read;
 
 use gw_db::Db;
 use gw_db::repo::game_images::{GameImageRepo, KIND_COVER, KIND_HEADER, SqlGameImageRepo};
+use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
 use gw_db::repo::games::{
     GameManager, GameQuery, GameRepo, GameRow, GameSort, MANAGED_UPSTREAM, SqlGameRepo,
 };
@@ -490,6 +491,8 @@ pub(super) struct Index {
     uploads: HashSet<(String, String)>,
     /// Game id and system of the hosts that have servers.
     in_use: HashSet<(String, String)>,
+    /// Ids of the games that have servers, also on hosts whose system is not known yet.
+    with_servers: HashSet<String>,
     /// Managers of the linked games by game id.
     managers: BTreeMap<String, GameManager>,
     /// Ids of the games someone unlinked.
@@ -505,6 +508,7 @@ impl Index {
             rows: Vec::new(),
             uploads: HashSet::new(),
             in_use: HashSet::new(),
+            with_servers: HashSet::new(),
             managers: BTreeMap::new(),
             unlinked: HashSet::new(),
             by_slug: HashMap::new(),
@@ -515,10 +519,6 @@ impl Index {
             index.push(row);
         }
         index
-    }
-
-    fn has_servers(&self, game: &str) -> bool {
-        self.in_use.iter().any(|(id, _)| id == game)
     }
 
     /// Take the game at `at` out of the index.
@@ -682,6 +682,12 @@ impl Importer {
         index.uploads = uploads.into_iter().map(|u| (u.game_id, u.kind)).collect();
         index.in_use = SqlGameRepo::new(self.db.clone())
             .systems_in_use()
+            .await
+            .map_err(ApiError::internal)?
+            .into_iter()
+            .collect();
+        index.with_servers = SqlGameServerRepo::new(self.db.clone())
+            .game_ids_in_use()
             .await
             .map_err(ApiError::internal)?
             .into_iter()
@@ -1086,7 +1092,7 @@ impl Importer {
         }
 
         let moved = match (&checked, &current) {
-            (Some(checked), Some(current)) if index.has_servers(&row.id) => {
+            (Some(checked), Some(current)) if index.with_servers.contains(&row.id) => {
                 let read = |json: &str| Definition::from_json(json);
                 match (read(&current.definition_json), read(&checked.json)) {
                     (Ok(old), Ok(next)) => moved_files(&old, &next, &row.source_kind),
