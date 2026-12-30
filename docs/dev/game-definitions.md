@@ -195,7 +195,7 @@ Other checks include unique keys, item identities (repeats need `duplicate_key` 
 | INI | `category` is the section (empty for keys before the first section), `key` the key, `path` an optional sub-key inside a tuple value | Section and key names match without regard to case and keep the casing of the file. Blanks around a section name do not count, see [INI section names](#ini-section-names). A missing key is appended to its section, a missing section to the file. A non-duplicate item sets every existing line of its key. Items with `duplicate_key` are the complete list of that key in the section: existing lines are reused in order, extra lines removed, more values added after the last. A value `(k=v,...)` merges into an existing Unreal tuple per sub-key and keeps the sub-keys it does not name; an item with a `path` sets one sub-key (conflict if the value is not a tuple). Refused at apply: a sub-key with `=`, `,`, `(`, `)`, `"` or surrounding blanks, a sub-key value with unbalanced quotes or parentheses or a `,` outside them, a tuple value naming a sub-key twice (without `duplicate_key`), and a `path` item next to a non-tuple value for the same key |
 | XML | `path` and `key` are joined with `/`: `a/b/c` is the text of `c`, `a/b[@attr]` and `a/b/@attr` an attribute. Each element after the root may name an attribute that picks it: `a/b[@name='x']/@value`, see [XML elements picked by an attribute](#xml-elements-picked-by-an-attribute) | The first step is the root element. Missing elements and attributes are created; an empty document gets a declaration and a root. Edits splice by byte range, so the declaration, comments, CDATA, attribute order and quoting stay. An element with child elements takes no text (conflict). Refused when merging: one item that sets the text of an element and another that puts an element into it (`a/b` with `a/b/c`) |
 | JSON | `path` is an RFC 6901 pointer (`""` is the whole document), a non-empty `key` is appended as one more escaped member name | Missing objects are created. In arrays an index equal to the length appends; `-` appends on every apply and so is not idempotent. A scalar in the way is a conflict, a `null` becomes an object. Refused when merging: a later item that replaces the value an earlier one sits in with one that cannot hold it (`/a/b` = 1, then `/a` = 5). Member order and number text are kept; output is pretty-printed with 2 spaces and a final newline |
-| Raw | `path` is `line:N`, `insert:N`, `delete:N` or `content` | `line:N` sets line N (N one past the end appends). `insert:N` adds the line before line N (one past the end appends) unless an equal line exists. `delete:N` removes every line equal to the value (an empty value removes every empty line); N only tells delete items apart. `content` replaces the whole file and cannot be combined with line edits. Line numbers skip every line equal to an insert or delete value: those are the only lines inserts and deletes add or remove, so the numbering is the same before and after an apply and a second apply changes nothing. A value both inserted and deleted, or a `line:N` value equal to an insert or delete value, is refused as a conflict. An empty `line:N` or `insert:N` value gives an empty line that keeps its terminator |
+| Raw | `path` is `line:N`, `insert:N`, `delete:N` or `content` | `line:N` sets line N; N one past the end appends, and further numbers after it when none is missing. `insert:N` adds the line before line N (one past the end appends) unless an equal line exists. `delete:N` removes every line equal to the value (an empty value removes every empty line); N only tells delete items apart. `content` replaces the whole file and cannot be combined with line edits. Line numbers skip every line equal to an insert or delete value: those are the only lines inserts and deletes add or remove, so the numbering is the same before and after an apply and a second apply changes nothing. A value both inserted and deleted, or a `line:N` value equal to an insert or delete value, is refused as a conflict. An empty `line:N` or `insert:N` value gives an empty line that keeps its terminator |
 
 ### INI section names
 
@@ -222,13 +222,36 @@ Some games keep their settings in a list of equal elements, for example `<proper
 - `gw-server catalog validate` refuses a malformed path. Such a definition written by an admin fails at the next config apply
 - A Woven before 0.3.0 refuses the path and writes nothing (`config_invalid`)
 
+### Files of key and value lines
+
+Files such as `serverName My server` (The Forest, Holdfast), `Commands.dat` of Unturned or the `server.cfg` of Source games have no format of their own. Write the whole file as `raw` with `load_existing: false` and one item per line:
+
+```json
+{
+  "key": "settings",
+  "kind": "config_file",
+  "content": "raw",
+  "load_existing": false,
+  "path_windows": "Server.cfg",
+  "items": [
+    { "path": "line:1", "value": "serverName {{gw.server_name}}", "friendly_name": "Server name" },
+    { "path": "line:2", "value": "serverGamePort {{gw.game_port}}" }
+  ]
+}
+```
+
+- A Woven before 0.3.0 writes only one line past the end of a file and refuses this one, so such an entry needs Woven 0.3.0
+- Each line is an item, so a profile can change one line by its number. The numbers must have no gap, and an entry that moves a line changes what those profile changes mean: add new lines at the end
+- The file belongs to Gameweaver. Lines that the game or a user adds are gone after the next config apply. Merging into such a file (`load_existing: true`) works by line number only, not by key
+- Put text in quotes where the game allows it: `hostname "{{gw.server_name}}"`. A value with a `"` is then refused, so a server name cannot end the quotes and add a console command. Without quotes, the `;` of a value starts a new command in Source games. Raw text escapes nothing else
+
 ### Items in each other's way
 
 `Validated::warnings` of `validate_definition` lists the XML and JSON items that another item of the resource gets in the way of. They are never validation errors: a stored profile with such a set still starts. A merge refuses the sets that a second apply could not repeat. An overwrite starts from an empty file every time and accepts them.
 
 ### Deleted and raw resources
 
-`ContentType::Deleted` resources are not edited: Woven removes the file. Raw values are one line because the `Raw` escape context rejects line breaks, so `content` can only carry one line until a multi-line context is added.
+`ContentType::Deleted` resources are not edited: Woven removes the file. Raw values are one line because the `Raw` escape context rejects line breaks (and a `"` in a value that sits inside quotes), so `content` can only carry one line until a multi-line context is added.
 
 ### Limits and use on Woven
 

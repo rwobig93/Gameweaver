@@ -468,6 +468,26 @@ fn a_dotnet_step_is_checked_and_needs_a_newer_woven() {
 }
 
 #[test]
+fn a_file_of_numbered_lines_needs_a_newer_woven() {
+    let lowest = |lines: usize, load_existing: bool| {
+        lowest_versions(&Catalog::with(|e| {
+            let items: Vec<Value> = (1..=lines)
+                .map(|n| json!({"path": format!("line:{n}"), "value": format!("key{n} 1")}))
+                .collect();
+            let resources = e["definition"]["resources"].as_array_mut().unwrap();
+            resources.push(json!({
+                "key": "lines", "kind": "config_file", "content": "raw", "items": items,
+                "path_linux": "Server.cfg", "load_existing": load_existing,
+            }));
+        }))
+        .1
+    };
+    assert_eq!(lowest(2, false), "0.3.0");
+    assert_eq!(lowest(1, false), "0.1.0");
+    assert_eq!(lowest(2, true), "0.1.0");
+}
+
+#[test]
 fn schemas_are_written_and_stay_valid_content() {
     let catalog = Catalog::new();
     let written = catalog.open().write_schemas().unwrap();

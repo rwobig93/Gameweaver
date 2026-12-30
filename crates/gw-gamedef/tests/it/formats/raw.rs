@@ -1,5 +1,6 @@
 use gw_gamedef::ContentType::Raw;
-use gw_gamedef::formats::FormatError;
+use gw_gamedef::formats::{self, FormatError, Mode};
+use gw_gamedef::{PlaceholderValues, PortRole, Resource, render_resource};
 
 use super::{fixture, golden, item, merge};
 
@@ -180,4 +181,116 @@ fn edits_without_a_single_result_are_refused() {
             Err(FormatError::Conflict { .. })
         ));
     }
+}
+
+#[test]
+fn numbered_lines_append_without_a_gap() {
+    let line = |n: usize| item(&format!("line:{n}"), "", "", &format!("l{n}"));
+    let many: Vec<_> = (1..=12).rev().map(line).collect();
+    let text = "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\nl11\nl12\n";
+    assert_eq!(apply_twice("", &many), text);
+    assert_eq!(apply_twice("a", &[line(2), line(3)]), "a\nl2\nl3\n");
+    let mixed = [line(3), item("insert:2", "", "", "y"), line(2)];
+    assert_eq!(apply_twice("a\n", &mixed), "a\ny\nl2\nl3\n");
+    for items in [vec![line(2)], vec![line(1), line(3)]] {
+        assert!(merge(Raw, "", &items).is_err());
+    }
+}
+
+/// A resource whose lines are the whole file, one item per line.
+fn written_lines(lines: &[&str]) -> Resource {
+    let items: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| serde_json::json!({"path": format!("line:{}", at + 1), "value": line}))
+        .collect();
+    serde_json::from_value(serde_json::json!({
+        "key": "settings", "kind": "config_file", "content": "raw", "load_existing": false,
+        "path_linux": "server.cfg", "items": items,
+    }))
+    .expect("resource")
+}
+
+fn values() -> PlaceholderValues {
+    PlaceholderValues::new()
+        .with_server_name("Bob's; server")
+        .with_password("pw")
+        .with_port(PortRole::Game, 27015)
+        .with_port(PortRole::Query, 27016)
+        .with_max_players(8)
+}
+
+#[test]
+fn space_separated_files_are_written_line_by_line() {
+    // The Forest, Unturned, Holdfast and a Source game.
+    for (lines, expected) in [
+        (
+            &[
+                "serverSteamPort 8766",
+                "serverGamePort {{gw.game_port}}",
+                "serverQueryPort {{gw.query_port}}",
+                "serverName {{gw.server_name}}",
+                "serverPlayers {{gw.max_players}}",
+                "enableVAC off",
+                "serverPassword {{gw.password}}",
+                "serverPasswordAdmin ",
+                "serverSteamAccount ",
+                "serverAutoSaveInterval 30",
+                "difficulty Normal",
+                "initType Continue",
+            ][..],
+            "serverSteamPort 8766\nserverGamePort 27015\nserverQueryPort 27016\n\
+             serverName Bob's; server\nserverPlayers 8\nenableVAC off\nserverPassword pw\n\
+             serverPasswordAdmin \nserverSteamAccount \nserverAutoSaveInterval 30\n\
+             difficulty Normal\ninitType Continue\n",
+        ),
+        (
+            &[
+                "Name {{gw.server_name}}",
+                "Port {{gw.game_port}}",
+                "MaxPlayers {{gw.max_players}}",
+                "Map PEI",
+                "PvE",
+            ],
+            "Name Bob's; server\nPort 27015\nMaxPlayers 8\nMap PEI\nPvE\n",
+        ),
+        (
+            &[
+                "server_name {{gw.server_name}}",
+                "server_port {{gw.game_port}}",
+                "",
+                "!map_rotation start",
+                "map_name AncientPlains",
+                "!map_rotation end",
+            ],
+            "server_name Bob's; server\nserver_port 27015\n\n!map_rotation start\n\
+             map_name AncientPlains\n!map_rotation end\n",
+        ),
+        (
+            &[
+                "hostname \"{{gw.server_name}}\"",
+                "sv_password \"{{gw.password}}\"",
+                "exec banned_user.cfg",
+            ],
+            "hostname \"Bob's; server\"\nsv_password \"pw\"\nexec banned_user.cfg\n",
+        ),
+    ] {
+        let resource = written_lines(lines);
+        let items = render_resource(&resource, &values()).expect("renders");
+        for existing in [None, Some("old\nlines\n"), Some(expected)] {
+            let written = formats::apply(Raw, existing, &items, Mode::Overwrite).expect("applies");
+            assert_eq!(written, expected);
+        }
+    }
+}
+
+#[test]
+fn a_value_cannot_end_the_quotes_of_a_console_command() {
+    let resource = written_lines(&["hostname \"{{gw.server_name}}\""]);
+    let values = PlaceholderValues::new().with_server_name("x\"; rcon_password \"open");
+    assert!(render_resource(&resource, &values).is_err());
+    // Outside of quotes the game reads the character as it is.
+    let resource = written_lines(&["Name {{gw.server_name}}"]);
+    let values = PlaceholderValues::new().with_server_name("The \"best\" one");
+    assert!(render_resource(&resource, &values).is_ok());
 }

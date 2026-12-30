@@ -4,7 +4,7 @@
 //!
 //! | Locator | Effect |
 //! | --- | --- |
-//! | `line:N` | Sets line `N` to the value; `N` one past the end appends |
+//! | `line:N` | Sets line `N` to the value; `N` one past the end appends, and further ones after it when no number is missing, so that numbered lines can be a whole file |
 //! | `insert:N` | Makes sure a line equal to the value exists, inserting it before line `N` (one past the end appends) if no such line does |
 //! | `delete:N` | Removes every line equal to the value, an empty value every empty line; `N` only tells delete items apart |
 //! | `content` | Replaces the whole file with the value; it cannot be combined with line edits |
@@ -171,10 +171,13 @@ impl Format for Raw {
         let end = numbered + 1;
 
         let mut set: BTreeMap<usize, &str> = BTreeMap::new();
+        edits.sets.sort_by_key(|(at, _)| *at);
+        let mut last_number = numbered;
         for (at, item) in &edits.sets {
-            if *at > end {
+            if *at > last_number + 1 {
                 return Err(conflict(item, "the line is beyond the end of the file"));
             }
+            last_number = last_number.max(*at);
             set.insert(*at, &item.value);
         }
         // An insert value named twice goes to the lower position, whatever the item order.
@@ -217,7 +220,7 @@ impl Format for Raw {
             }
         }
         out.extend(inserts.get(&end).into_iter().flatten().map(|t| fresh(t)));
-        out.extend(set.get(&end).map(|t| fresh(t)));
+        out.extend(set.range(end..).map(|(_, t)| fresh(t)));
         let last = out.len().saturating_sub(1);
         for line in &mut out[..last] {
             if line.eol.is_empty() {

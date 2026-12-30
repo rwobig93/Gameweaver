@@ -68,6 +68,12 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // A text file that is written line by line.
+    Feature {
+        used: writes_lines,
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
     // Programs that run on .NET.
     Feature {
         used: |entry| {
@@ -80,6 +86,27 @@ const FEATURES: &[Feature] = &[
         woven: "0.3.0",
     },
 ];
+
+/// Whether a file is written from several numbered lines, which start with an empty file.
+fn writes_lines(entry: &Entry) -> bool {
+    let beyond_first = |item: &ConfigItem| {
+        let locator = if item.path.is_empty() {
+            &item.key
+        } else {
+            &item.path
+        };
+        locator.starts_with("line:") && locator != "line:1"
+    };
+    let definition = entry.parsed();
+    definition.is_some_and(|d| {
+        let mut resources = d.resources.iter();
+        resources.any(|resource| {
+            resource.content == ContentType::Raw
+                && !resource.load_existing
+                && resource.items.iter().any(beyond_first)
+        })
+    })
+}
 
 /// Whether the check downloads an archive that only a newer Woven unpacks.
 fn fetches_tar_xz(check: &EntryCheck) -> bool {

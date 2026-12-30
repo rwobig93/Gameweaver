@@ -487,7 +487,7 @@ pub enum Escape {
     Json,
     /// XML text or attribute: entity-escaped.
     Xml,
-    /// Raw text line: no line breaks.
+    /// Raw text line: no line breaks; inside quotes no quotes.
     Raw,
     /// One argv element: never split, no control characters, no leading `-` or `@` from a value.
     Arg,
@@ -573,7 +573,7 @@ struct Context {
     escape: Escape,
     json: JsonState,
     ini_structured: bool,
-    ini_in_quotes: bool,
+    in_quotes: bool,
 }
 
 /// Position inside JSON text.
@@ -594,7 +594,7 @@ impl Context {
             escape,
             json: JsonState::Outside,
             ini_structured,
-            ini_in_quotes: false,
+            in_quotes: false,
         }
     }
 
@@ -626,7 +626,8 @@ impl Context {
         for ch in text.chars() {
             match self.escape {
                 Escape::Json => self.feed_json(ch),
-                Escape::Ini if self.ini_structured => self.feed_ini(ch),
+                Escape::Ini if self.ini_structured => self.feed_quotes(ch),
+                Escape::Raw => self.feed_quotes(ch),
                 _ => {}
             }
         }
@@ -641,9 +642,9 @@ impl Context {
         };
     }
 
-    fn feed_ini(&mut self, ch: char) {
+    fn feed_quotes(&mut self, ch: char) {
         if ch == '"' {
-            self.ini_in_quotes = !self.ini_in_quotes;
+            self.in_quotes = !self.in_quotes;
         }
     }
 
@@ -696,7 +697,7 @@ impl Context {
                 for ch in value.chars() {
                     let structural = if !self.ini_structured {
                         false
-                    } else if self.ini_in_quotes {
+                    } else if self.in_quotes {
                         ch == '"'
                     } else {
                         matches!(ch, '"' | '(' | ')' | ',' | '=')
@@ -708,7 +709,9 @@ impl Context {
                 out.push_str(value);
             }
             Escape::Raw | Escape::Env => {
-                if let Some(ch) = value.chars().find(|c| is_forbidden_control(*c)) {
+                let ends_quote = |ch: char| self.in_quotes && ch == '"';
+                let mut chars = value.chars();
+                if let Some(ch) = chars.find(|c| is_forbidden_control(*c) || ends_quote(*c)) {
                     return reject(ch);
                 }
                 out.push_str(value);
