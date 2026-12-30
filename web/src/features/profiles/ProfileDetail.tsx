@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { ActionBar, PageHeader, type PageHeaderProps, PageLayout, Section, Stack } from "@/components/layout";
 import { SystemList } from "@/components/status";
-import { Alert, Badge, Button, Card, ConfirmDestructive, ErrorState, Skeleton, Tabs, Text, TextField, useToast } from "@/components/ui";
+import { Alert, Badge, Button, Card, CodeBlock, ConfirmDestructive, ErrorState, Skeleton, Tabs, Text, TextField, useToast } from "@/components/ui";
 import { gamesApi } from "@/features/games/api";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
@@ -14,6 +14,7 @@ import { type Profile, profilesApi } from "./api";
 import { ConfigEditor } from "./ConfigEditor";
 import { DiscoveryReview } from "./DiscoveryReview";
 import { type ConfigRow, DefinitionEdit, itemRowOfLocation, type Overlay, parseIssue, type Resolved } from "./definition";
+import { FromCatalogNotice } from "./FromCatalogNotice";
 import { ImportExportDialog } from "./ImportExportDialog";
 import classes from "./ProfileDetail.module.css";
 import { ProfileWarnings } from "./ProfileWarnings";
@@ -32,7 +33,7 @@ export interface ProfileDetailProps {
 	onDirtyChange?: (dirty: boolean) => void;
 	/** Called after the profile was deleted. */
 	onDeleted?: () => void;
-	/** Called with the id of a clone. */
+	/** Called with the id of a clone or of a shared profile made from this one. */
 	onCloned?: (id: string) => void;
 }
 
@@ -122,6 +123,9 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 		queryFn: () => profilesApi.preview(profile?.game_id ?? "", profileId),
 		enabled: Boolean(profile) && !isDefault,
 	});
+	// The catalog writes the default profile of a linked game; the server refuses every other write
+	const managedBy = gameQuery.data?.managed_by;
+	const linked = isDefault && (managedBy === "catalog" || managedBy === "upstream");
 
 	const stored = profile?.definition;
 	const documentDirty = edited !== undefined && JSON.stringify(edited) !== JSON.stringify(stored);
@@ -182,7 +186,7 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 		onError: (error) => toast({ title: "Could not clone the profile", description: describeError(error).message, tone: "error" }),
 	});
 
-	if (profileQuery.isPending) {
+	if (profileQuery.isPending || (isDefault && gameQuery.isLoading)) {
 		return (
 			<PageLayout>
 				<Card role="status" aria-label="Loading profile">
@@ -222,7 +226,13 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 	const rows: ConfigRow[] = isDefault ? DefinitionEdit.rowsOfDefinition(definition) : resolved ? DefinitionEdit.rowsOfResolved(resolved, overlay) : [];
 
 	const config = isDefault ? (
-		<ConfigEditor level={2} rows={rows} errors={issueRows} onChange={(row, value) => setDoc(DefinitionEdit.setDefinitionValue(definition, row, value))} />
+		<ConfigEditor
+			level={2}
+			rows={rows}
+			errors={issueRows}
+			readOnly={linked}
+			onChange={(row, value) => setDoc(DefinitionEdit.setDefinitionValue(definition, row, value))}
+		/>
 	) : previewQuery.isPending ? (
 		<Card>
 			<Skeleton shape="block" />
@@ -241,18 +251,24 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 	const expert = (
 		<Stack gap="lg">
 			{isDefault ? (
-				<ResourceList resources={definition.resources} onChange={(resources) => setDoc({ ...definition, resources })} />
+				<ResourceList readOnly={linked} resources={definition.resources} onChange={(resources) => setDoc({ ...definition, resources })} />
 			) : (
 				<Section title="Resources">
 					<Text tone="muted">Resources are defined by the game&apos;s default profile. This profile changes their settings in the Config tab.</Text>
 				</Section>
 			)}
-			<DocumentEditor document={doc} onApply={setDoc} />
+			{linked ? (
+				<Section title="Profile document">
+					<CodeBlock code={JSON.stringify(doc, null, 2)} label="profile document" />
+				</Section>
+			) : (
+				<DocumentEditor document={doc} onApply={setDoc} />
+			)}
 		</Stack>
 	);
 
 	const startup = isDefault ? (
-		<StartupEditor steps={definition.launch} onChange={(launch) => setDoc({ ...definition, launch })} />
+		<StartupEditor readOnly={linked} steps={definition.launch} onChange={(launch) => setDoc({ ...definition, launch })} />
 	) : previewQuery.isPending ? (
 		<Card>
 			<Skeleton shape="block" />
@@ -314,6 +330,7 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 							{isDefault ? "Default profile" : profile.kind === "shared" ? "Shared profile" : "Server profile"}
 						</Badge>
 						{profile.review_required ? <Badge tone="warning">Needs review</Badge> : null}
+						{linked ? <Badge tone="info">{managedBy === "upstream" ? "From the upstream catalog" : "From the catalog"}</Badge> : null}
 					</>
 				}
 				description={
@@ -328,16 +345,19 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 					) : undefined
 				}
 			>
-				<div className={classes.name}>
-					<TextField
-						label="Profile name"
-						value={editedName ?? profile.name}
-						maxLength={128}
-						onChange={(event) => setEditedName(event.target.value)}
-					/>
-				</div>
+				{linked ? null : (
+					<div className={classes.name}>
+						<TextField
+							label="Profile name"
+							value={editedName ?? profile.name}
+							maxLength={128}
+							onChange={(event) => setEditedName(event.target.value)}
+						/>
+					</div>
+				)}
 			</ProfileHeader>
-			{profile.review_required ? (
+			{linked && gameQuery.data ? <FromCatalogNotice game={gameQuery.data} onCreated={onCloned} /> : null}
+			{profile.review_required && !linked ? (
 				<Alert
 					tone="warning"
 					role="note"
@@ -392,22 +412,24 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 				]}
 			/>
 			{isDefault ? <DiscoveryReview gameId={profile.game_id} disabled={dirty} /> : null}
-			<ActionBar sticky status={dirty ? "Unsaved changes" : "All changes saved"}>
-				<Button variant="filled" disabled={!dirty} pending={save.isPending} onClick={() => save.mutate({})}>
-					Save
-				</Button>
-				<Button
-					intent="neutral"
-					disabled={!dirty || save.isPending}
-					onClick={() => {
-						setEdited(undefined);
-						setEditedName(undefined);
-						setProblem(null);
-					}}
-				>
-					Discard changes
-				</Button>
-			</ActionBar>
+			{linked ? null : (
+				<ActionBar sticky status={dirty ? "Unsaved changes" : "All changes saved"}>
+					<Button variant="filled" disabled={!dirty} pending={save.isPending} onClick={() => save.mutate({})}>
+						Save
+					</Button>
+					<Button
+						intent="neutral"
+						disabled={!dirty || save.isPending}
+						onClick={() => {
+							setEdited(undefined);
+							setEditedName(undefined);
+							setProblem(null);
+						}}
+					>
+						Discard changes
+					</Button>
+				</ActionBar>
+			)}
 		</PageLayout>
 	);
 }

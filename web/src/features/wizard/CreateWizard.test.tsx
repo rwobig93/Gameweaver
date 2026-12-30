@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Toaster } from "@/components/ui";
+import { catalogApi } from "@/features/games/catalogApi";
 import { axeViolations } from "@/test/axe";
 import { type CreateAccepted, type CreateOptions, type GameView, wizardApi } from "./api";
 import { CreateWizard } from "./CreateWizard";
@@ -69,6 +70,7 @@ describe("CreateWizard", () => {
 		vi.spyOn(wizardApi, "games").mockResolvedValue([GAME]);
 		vi.spyOn(wizardApi, "sharedProfiles").mockResolvedValue([]);
 		vi.spyOn(wizardApi, "options").mockResolvedValue(OPTIONS);
+		vi.spyOn(catalogApi, "entries").mockResolvedValue([]);
 	});
 	afterEach(() => vi.restoreAllMocks());
 
@@ -79,6 +81,14 @@ describe("CreateWizard", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Choose a game");
 		expect(screen.getByRole("radiogroup", { name: "Game" })).toHaveFocus();
 		expect(await axeViolations(container)).toEqual([]);
+	});
+
+	it("marks a game whose catalog entry nobody ran", async () => {
+		vi.mocked(catalogApi.entries).mockResolvedValue([{ id: "minecraft-java", tested: false } as never]);
+		vi.mocked(wizardApi.games).mockResolvedValue([{ ...GAME, catalog_entry_id: "minecraft-java" }]);
+		renderWizard();
+		expect(await screen.findByText("Untested")).toBeInTheDocument();
+		expect(screen.getByText(/nobody has run a server/)).toBeInTheDocument();
 	});
 
 	it("shows an unavailable host with its reason and does not let it be selected", async () => {

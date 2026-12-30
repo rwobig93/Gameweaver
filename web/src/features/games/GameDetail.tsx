@@ -11,6 +11,8 @@ import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { downloadJson } from "@/lib/download";
 import { type Game, gamesApi } from "./api";
+import { CatalogLinkSection } from "./CatalogLinkSection";
+import { CatalogUpdatesNotice } from "./CatalogUpdatesNotice";
 import { EditGameDialog } from "./EditGameDialog";
 import { VersionCheckForm } from "./VersionCheckForm";
 import { VersionFilesDialog } from "./VersionFilesDialog";
@@ -119,6 +121,8 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 				}}
 			/>
 
+			<CatalogUpdatesNotice gameId={gameId} />
+
 			{systemsOf(data).length === 0 ? (
 				<Alert tone="warning" title="No system set">
 					No server can be created from this game. Choose Edit game and select the systems it runs on
@@ -129,6 +133,8 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 				<KeyValueList items={facts.filter((item) => item.value !== "")} />
 				<GameCostField gameId={gameId} />
 			</Section>
+
+			<CatalogLinkSection game={data} />
 
 			{data.description ? (
 				<Section title="Description">

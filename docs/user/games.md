@@ -20,9 +20,10 @@ Pick the way that fits:
 | You want | Do this |
 | --- | --- |
 | Many Steam games | Turn on the [Steam sync](#steam-sync) |
+| A game of the public catalog | Choose [**Add from catalog**](#add-from-the-catalog) |
 | One Steam or manual game | Choose **Create game** |
 | A game from another Gameweaver | Choose **Import** |
-| Minecraft Java | [Add the built-in game](manual-games.md#example-minecraft-java-edition) |
+| Minecraft Java | [Add it from the catalog](manual-games.md#example-minecraft-java-edition) |
 
 To create a game:
 
@@ -33,6 +34,14 @@ To create a game:
 5. Fill in the rest and choose **Create**
 
 A manual game gets its files on its page. See [manual games](manual-games.md)
+
+## Add from the catalog
+
+1. Open **Games** and choose **Add from catalog**
+2. Search, or filter by operating system
+3. Choose **Add**. **Already added** marks the games you have
+
+The game follows its catalog entry. **Untested** means nobody has run a server with that entry yet, so some of its settings may be wrong. A game with a license shows a link to it; you accept it when you create a server
 
 ## Import a game
 
@@ -46,6 +55,8 @@ A manual game gets its files on its page. See [manual games](manual-games.md)
 
 1. Open the game
 2. Choose **Edit game**, change what you need and choose **Save**
+
+The **Game catalog** section says whether the game follows the catalog, with [link and unlink](profiles.md#games-that-follow-the-catalog)
 
 The page also has **Profiles of this game**, **Export game**, and **Cost of one server** when [currency](currency.md) is on
 
@@ -134,20 +145,23 @@ Gameweaver gets its game definitions from the public game catalog once a day. Ev
 - Games that nobody edited follow the catalog by themselves. For the others, see [games that follow the catalog](profiles.md#games-that-follow-the-catalog)
 - A running server is never restarted. A change reaches it at its next start, or with **Update** on a host with an older Woven
 - An update that would leave a server unable to start, or without a port it needs, is not applied. The game keeps what it has and admins are told once
-- To get the catalog now, open **Admin > Jobs** and choose **Run now** on **Catalog sync**
-- To stop it, set `catalog.source` to `off` in **Admin > Settings** (**Source**). Games keep the definitions they have
+- To get the catalog now, open **Admin > Jobs** and choose **Run now** on **Game catalog sync**. **Sync now** in **Admin > Settings** does the same and needs the permission to manage jobs
+- To stop it, set **Game catalog source** to **Off** in **Admin > Settings**. Games keep the definitions they have
+
+The **Game catalog** section of **Admin > Settings** shows where the catalog comes from, when it was last checked, the commit in use, errors and skipped games. **Nothing published yet** is normal: the games of your release are used
 
 ### Accept changed paths
 
-An update that moves files, such as saves or configuration files, waits for you, because Gameweaver does not move the files on the host. `GET /api/v1/catalog/updates` lists what waits, with the servers it concerns. Move the files, then accept it with `POST /api/v1/games/<id>/catalog-update` and the `digest` from the list
+An update that moves files, such as saves or configuration files, waits for you, because Gameweaver does not move the files on the host. The **Games** page and the page of the game list what waits, with the reason and the servers. Move the files, then choose **Accept the update**. Other reasons clear by themselves once their cause is gone
 
 ### Use your own catalog
 
-1. In **Admin > Settings**, set **Custom url** to the `https` address of a GitHub or GitLab repository, or of a `.tar.gz` archive
-2. Set **Custom minisign pubkey** to the key it is signed with
-3. Set **Source** to `custom`
+1. In **Admin > Settings**, set **Game catalog source** to **Custom**
+2. Set **Custom catalog address** to the `https` address of a GitHub or GitLab repository, or of a `.tar.gz` archive, and **Custom catalog branch** for a repository
+3. Set **Custom catalog public key** to the minisign key it is signed with
+4. Choose **Save changes**
 
-Whoever controls the catalog decides what your hosts run. A catalog without a signature is used only after you repeat its address in **Custom unsigned url**. A private host must be in **Allowed private hosts**
+Whoever controls the catalog decides what your hosts run. For a catalog without a signature, leave the key empty, choose **Use without a signature**, confirm and save. Changing the address asks again. A private host must be in **Allowed private hosts**
 
 ## Sharing catalogs
 

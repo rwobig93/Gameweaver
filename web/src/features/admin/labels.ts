@@ -24,8 +24,14 @@ const SETTING_NAMES: ReadonlyMap<string, string> = new Map([
 	["auth.stepup.tokens", "Ask for a code: API tokens"],
 	["auth.stepup.updates", "Ask for a code: updates"],
 	["auth.stepup.users_roles", "Ask for a code: accounts and roles"],
+	["catalog.custom_branch", "Custom catalog branch"],
+	["catalog.custom_minisign_pubkey", "Custom catalog public key"],
+	["catalog.custom_unsigned_url", "Custom catalog used without a signature"],
+	["catalog.custom_url", "Custom catalog address"],
 	["catalog.max_import_bytes", "Largest catalog import (bytes)"],
+	["catalog.overwrite_edited", "Take over games with an edited default profile"],
 	["catalog.public_export", "Public catalog export"],
+	["catalog.source", "Game catalog source"],
 	["catalog.upstream_minisign_pubkey", "Upstream catalog public key"],
 	["catalog.upstream_url", "Upstream catalog URL"],
 	["commands.retention_days", "Finished activity history (days)"],
@@ -68,6 +74,7 @@ const SETTING_NAMES: ReadonlyMap<string, string> = new Map([
 const JOB_NAMES: ReadonlyMap<string, string> = new Map([
 	["audit.retention", "Audit event cleanup"],
 	["backups.schedule", "Scheduled backups"],
+	["catalog.sync", "Game catalog sync"],
 	["catalog.upstream", "Upstream catalog import"],
 	["commands.lease_expiry", "Requeue expired commands"],
 	["commands.retention", "Finished activity cleanup"],
@@ -94,6 +101,16 @@ function sentence(parts: readonly string[]): string {
 		.map((word) => WORDS[word] ?? word)
 		.join(" ");
 	return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Names for the values of a choice setting that do not read as one. */
+const OPTION_NAMES: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map([
+	["catalog.source", { github: "GitHub", gitlab: "GitLab", custom: "Custom", off: "Off" }],
+]);
+
+/** A readable name for one value of a choice setting. */
+export function optionName(key: string, value: string): string {
+	return OPTION_NAMES.get(key)?.[value] ?? value;
 }
 
 /** A readable name for a setting key; the key itself is shown beside it. */

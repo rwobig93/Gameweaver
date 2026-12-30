@@ -167,6 +167,26 @@ export class World {
 		};
 	}
 
+	/** The catalog state before anything was published, which is what a new server reports. */
+	public catalogStatus(): Schemas["CatalogStatusView"] {
+		return {
+			status: "not_published",
+			message: "",
+			last_run_at: NOW,
+			last_success_at: null,
+			failures: 0,
+			built_in: true,
+			used_site: null,
+			sequence: 0,
+			created_at: null,
+			commit: "",
+			key_id: "",
+			games: 1,
+			skipped: [],
+			sites: [],
+		};
+	}
+
 	/** Gives the game its own cover and header pictures, served by the mocked image route. */
 	public giveArt(game: Game): void {
 		const image = (kind: ArtKind): Game["cover_image"] => ({ custom_type: null, source: "steam", url: `/api/v1/games/${game.id}/images/${kind}?v=1` });
@@ -232,6 +252,7 @@ export class World {
 				game_id: IDS.game,
 				issues: [],
 				warnings: [],
+				applies_at_start: false,
 				update_needed: false,
 				resolved: { resources: [], launch: [] },
 				server_id: m[1],
@@ -272,6 +293,12 @@ export class World {
 			return found ? { json: found } : { status: 404, json: this.error("not_found", "no such host") };
 		});
 		this.route("GET", /^\/profiles$/, () => ({ json: page1([]) }));
+		this.route("GET", /^\/catalog\/builtins$/, () => ({ json: [] }));
+		this.route("GET", /^\/catalog\/updates$/, () => ({ json: [] }));
+		this.route("GET", /^\/catalog\/status$/, () => ({ json: this.catalogStatus() }));
+		this.route("GET", /^\/games\/([^/]+)\/discovery$/, (_, m) => ({
+			json: { game_id: m[1], default_profile_id: null, default_profile_version: null, launch_missing_for: [], reports: [] },
+		}));
 		this.route("GET", /^\/(servers|hosts)\/([^/]+)\/watch$/, () => ({ json: { owner: false, watching: false } }));
 		this.route("GET", /^\/me\/preferences$/, () => ({
 			json: {

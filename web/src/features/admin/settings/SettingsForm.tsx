@@ -11,6 +11,7 @@ import { AdminPage } from "../AdminPage";
 import { settingName } from "../labels";
 import { adminSettingsApi, type SettingEntry, SettingsRejected } from "./api";
 import { BannerEditor } from "./BannerEditor";
+import { GameCatalogSection } from "./GameCatalogSection";
 import { buildSections, DANGER_KEYS } from "./groups";
 import { SettingField } from "./SettingField";
 import { UnsavedChangesGuard } from "./UnsavedChangesGuard";
@@ -51,7 +52,7 @@ export function SettingsForm() {
 
 function SettingsFields({ groups }: { groups: Parameters<typeof buildSections>[0] }) {
 	const { toast } = useToast();
-	const { sections, danger, banners } = useMemo(() => buildSections(groups), [groups]);
+	const { sections, danger, banners, gameCatalog } = useMemo(() => buildSections(groups), [groups]);
 	const [draft, setDraft] = useState<Draft>({});
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [failure, setFailure] = useState<string | null>(null);
@@ -109,6 +110,8 @@ function SettingsFields({ groups }: { groups: Parameters<typeof buildSections>[0
 					{section.entries.map(field)}
 				</Section>
 			))}
+
+			{gameCatalog.length > 0 ? <GameCatalogSection entries={gameCatalog} draft={draft} field={field} onChange={change} /> : null}
 
 			{banners.length > 0 ? (
 				<Section title="Banners" flush>

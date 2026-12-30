@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { IDS, type Request, World } from "./fixtures/world";
 
@@ -169,5 +170,45 @@ test.describe("game art", () => {
 		await dialog.getByRole("button", { name: "Save", exact: true }).click();
 		await expect(dialog).toBeHidden();
 		expect(uploads()).toHaveLength(1);
+	});
+
+	test("adding a game from the catalog opens it, and axe accepts the dialog", async ({ page }) => {
+		const world = new World(page);
+		const added = world.makeGame("Valheim", "00000000-0000-4000-8000-0000000000c2");
+		world.route("GET", /^\/catalog\/builtins$/, () => ({
+			json: [
+				{
+					added: false,
+					description: "",
+					eula_url: "https://example.test/eula",
+					game_id: null,
+					id: "valheim",
+					java_min_major: null,
+					linked: false,
+					min_woven_version: "1.0.0",
+					name: "Valheim",
+					slug: "valheim",
+					source_kind: "steam",
+					steam_server_app_id: 896660,
+					supports_linux: true,
+					supports_windows: true,
+					tested: false,
+				},
+			],
+		}));
+		world.route("POST", /^\/catalog\/builtins\/valheim$/, () => {
+			world.games.push({ ...added, managed_by: "catalog", catalog_entry_id: "valheim" });
+			return { status: 201, json: added };
+		});
+		world.route("GET", /^\/games\/[^/]+\/(versions|files)$/, () => ({ json: [] }));
+		await world.install();
+		await page.goto("/games");
+		await page.getByRole("button", { name: "Add from catalog" }).click();
+		const dialog = page.getByRole("dialog", { name: "Add a game from the catalog" });
+		await expect(dialog.getByRole("list", { name: "Games of the catalog" })).toContainText("Untested");
+		expect((await new AxeBuilder({ page }).include("[role=dialog]").analyze()).violations).toEqual([]);
+		await dialog.getByRole("button", { name: "Add Valheim" }).click();
+		await expect(page.getByRole("heading", { level: 1, name: "Valheim" })).toBeVisible();
+		await expect(page.getByText("This game follows the game catalog.")).toBeVisible();
 	});
 });

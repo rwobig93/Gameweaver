@@ -339,6 +339,14 @@ The public pages live in `features/auth/` with thin route files under `routes/`;
 - Required settings are filled with the server's `default` as a real value when the options of the chosen game arrive; choosing another game resets them
 - `HostPicker` and `PortPreview` show why a host is not eligible and which ports the server would get
 
+## Game catalog
+
+- `features/games/catalogApi.ts` (`CatalogApi`) holds the calls. `AddFromCatalogDialog` (Games page), `CatalogLinkSection` (game page) and `CatalogUpdatesNotice` (both) are the pages' parts; `Untested.tsx` supplies the mark, also used by the create wizard
+- `features/admin/settings/GameCatalogSection` shows the catalog settings with the state from `GET /api/v1/catalog/status`; `catalog.custom_unsigned_url` has no field of its own, the confirmation writes it
+- A default profile of a game with `managed_by` `catalog` or `upstream` renders read only with `FromCatalogNotice`
+- `features/servers/MissingProgramOffer` offers a found program from a pending discovery report
+- `features/shell/useCan` hides controls the signed-in account would be refused; tests pass a session to `renderWithApp`
+
 ## Schedules tab
 
 `features/schedules` holds `SchedulesPanel` (mounted by the server page's Schedules tab), `ScheduleDialog` (cadence, action, warnings, missed-run policy), `RunsDialog` (bounded run history) and `form.ts` (the form model and its validation). The next run times shown in the dialog come from `POST /api/v1/servers/{id}/schedule-preview`, so the zone and DST rules stay on the server.

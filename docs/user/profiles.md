@@ -50,13 +50,13 @@ For changes the other tabs do not offer, such as another program, arguments, env
 
 The default profile of a game that follows the catalog is read only: the catalog writes it. A catalog update changes a setting only on servers where neither the server nor its shared profile sets it
 
-To change such a game:
+The default profile is marked **From the catalog** and offers these ways to change the game:
 
-- For one server, change the setting on the server's **Configuration** tab
-- For several servers, create a shared profile and pick it on each server
-- To edit the default profile itself, unlink the game. It then gets no more catalog updates
+- **Change for one server**: change the setting on the server's **Config** tab. **Reset to inherited** drops the server's own value
+- **Make a shared profile**: change it there and pick it on each server
+- **Unlink on the game page**: the default profile can be edited again, and the game gets no more catalog updates
 
-Linking and unlinking work through the [API](#api). When you link a game, what you changed in its default profile moves to a new shared profile named **Local changes**, which every server without a shared profile gets. Games that nobody edited are linked by themselves. A game you unlinked stays unlinked. The preview lists what cannot move, such as changed ports. Servers get the ports the catalog adds, if their host has free ones; the preview names the servers that need you to assign them
+To link or unlink, open the game and use **Link to the catalog** or **Unlink from the catalog** (needs `game.manage`). Linking shows what will change before you confirm. When you link a game, what you changed in its default profile moves to a new shared profile named **Local changes**, which every server without a shared profile gets. Games that nobody edited are linked by themselves. A game you unlinked stays unlinked. The preview lists what cannot move, such as changed ports. Servers get the ports the catalog adds, if their host has free ones; the preview names the servers that need you to assign them
 
 ## Warnings
 
@@ -100,7 +100,7 @@ A game without a start step cannot start. After the first install, the host scan
 
 For a game that follows the catalog, the suggestions go to the own profile of the scanned server
 
-The report also names a start step whose program is not in the folder. Through the API you can pick the right program for it: `program` with the `step` and the `path`
+The report also names a start step whose program is not in the folder. The page of the scanned server then shows **A program is missing**: choose one of the found programs, then **Review change** and confirm (needs `game.manage`, and permission to edit the server for a game that follows a catalog)
 
 **Dismiss** drops a report. Check the game's documentation for the arguments a dedicated server needs
 

@@ -1,6 +1,6 @@
 import { Alert, Button, PasswordField, Select, Switch, Text, TextArea, TextField } from "@/components/ui";
 import classes from "../Admin.module.css";
-import { settingName } from "../labels";
+import { optionName, settingName } from "../labels";
 import { kindOf, type SettingEntry } from "./api";
 
 export interface SettingFieldProps {
@@ -13,6 +13,9 @@ export interface SettingFieldProps {
 
 function describe(entry: SettingEntry): string {
 	const notes = [/[.!?]$/.test(entry.description) ? entry.description : `${entry.description}.`];
+	if (entry.key === "catalog.overwrite_edited") {
+		notes.push("The edits of such a game move to a shared profile, which its servers without one get.");
+	}
 	if (entry.restart_required) {
 		notes.push("Applies after the server restarts.");
 	}
@@ -69,7 +72,7 @@ export function SettingField({ entry, draft, error, onChange }: SettingFieldProp
 						showLabel
 						hint={hint}
 						error={error}
-						options={kind.values.map((option) => ({ value: option, label: option }))}
+						options={kind.values.map((option) => ({ value: option, label: optionName(entry.key, option) }))}
 						value={typeof value === "string" ? value : ""}
 						disabled={disabled}
 						onValueChange={(next) => onChange(entry.key, next)}

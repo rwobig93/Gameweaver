@@ -2,7 +2,9 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { gamesApi } from "@/features/games/api";
 import { ApiError } from "@/lib/api/errors";
+import { axeViolations } from "@/test/axe";
 import { renderWithApp } from "@/test/renderApp";
+import { fakeSession } from "@/test/session";
 import { type Profile, profilesApi } from "./api";
 import type { Definition } from "./definition";
 import { discoveryApi } from "./discoveryApi";
@@ -152,5 +154,33 @@ describe("ProfileDetail", () => {
 		vi.spyOn(profilesApi, "get").mockResolvedValue(profile({ warnings }));
 		await renderDetail();
 		expect(await screen.findByText("/a holds /a/b")).toBeInTheDocument();
+	});
+
+	it("shows the default profile of a linked game read only and says where to change things", async () => {
+		vi.mocked(gamesApi.get).mockResolvedValue({ id: "g1", name: "Minecraft", managed_by: "catalog" } as never);
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile({ review_required: true }));
+		const create = vi.spyOn(profilesApi, "createShared").mockResolvedValue(profile({ id: "p2", kind: "shared" }));
+		await renderWithApp(<ProfileDetail profileId="p1" tab="config" onTabChange={() => undefined} />, "/", fakeSession({ verbs: ["game.manage"] }));
+		expect(await screen.findByText("From the catalog")).toBeInTheDocument();
+		expect(screen.getByLabelText("Message")).toHaveAttribute("readonly");
+		expect(screen.queryByLabelText("Profile name")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Mark as reviewed" })).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Change for one server" })).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Unlink on the game page" })).toBeInTheDocument();
+		expect(await axeViolations()).toEqual([]);
+		await userEvent.click(screen.getByRole("button", { name: "Make a shared profile" }));
+		expect(create).toHaveBeenCalledWith("g1", "Minecraft changes");
+	});
+
+	it("offers no change of a linked game to somebody without the permission", async () => {
+		vi.mocked(gamesApi.get).mockResolvedValue({ id: "g1", name: "Minecraft", managed_by: "upstream" } as never);
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile());
+		await renderWithApp(<ProfileDetail profileId="p1" tab="startup" onTabChange={() => undefined} />, "/", fakeSession());
+		expect(await screen.findByText("From the upstream catalog")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Make a shared profile" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "Unlink on the game page" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Add launch step" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Move game up" })).toBeDisabled();
 	});
 });

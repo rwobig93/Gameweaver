@@ -1,7 +1,9 @@
 import { fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithApp } from "@/test/renderApp";
+import { fakeSession } from "@/test/session";
 import { type Game, gamesApi } from "./api";
+import { catalogApi } from "./catalogApi";
 import { GamesPage } from "./GamesPage";
 
 function game(id: string, name: string, overrides: Partial<Game> = {}): Game {
@@ -48,6 +50,19 @@ describe("GamesPage", () => {
 		});
 	});
 	afterEach(() => vi.restoreAllMocks());
+
+	it("offers adding games only to those who may change them", async () => {
+		vi.spyOn(catalogApi, "updates").mockResolvedValue([]);
+		const viewer = await renderWithApp(<GamesPage />, "/", fakeSession({ verbs: ["game.view"] }));
+		await screen.findByRole("list", { name: "Games" });
+		for (const name of ["Add from catalog", "Create game", "Import"]) {
+			expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+		}
+		viewer.unmount();
+		await renderWithApp(<GamesPage />, "/", fakeSession({ verbs: ["game.manage"] }));
+		expect(await screen.findByRole("button", { name: "Add from catalog" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Create game" })).toBeInTheDocument();
+	});
 
 	it("shows a poster grid with each game as a link and sends URL filters to the API", async () => {
 		await renderWithApp(<GamesPage />, "/?source=steam&os=linux");

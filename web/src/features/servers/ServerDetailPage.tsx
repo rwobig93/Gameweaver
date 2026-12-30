@@ -15,6 +15,7 @@ import { serversApi } from "./api";
 import { DeleteServerDialog } from "./DeleteServerDialog";
 import { EditGuard } from "./EditGuard";
 import { consoleSteps } from "./launchSteps";
+import { MissingProgramOffer } from "./MissingProgramOffer";
 import { useFailureToast } from "./notify";
 import { OwnershipDialog } from "./OwnershipDialog";
 import { useServerAccess, VERBS, type Viewer } from "./permissions";
@@ -228,6 +229,18 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 					The profile changed how this server starts. It keeps running with its previous settings until you stop and update it.
 				</Alert>
 			) : null}
+			{config.data?.applies_at_start ? (
+				<Alert tone="info" role="note">
+					The profile changed how this server starts. The change applies at its next start.
+				</Alert>
+			) : null}
+			<MissingProgramOffer
+				serverId={serverId}
+				gameId={server.game_id}
+				linked={gameData?.managed_by === "catalog" || gameData?.managed_by === "upstream"}
+				canEditServer={access.can(VERBS.edit)}
+				disabled={draft.editing}
+			/>
 			{draft.editing ? (
 				<FloatingToolbar label="Server actions">
 					<Button

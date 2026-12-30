@@ -8,10 +8,13 @@ import { SystemList } from "@/components/status";
 import { Badge, Button, Card, EmptyState, ErrorState, SegmentedControl, Skeleton, Switch } from "@/components/ui";
 import { ImportExportDialog } from "@/features/profiles/ImportExportDialog";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
+import { useCan } from "@/features/shell/useCan";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
+import { AddFromCatalogDialog } from "./AddFromCatalogDialog";
 import { type Game, gamesApi } from "./api";
+import { CatalogUpdatesNotice } from "./CatalogUpdatesNotice";
 import { CreateGameDialog } from "./CreateGameDialog";
 import { GameGrid } from "./GameGrid";
 import { useStoredPreference } from "./useStoredPreference";
@@ -93,6 +96,7 @@ export function GamesPage() {
 	const { search } = controls;
 	const navigate = useNavigate();
 	const client = useQueryClient();
+	const mayManage = useCan()("game.manage");
 	const [view, setView] = useStoredPreference("gw.games-view", VIEWS, "grid");
 	const [names, setNames] = useStoredPreference("gw.games-names", NAME_MODES, "shown");
 
@@ -117,15 +121,21 @@ export function GamesPage() {
 								Export CSV
 							</a>
 						</Button>
-						<ImportExportDialog
-							subject="game"
-							trigger={<Button intent="neutral">Import</Button>}
-							onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalog.games() })}
-						/>
-						<CreateGameDialog onCreated={(game) => void navigate({ to: "/games/$gameId", params: { gameId: game.id } })} />
+						{mayManage ? (
+							<>
+								<ImportExportDialog
+									subject="game"
+									trigger={<Button intent="neutral">Import</Button>}
+									onImported={() => void client.invalidateQueries({ queryKey: queryKeys.catalog.games() })}
+								/>
+								<AddFromCatalogDialog onAdded={(game) => void navigate({ to: "/games/$gameId", params: { gameId: game.id } })} />
+								<CreateGameDialog onCreated={(game) => void navigate({ to: "/games/$gameId", params: { gameId: game.id } })} />
+							</>
+						) : null}
 					</>
 				}
 			/>
+			<CatalogUpdatesNotice />
 			<ListToolbar
 				searchLabel="Search games"
 				text={controls.text}

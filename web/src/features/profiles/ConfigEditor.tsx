@@ -90,7 +90,7 @@ export function ConfigEditor({ rows, onChange, onReset, errors, readOnly = false
 																	aria-label={`Reset ${row.label} to the inherited value`}
 																	onClick={() => onReset(row)}
 																>
-																	Reset
+																	Reset to inherited
 																</Button>
 															) : null}
 														</span>

@@ -54,14 +54,9 @@ The check refuses private addresses unless the host is in **Allowed private host
 
 ## Example: Minecraft Java Edition
 
-Gameweaver ships a Minecraft Java definition. There is no button for it yet. With an [API token](api.md) that has `game.manage`:
+Gameweaver ships a Minecraft Java definition. Open **Games**, choose **Add from catalog** and choose **Add** on Minecraft Java (needs `game.manage`)
 
-```bash
-curl -X POST "https://gameweaver.example.com/api/v1/catalog/builtins/minecraft-java" \
-  -H "Authorization: Bearer <token>"
-```
-
-You get the game, its default profile and a version check that downloads each new release. `409` means it is already there
+You get the game, its default profile and a version check that downloads each new release
 
 ### Install Java
 

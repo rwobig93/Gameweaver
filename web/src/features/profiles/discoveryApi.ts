@@ -26,6 +26,8 @@ export interface ConfigPick {
 export interface Picks {
 	launch: LaunchPick | null;
 	configs: ConfigPick[];
+	/** A found program to start in place of one the step names and the folder does not have. */
+	program?: { step: string; path: string };
 }
 
 const SERVER_PAGE = 200;
@@ -34,6 +36,7 @@ function body(picks: Picks, expectedVersion?: number) {
 	return {
 		...(picks.launch ? { launch: picks.launch } : {}),
 		configs: picks.configs,
+		...(picks.program ? { program: picks.program } : {}),
 		...(expectedVersion === undefined ? {} : { expected_version: expectedVersion }),
 	};
 }
