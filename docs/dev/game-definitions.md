@@ -106,9 +106,11 @@ Templates use `{{gw.<name>}}`:
 | `server_name` | text |
 | `password`, `admin_password`, `rcon_password`, `game_token` | secret |
 | `game_port`, `peer_port`, `query_port`, `rcon_port`, `max_players` | number |
-| `install_dir` | absolute host path |
+| `install_dir` | absolute host path; not in config items |
 | `memory_min`, `memory_max` | text (JVM heap such as `1024M`) |
 | `eula_accepted` | text (`true` or `false`) |
+
+The server writes the config files, and only the host knows `install_dir`. A default profile, a profile, a server override, an import or a catalog entry that puts it into a config item is refused (`validate::unfilled_items`). A profile stored by an earlier release stays valid so its servers still start, but the setting is not written, and with `load_existing: false` the whole file is not. The effective configuration names it under `warnings`. Use a path relative to the server folder, or an argument.
 
 Unknown names are rejected when the template is parsed. Text such as `{{ other }}` stays literal. `Template::from_legacy` converts the original `%%%SERVER_NAME%%%`, `%%%PASSWORD%%%`, `%%%PASSWORD_ADMIN%%%`, `%%%PASSWORD_RCON%%%`, `%%%GAME_PORT%%%`, `%%%GAME_PORT_PEER%%%` and `%%%QUERY_PORT%%%` tokens (and upper-case forms of the names above) on import; unknown upper-case tokens are an error.
 

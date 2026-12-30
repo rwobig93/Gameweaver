@@ -154,6 +154,12 @@ impl Placeholder {
         matches!(self.kind(), ValueKind::Secret)
     }
 
+    /// Whether the server can write the value into a config file; the install directory is known
+    /// only to the host.
+    pub const fn fills_files(self) -> bool {
+        !matches!(self, Self::InstallDir)
+    }
+
     /// The template token, for example `{{gw.server_name}}`.
     pub fn token(self) -> String {
         format!("{OPEN}{}{CLOSE}", self.name())

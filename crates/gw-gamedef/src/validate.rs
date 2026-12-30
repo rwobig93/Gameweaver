@@ -310,7 +310,7 @@ pub struct ValidationErrors {
 pub struct Validated {
     /// Reasons the document requires an admin; empty if any editor may write it.
     pub requires_admin: Vec<AdminReason>,
-    /// What a writer should be told about but that stops neither a write nor a start.
+    /// What somebody should be told about but that stops no start.
     pub warnings: Vec<Issue>,
 }
 
@@ -456,6 +456,7 @@ pub fn validate_definition(def: &Definition) -> Result<Validated, ValidationErro
         check_step_counts(&mut c, def);
     }
 
+    c.warnings.extend(unfilled_items(def));
     check_no_overwrite_of_executables(&mut c, def);
     check_runtime_specs(&mut c, def);
     if let Some(major) = def.requires.and_then(|r| r.java_min_major)
@@ -956,6 +957,44 @@ fn check_item_patches(c: &mut Collector, loc: &str, items: &[ItemPatch], escape:
             format!("item `{id}` is both removed and set"),
         );
     }
+}
+
+const HOST_ONLY: &str = "`{{gw.install_dir}}` is known only to the host, so the setting is never written; use a path relative to the server folder, or pass the folder as an argument";
+
+fn host_only(location: String, value: &Template) -> Option<Issue> {
+    let mut used = value.placeholders();
+    used.any(|p| !p.fills_files()).then(|| Issue {
+        location,
+        code: IssueCode::Template,
+        message: HOST_ONLY.to_owned(),
+    })
+}
+
+/// The config items of `def` with a value only the host knows. The server writes the files and
+/// leaves such an item out, so nobody may store a new one. A definition that has one already
+/// stays valid, because its server would not start any more.
+pub fn unfilled_items(def: &Definition) -> Vec<Issue> {
+    let mut found = Vec::new();
+    for (i, res) in def.resources.iter().enumerate() {
+        for (j, item) in res.items.iter().enumerate() {
+            let location = format!("resources[{i}].items[{j}].value");
+            found.extend(host_only(location, &item.value));
+        }
+    }
+    found
+}
+
+/// [`unfilled_items`] for the items an overlay sets.
+pub fn unfilled_patches(overlay: &ProfileOverlay) -> Vec<Issue> {
+    let mut found = Vec::new();
+    for (i, patch) in overlay.resources.iter().enumerate() {
+        for (j, item) in patch.items.iter().enumerate() {
+            let Some(value) = &item.value else { continue };
+            let location = format!("resources[{i}].items[{j}].value");
+            found.extend(host_only(location, value));
+        }
+    }
+    found
 }
 
 /// Per OS (a step without `os` counts for both): at most [`MAX_STEPS_PER_OS`] steps and at

@@ -1300,7 +1300,7 @@ pub struct EffectiveConfigView {
     /// Problems with the overlays or the resolved definition; empty when it is valid.
     issues: Vec<IssueView>,
     /// Config items that stand in each other's way, so the next config apply may refuse one of
-    /// them. Unlike an issue they stop nothing.
+    /// them, or that are never written. Unlike an issue they stop nothing.
     warnings: Vec<IssueView>,
     /// The host does not get the current profile with a start, so the server still runs with its
     /// previous one as a whole. Update the server to apply it. An update that is refused with

@@ -1085,3 +1085,27 @@ fn values_name_what_a_user_sets_and_only_passwords_are_generated() {
         "no layer says it"
     );
 }
+
+#[test]
+fn a_config_item_cannot_name_the_install_dir_which_only_the_host_knows() {
+    let item = serde_json::json!([{ "path": "line:1", "value": "home={{gw.install_dir}}/data" }]);
+    let definition = config_definition("raw", &item);
+    // A profile that was stored before still starts, but nobody is left to find out alone.
+    let known = validate_definition(&definition).expect("still valid");
+    assert_eq!(known.warnings.len(), 1, "{:?}", known.warnings);
+    assert!(known.warnings[0].message.contains("install_dir"));
+    let refused = gw_gamedef::validate::unfilled_items(&definition);
+    assert_eq!(refused[0].location, "resources[0].items[0].value");
+
+    let overlay = ProfileOverlay::from_json(
+        &serde_json::json!({ "schema_version": 1, "resources": [{ "key": "cfg", "items": [
+            { "path": "line:1", "value": "a={{gw.game_port}}" },
+            { "path": "line:2", "value": "{{gw.install_dir}}" }
+        ] }] })
+        .to_string(),
+    )
+    .expect("overlay");
+    let refused = gw_gamedef::validate::unfilled_patches(&overlay);
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].location, "resources[0].items[1].value");
+}

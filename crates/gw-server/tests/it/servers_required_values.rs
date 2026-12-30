@@ -410,3 +410,73 @@ async fn a_limit_with_a_default_may_stay_unset_and_a_variable_is_open_to_editors
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_config_item_that_only_the_host_could_fill_is_refused_and_never_lost_silently() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let server = create(&world, "Alpha", None).await;
+        let path = format!("{SERVERS}/{}", server["id"].as_str().unwrap());
+        let patch = json!({ "schema_version": 1, "resources": [{ "key": "folder", "items": [
+            { "category": "S", "key": "Home", "value": "{{gw.install_dir}}" }
+        ] }] });
+        let mut definition = default_definition();
+        let files = definition["resources"].as_array_mut().unwrap();
+        files.push(json!({
+            "key": "folder", "kind": "config_file", "content": "ini", "path_linux": "f.ini",
+            "items": [{ "category": "S", "key": "Home", "value": "x" }]
+        }));
+        set_definition(&world, &definition).await;
+
+        let body = json!({ "expected_version": server["version"], "override": patch });
+        let (status, refused) = send(&world, Who::Admin, Method::PATCH, &path, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert!(refused.to_string().contains("known only to the host"));
+        for (kind, document) in [
+            ("shared", patch),
+            ("default", {
+                let mut whole = definition.clone();
+                let items =
+                    json!([{ "category": "S", "key": "Home", "value": "{{gw.install_dir}}" }]);
+                whole["resources"]
+                    .as_array_mut()
+                    .unwrap()
+                    .last_mut()
+                    .unwrap()["items"] = items;
+                whole
+            }),
+        ] {
+            let body = json!({
+                "game_id": GAME, "kind": kind, "name": "New", "definition": document
+            });
+            let profiles = "/api/v1/profiles";
+            let (status, refused) =
+                send(&world, Who::Admin, Method::POST, profiles, Some(body)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+            assert!(
+                refused.to_string().contains("known only to the host"),
+                "{refused}"
+            );
+        }
+
+        // One that an earlier release stored says that it is not written.
+        let last = definition["resources"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap();
+        last["items"][0]["value"] = json!("{{gw.install_dir}}");
+        set_definition(&world, &definition).await;
+        let config = format!("{path}/effective-config");
+        let (status, shown) = send(&world, Who::Owner, Method::GET, &config, None).await;
+        assert_eq!(status, StatusCode::OK, "{shown}");
+        assert_eq!(shown["issues"], json!([]));
+        assert!(
+            shown["warnings"]
+                .to_string()
+                .contains("known only to the host")
+        );
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}

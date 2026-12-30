@@ -7,7 +7,7 @@ type Issue = components["schemas"]["IssueView"];
 export interface ProfileWarningsProps {
 	/** Changes of a layer that found nothing to apply to, from the resolved definition. */
 	resolve?: readonly ResolveWarning[] | undefined;
-	/** Config items that stand in each other's way. */
+	/** Config items that stand in each other's way or are never written. */
 	overlaps?: readonly Issue[] | undefined;
 }
 

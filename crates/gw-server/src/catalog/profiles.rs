@@ -26,6 +26,7 @@ use gw_db::{Db, DbError};
 use gw_gamedef::backup::BackupSpec;
 use gw_gamedef::{
     AdminReason, ContentType, Definition, Issue, Layer, ProfileOverlay, Resolved, ValidationErrors,
+    validate::{unfilled_items, unfilled_patches},
     validate_definition, validate_overlay,
 };
 use serde::Serialize;
@@ -309,6 +310,15 @@ fn too_large(what: &str, size: usize, limit: usize) -> ApiError {
     }
 }
 
+/// Refuse config items that would never be written.
+fn check_filled(issues: Vec<Issue>) -> Result<(), ApiError> {
+    if issues.is_empty() {
+        Ok(())
+    } else {
+        Err(invalid(&ValidationErrors { issues }))
+    }
+}
+
 fn invalid(errors: &ValidationErrors) -> ApiError {
     let shown: Vec<String> = errors
         .issues
@@ -388,6 +398,7 @@ impl ProfileRules {
         let definition =
             Definition::from_json(&text).map_err(|e| ApiError::Validation(e.to_string()))?;
         let validated = validate_definition(&definition).map_err(|e| invalid(&e))?;
+        check_filled(unfilled_items(&definition))?;
         let resolved = gw_gamedef::resolve(&definition, None, &ProfileOverlay::default());
         self.check_raw(&resolved, false)?;
         Ok(Checked {
@@ -405,6 +416,7 @@ impl ProfileRules {
         document: &Value,
     ) -> Result<CheckedOverlay, ApiError> {
         let overlay = self.parse_overlay(document)?;
+        Self::check_items(&overlay)?;
         let resolved =
             gw_gamedef::resolve(game_default, Some(&overlay), &ProfileOverlay::default());
         let validated = validate_definition(&resolved.to_definition()).map_err(|e| invalid(&e))?;
@@ -415,6 +427,12 @@ impl ProfileRules {
             warnings: validated.warnings,
         };
         Ok(CheckedOverlay { overlay, document })
+    }
+
+    /// Refuse the items of an overlay that would never be written. Only for what somebody writes
+    /// now: a stored overlay may have one from an earlier release, and the server says so.
+    pub fn check_items(overlay: &ProfileOverlay) -> Result<(), ApiError> {
+        check_filled(unfilled_patches(overlay))
     }
 
     /// Parse an overlay, validate it on its own and mark it with the schema version it needs.
@@ -439,7 +457,7 @@ pub struct EffectiveConfig {
     /// Problems found in the overlays or the resolved definition; empty when it is valid. An
     /// issue blocks saves and installs.
     pub issues: Vec<Issue>,
-    /// Config items that stand in each other's way; they block nothing.
+    /// Config items that stand in each other's way or are never written; they block nothing.
     pub warnings: Vec<Issue>,
 }
 

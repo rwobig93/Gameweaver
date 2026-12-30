@@ -1721,6 +1721,7 @@ impl ServerService {
         let new_override = match &patch.override_document {
             Some(document) => {
                 let overlay = rules.parse_overlay(document)?;
+                ProfileRules::check_items(&overlay)?;
                 let current = profiles
                     .get(&row.override_profile_id)
                     .await
