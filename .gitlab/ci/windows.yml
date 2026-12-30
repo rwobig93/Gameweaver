@@ -3,7 +3,8 @@
 # PREFLIGHT_TOOLS into the runner account's tool cache and puts them on PATH.
 #
 # Runs:
-#   - lint:rust-windows, test:rust-windows: required, merge requests and main/develop pushes
+#   - lint:rust-windows, test:rust-windows: required, merge requests and main/develop pushes; on
+#     main and in the release dry run after build:windows
 #   - build:windows-smoke: merge requests and web runs
 #   - build:windows-arm64-smoke: manual on merge requests
 #     (develop pushes run build:windows, which builds the same binaries for both targets)
@@ -71,31 +72,49 @@ build:windows-arm64-smoke:
 #region rust-checks
 # Required on merge requests so "pipelines must succeed" blocks a merge that breaks
 # cfg(windows) code. Whole workspace; see scripts/ci/rust-windows.ps1 to narrow it.
+# On main and in the release dry run they start after build:windows, so the release builds, which
+# the publish chain waits for, get both runners first. Elsewhere they start at once: merge requests
+# have no build:windows, and develop has no reason to delay them.
+# rules:needs takes a matrix job only by the names of its instances, and no job of a later stage,
+# so both checks are in the build stage.
+.windows-rust-check-rules:
+  rules:
+    - !reference [.no-fork-mr, rules]
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
+      needs:
+        - job: "build:windows: [x86_64-pc-windows-msvc]"
+          artifacts: false
+        - job: "build:windows: [aarch64-pc-windows-msvc]"
+          artifacts: false
+    - if: $CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "develop" && $RELEASE_DRY_RUN == "1"
+      needs:
+        - job: "build:windows: [x86_64-pc-windows-msvc]"
+          artifacts: false
+        - job: "build:windows: [aarch64-pc-windows-msvc]"
+          artifacts: false
+    - !reference [.mr-and-protected, rules]
+
 lint:rust-windows:
   extends: [.windows-preflight, .interruptible]
-  stage: lint
+  stage: build
   needs: []
   timeout: 45m
   resource_group: windows-rust-checks
   variables:
     PREFLIGHT_TOOLS: "rust msvc-x64"
-  rules:
-    - !reference [.no-fork-mr, rules]
-    - !reference [.mr-and-protected, rules]
+  rules: !reference [.windows-rust-check-rules, rules]
   script:
     - ./scripts/ci/rust-windows.ps1 -Task lint
 
 test:rust-windows:
   extends: [.windows-preflight, .interruptible]
-  stage: test
+  stage: build
   needs: []
   timeout: 45m
   resource_group: windows-rust-checks
   variables:
     PREFLIGHT_TOOLS: "rust msvc-x64 cargo-nextest"
-  rules:
-    - !reference [.no-fork-mr, rules]
-    - !reference [.mr-and-protected, rules]
+  rules: !reference [.windows-rust-check-rules, rules]
   script:
     - ./scripts/ci/rust-windows.ps1 -Task test
   artifacts:

@@ -79,6 +79,7 @@ What keeps pipelines inside the budget:
 | Windows smoke builds | Not on `develop` pushes, where `build:windows` builds the same binaries; `test:rust-windows` runs the TLS tests on every pipeline |
 | Long paths | `.windows` sets `core.longPaths` through `GIT_CONFIG_*` so `git clean` can delete the deep cargo registry paths; `.cache/` and `target/` are kept except in `main` and dry-run release jobs |
 | NSIS | `package-nsis.sh` builds both architectures' setups at once |
+| Windows release builds first | On `main` and in the dry run, `lint:rust-windows` and `test:rust-windows` start after both `build:windows` jobs (`rules:needs`), so the release builds do not queue behind them for the two Windows runners (one build queued 1748 s in pipeline 1651). The gain is not measured |
 
 Build job counts: `build:linux` keeps `CARGO_BUILD_JOBS=4` (peak 4356 to 5278 MiB, and both targets can share one 15.5 GB host). Trying 8 is the next lever; revert on any OOM kill. Release builds use thin LTO with 16 codegen units and `CARGO_BUILD_JOBS=8` on `build:linux-release` (owner decision, 2026-12-23); do not raise it above 8. The Windows builds set no cap.
 
