@@ -1,10 +1,12 @@
 //! `GameFileRepo` conformance on every available backend.
 #![allow(clippy::expect_used)]
 
-use crate::harness;
+use crate::harness::{self, TestDb};
+use crate::migrations::{migrate_until, run};
 
 use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo, VersionCheckRow};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
+use gw_db::repo::mods::{ModRepo, SqlModRepo};
 use gw_db::{Db, DbError, new_id};
 use harness::with_each_backend;
 
@@ -226,4 +228,71 @@ async fn deleting_a_game_removes_its_files_and_check() {
         ));
     })
     .await;
+}
+
+/// A file, and a mod that is made from it, from before xz archives.
+async fn older_files_stay(test: TestDb) {
+    let db = test.db.clone();
+    migrate_until(&test, 20_261_229_110_000).await;
+    let (game, stored, module) = (new_id(), new_id(), new_id());
+    let insert = |format: &'static str, id: String| {
+        let (db, game) = (db.clone(), game.clone());
+        async move {
+            run(
+                &db,
+                "INSERT INTO game_files (id, game_id, version, filename, format, size, sha256, \
+                 storage_path, created_at, is_current, notes) \
+                 VALUES ($1, $2, '1.0', 'mod.zip', $3, 12, $4, 'files/x', $5, FALSE, 'kept')",
+                &[&id, &game, format, &"ab".repeat(32), T0],
+            )
+            .await
+        }
+    };
+    run(
+        &db,
+        "INSERT INTO games (id, name, slug, source_kind, created_at, updated_at) \
+         VALUES ($1, 'Old', 'old', 'manual', $2, $2)",
+        &[&game, T0],
+    )
+    .await
+    .expect("game");
+    insert("zip", stored.clone()).await.expect("file");
+    assert!(insert("tar_xz", new_id()).await.is_err());
+    run(
+        &db,
+        "INSERT INTO mods (id, game_id, source, external_id, name, file_id, created_at, \
+         updated_at) VALUES ($1, $2, 'manual', 'mod.zip', 'mod', $3, $4, $4)",
+        &[&module, &game, &stored, T0],
+    )
+    .await
+    .expect("mod");
+
+    db.migrate().await.expect("migrates");
+
+    let files = SqlGameFileRepo::new(db.clone());
+    let kept = files.get(&game, &stored).await.expect("file");
+    assert_eq!(
+        (&*kept.format, &*kept.notes, kept.size),
+        ("zip", "kept", 12)
+    );
+    let mods = SqlModRepo::new(db.clone());
+    let row = mods.get(&module).await.expect("mods").expect("mod");
+    assert_eq!(row.file_id.as_deref(), Some(&*stored));
+    insert("tar_xz", new_id()).await.expect("an xz archive");
+    assert!(insert("rar", new_id()).await.is_err());
+    // The mod still follows its file.
+    run(&db, "DELETE FROM game_files WHERE id = $1", &[&stored])
+        .await
+        .expect("delete");
+    let row = mods.get(&module).await.expect("mods").expect("mod");
+    assert_eq!(row.file_id, None);
+    test.cleanup().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_and_their_mods_survive_the_new_archive_format() {
+    older_files_stay(TestDb::sqlite_unmigrated().await).await;
+    if let Some(pg) = TestDb::postgres_unmigrated().await {
+        older_files_stay(pg).await;
+    }
 }

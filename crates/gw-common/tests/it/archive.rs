@@ -11,6 +11,7 @@ use gw_common::archive::{
     ArchiveError, ArchiveKind, ExtractOptions, Limits, LinkPolicy, SpecialKind, extract,
 };
 use gw_common::paths::{Confined, FsError, PathError};
+use lzma_rust2::{XzOptions, XzWriter};
 use zip::write::SimpleFileOptions;
 
 struct Fixture {
@@ -122,6 +123,16 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
     gz.finish().unwrap()
 }
 
+fn xz_with(bytes: &[u8], options: XzOptions) -> Vec<u8> {
+    let mut xz = XzWriter::new(Vec::new(), options).unwrap();
+    xz.write_all(bytes).unwrap();
+    xz.finish().unwrap()
+}
+
+fn xz(bytes: &[u8]) -> Vec<u8> {
+    xz_with(bytes, XzOptions::with_preset(1))
+}
+
 fn read(root: &Path, rel: &str) -> Vec<u8> {
     fs::read(root.join(rel)).unwrap()
 }
@@ -158,6 +169,7 @@ fn extracts_zip_tar_and_tar_gz_into_the_target() {
         (zip, ArchiveKind::Zip),
         (tar.clone(), ArchiveKind::Tar),
         (gzip(&tar), ArchiveKind::TarGz),
+        (xz(&tar), ArchiveKind::TarXz),
     ] {
         assert_eq!(ArchiveKind::detect(&bytes), Some(kind));
         let fx = Fixture::new();
@@ -549,6 +561,103 @@ fn tar_gz_bomb_hits_the_ratio_cap() {
     )]);
     let err = run(&fx, gzip(&tar), ArchiveKind::TarGz).unwrap_err();
     assert!(matches!(err, ArchiveError::Ratio(200)), "{err:?}");
+    fx.assert_nothing_extracted();
+}
+
+#[test]
+fn tar_xz_follows_the_rules_of_tar_gz() {
+    let file = |name: &[u8], data: &[u8]| {
+        raw_header(name, tar::EntryType::Regular, data.len() as u64, 0o755)
+    };
+    let refused = |tar: &[u8], options: &ExtractOptions| {
+        let fx = Fixture::new();
+        let err = run_with(&fx, xz(tar), ArchiveKind::TarXz, options).unwrap_err();
+        fx.assert_nothing_extracted();
+        err.code()
+    };
+    let default = ExtractOptions::default();
+    let limits = |f: fn(&mut Limits)| {
+        let mut options = ExtractOptions::default();
+        f(&mut options.limits);
+        options
+    };
+    let zeros = vec![0u8; 8 * 1024 * 1024];
+    let two = tar_of(&[(file(b"a", b"xy"), b"xy"), (file(b"b", b"xy"), b"xy")]);
+    for (tar, options, code) in [
+        (
+            tar_of(&[(file(b"../../evil", b"x"), b"x")]),
+            &default,
+            "archive_invalid_path",
+        ),
+        (
+            tar_of(&[(tar_link(b"l", b"/etc", tar::EntryType::Symlink), b"")]),
+            &default,
+            "archive_link_or_special",
+        ),
+        (
+            tar_of(&[(tar_link(b"l", b"/etc/shadow", tar::EntryType::Link), b"")]),
+            &default,
+            "archive_link_or_special",
+        ),
+        (
+            tar_of(&[(file(b"bomb", &zeros), &zeros)]),
+            &default,
+            "archive_ratio",
+        ),
+        (
+            two.clone(),
+            &limits(|l| l.max_entries = 1),
+            "archive_too_many_entries",
+        ),
+        (
+            two.clone(),
+            &limits(|l| l.max_file_bytes = 1),
+            "archive_file_too_large",
+        ),
+        (two, &limits(|l| l.max_total_bytes = 3), "archive_too_large"),
+    ] {
+        assert_eq!(refused(&tar, options), code);
+    }
+}
+
+#[test]
+fn an_xz_archive_that_wants_much_memory_is_refused() {
+    let data = b"x";
+    let tar = tar_of(&[(raw_header(b"a", tar::EntryType::Regular, 1, 0o644), data)]);
+    let with_dictionary = |mib: u32| {
+        let mut options = XzOptions::with_preset(1);
+        options.lzma_options.dict_size = mib << 20;
+        xz_with(&tar, options)
+    };
+    let fx = Fixture::new();
+    run(&fx, with_dictionary(64), ArchiveKind::TarXz).unwrap();
+    assert_eq!(read(&fx.root, "out/a"), data);
+    let fx = Fixture::new();
+    let err = run(&fx, with_dictionary(96), ArchiveKind::TarXz).unwrap_err();
+    assert!(
+        matches!(&err, ArchiveError::Format(why) if why.contains("memory")),
+        "{err:?}"
+    );
+    fx.assert_nothing_extracted();
+}
+
+#[test]
+fn a_damaged_or_cut_off_xz_archive_leaves_nothing() {
+    let noise: Vec<u8> = (0..200_000u32)
+        .map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes()[2])
+        .collect();
+    let header = raw_header(b"a", tar::EntryType::Regular, noise.len() as u64, 0o644);
+    let whole = xz(&tar_of(&[(header, &noise)]));
+    for len in [6, 12, 13, 40, whole.len() / 2] {
+        let fx = Fixture::new();
+        assert!(run(&fx, whole[..len].to_vec(), ArchiveKind::TarXz).is_err());
+        fx.assert_nothing_extracted();
+    }
+    let mut damaged = whole;
+    let middle = damaged.len() / 2;
+    damaged[middle] ^= 0xff;
+    let fx = Fixture::new();
+    assert!(run(&fx, damaged, ArchiveKind::TarXz).is_err());
     fx.assert_nothing_extracted();
 }
 

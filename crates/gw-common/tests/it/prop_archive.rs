@@ -221,8 +221,14 @@ proptest! {
 
     #[test]
     fn arbitrary_bytes_never_panic_or_escape(
-        kind in prop_oneof![Just(ArchiveKind::Zip), Just(ArchiveKind::Tar), Just(ArchiveKind::TarGz)],
-        prefix in prop_oneof![Just(Vec::new()), Just(b"PK\x03\x04".to_vec()), Just(vec![0x1f, 0x8b, 8, 0])],
+        kind in prop_oneof![Just(ArchiveKind::Zip), Just(ArchiveKind::Tar), Just(ArchiveKind::TarGz), Just(ArchiveKind::TarXz)],
+        prefix in prop_oneof![
+            Just(Vec::new()),
+            Just(b"PK\x03\x04".to_vec()),
+            Just(vec![0x1f, 0x8b, 8, 0]),
+            // A stream header with CRC64 checks, its checksum included.
+            Just(b"\xfd7zXZ\0\0\x04\xe6\xd6\xb4\x46".to_vec()),
+        ],
         body in proptest::collection::vec(any::<u8>(), 0..2048),
     ) {
         let arena = Arena::new();

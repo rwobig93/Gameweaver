@@ -65,6 +65,15 @@ The `unused_workspace_dependencies = "allow"` override was removed from `Cargo.t
 
 `winresource` (MIT, pinned 0.1.34, checked on 2026-12-29) is a build dependency of gw-server and gw-woven that puts `assets/brand/gameweaver-transparent.ico` and version information into the Windows binaries. Its default `toml` feature is off, so it adds only `version_check`, which is already in the tree. It has no build script and needs no bypass. It runs `rc.exe` from the Windows SDK, and the build scripts call it only when the target is Windows.
 
+### xz archives
+
+`lzma-rust2` (Apache-2.0, 0.27.0 of 2026-12-20, checked on 2026-12-29) unpacks tar.xz files of game vendors in gw-common.
+
+- Default features are off, only `std` and `xz` are on. The `optimization` feature holds all of its `unsafe` code; without it the crate forbids unsafe code. It has no build script, and its only dependency, `sha2`, is already in the tree
+- No advisories in OSV. About 22 million downloads in 90 days
+- `RatioReader` in `archive.rs` keeps the first error of a decoder and returns it again on every later read, because 0.27.0 can report a damaged block once and then an ordinary end
+- Not chosen: `liblzma` and `xz2` bind the C library, `lzma-rs` had its last release in 2023, `xz4rust` has few users
+
 ## Web: `web/pnpm-workspace.yaml`
 
 | Setting | Value | Effect |

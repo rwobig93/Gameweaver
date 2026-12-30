@@ -28,7 +28,7 @@ If a mod fails, its row shows why. A mod never overwrites a file it did not plac
 
 ## Install a mod from a file
 
-This needs the API. Upload the file to the game first (see [manual games](manual-games.md#add-a-game-and-upload-a-file)), then send its id. Zip, tar and tar.gz files are unpacked
+This needs the API. Upload the file to the game first (see [manual games](manual-games.md#add-a-game-and-upload-a-file)), then send its id. Zip, tar, tar.gz and tar.xz files are unpacked
 
 ## Which games take mods
 

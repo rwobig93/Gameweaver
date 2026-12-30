@@ -164,7 +164,7 @@ pub async fn manual_plan(
         "binary" => Layout::Binary {
             path: binary_target(&definition, os)?,
         },
-        "zip" | "tar_gz" => Layout::Archive {
+        "zip" | "tar_gz" | "tar_xz" => Layout::Archive {
             strip_components: 0,
             max_extracted_bytes: None,
         },

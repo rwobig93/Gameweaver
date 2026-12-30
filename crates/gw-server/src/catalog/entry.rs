@@ -15,6 +15,7 @@ use utoipa::ToSchema;
 
 use super::checks::{CheckedGame, GameDraft};
 use super::games::{ImagePolicy, store_url};
+use super::manual::files::FileFormat;
 use super::manual::version_check::{CheckSetup, VersionCheckConfig};
 use super::profiles::ProfileRules;
 use super::source::GameSource;
@@ -61,7 +62,23 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // Server files in a tar.xz archive.
+    Feature {
+        used: |entry| entry.version_check.as_ref().is_some_and(fetches_tar_xz),
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
 ];
+
+/// Whether the check downloads an archive that only a newer Woven unpacks.
+fn fetches_tar_xz(check: &EntryCheck) -> bool {
+    let config = &check.config;
+    // The host answers with what the selector finds, which nobody knows before.
+    [&config.file_name_template, &config.download_url_template]
+        .into_iter()
+        .flatten()
+        .any(|name| FileFormat::from_filename(name) == FileFormat::TarXz)
+}
 
 /// Every item of an XML file with the key of its resource.
 fn xml_items(definition: &Definition) -> impl Iterator<Item = (&str, &ConfigItem)> {

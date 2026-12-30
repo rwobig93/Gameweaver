@@ -19,7 +19,7 @@ pub struct GameFileRow {
     pub version: String,
     /// Name the upload had; metadata only, never a path.
     pub filename: String,
-    /// `binary`, `zip` or `tar_gz`.
+    /// `binary`, `zip`, `tar_gz` or `tar_xz`.
     pub format: String,
     /// Size in bytes.
     pub size: i64,

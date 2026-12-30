@@ -34,6 +34,8 @@ pub enum FileFormat {
     Zip,
     /// A gzip-compressed tar archive.
     TarGz,
+    /// An xz-compressed tar archive.
+    TarXz,
 }
 
 impl FileFormat {
@@ -43,11 +45,12 @@ impl FileFormat {
             Self::Binary => "binary",
             Self::Zip => "zip",
             Self::TarGz => "tar_gz",
+            Self::TarXz => "tar_xz",
         }
     }
 
-    /// The format a file name suggests: `.zip`, `.tar.gz` and `.tgz` by extension, any other
-    /// name is a plain binary.
+    /// The format a file name suggests: `.zip`, `.tar.gz`, `.tgz`, `.tar.xz` and `.txz` by
+    /// extension, any other name is a plain binary.
     #[allow(clippy::case_sensitive_file_extension_comparisons)]
     pub fn from_filename(name: &str) -> Self {
         let lower = name.to_ascii_lowercase();
@@ -55,6 +58,8 @@ impl FileFormat {
             Self::Zip
         } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
             Self::TarGz
+        } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
+            Self::TarXz
         } else {
             Self::Binary
         }
@@ -66,6 +71,7 @@ impl FileFormat {
             "binary" => Some(Self::Binary),
             "zip" => Some(Self::Zip),
             "tar_gz" => Some(Self::TarGz),
+            "tar_xz" => Some(Self::TarXz),
             _ => None,
         }
     }
@@ -404,5 +410,10 @@ mod tests {
         assert!(clean_notes("bad\u{7}").is_err());
         assert_eq!(FileFormat::parse("tar_gz"), Some(FileFormat::TarGz));
         assert_eq!(FileFormat::parse("rar"), None);
+        for name in ["a.tar.xz", "A.TXZ"] {
+            assert_eq!(FileFormat::from_filename(name), FileFormat::TarXz);
+        }
+        assert_eq!(FileFormat::from_filename("a.xz"), FileFormat::Binary);
+        assert_eq!(FileFormat::parse("tar_xz"), Some(FileFormat::TarXz));
     }
 }

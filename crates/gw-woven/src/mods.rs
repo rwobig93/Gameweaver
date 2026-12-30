@@ -112,8 +112,8 @@ pub enum ModError {
     /// The mod holds too many files or directories nested too deep.
     #[error("the mod holds more than {MAX_MOD_FILES} files or is nested too deep")]
     TooLarge,
-    /// The artifact is not a zip, tar or tar.gz archive.
-    #[error("the file is not a zip, tar or tar.gz archive")]
+    /// The artifact is not a zip, tar, tar.gz or tar.xz archive.
+    #[error("the file is not a zip, tar, tar.gz or tar.xz archive")]
     NotAnArchive,
     /// Downloading or verifying the file failed.
     #[error(transparent)]

@@ -271,6 +271,10 @@ fn a_built_download_address_follows_the_same_rules() {
         e["version_check"] = json!({"allowed_download_hosts": hosts, "config": config});
     });
     assert_eq!(notify_only.findings(), Vec::<String>::new());
+    // Only a newer Woven unpacks a tar.xz.
+    assert_eq!(lowest_versions(&notify_only).1, "0.3.0");
+    let other = catalog(&|c| c["file_name_template"] = json!("factorio-{version}.tar.gz"));
+    assert_eq!(lowest_versions(&other).1, "0.1.0");
 }
 
 #[test]

@@ -15,11 +15,11 @@ use super::coded_conflict;
 use crate::error::ApiError;
 
 /// Archive extensions taken off a file name to name the mod's folder.
-const ARCHIVE_SUFFIXES: [&str; 4] = [".tar.gz", ".tgz", ".zip", ".tar"];
+const ARCHIVE_SUFFIXES: [&str; 6] = [".tar.gz", ".tgz", ".tar.xz", ".txz", ".zip", ".tar"];
 
 /// Whether `file` is an archive Woven extracts.
 pub fn is_archive(file: &GameFileRow) -> bool {
-    matches!(file.format.as_str(), "zip" | "tar_gz")
+    matches!(file.format.as_str(), "zip" | "tar_gz" | "tar_xz")
 }
 
 /// The name of the folder a mod from `file_name` gets: the name without an archive suffix.

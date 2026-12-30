@@ -3,14 +3,14 @@
 #![allow(clippy::expect_used)]
 
 use crate::harness;
+use crate::migrations::migrate_until;
 
 use gw_db::repo::roles::{
     ADMIN_ROLE_ID, OPERATOR_ROLE_ID, RoleRepo, RoleRow, SqlRoleRepo, USER_ROLE_ID, VIEWER_ROLE_ID,
 };
 use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo, UserRow};
 use gw_db::{Db, DbError, new_id};
-use harness::{Backend, TestDb};
-use sqlx::AssertSqlSafe;
+use harness::TestDb;
 
 const T0: &str = "2026-01-01T00:00:00.000Z";
 const T1: &str = "2026-01-01T01:00:00.000Z";
@@ -241,18 +241,7 @@ repo_suite!(role_repo_suite, |db: Db| async move {
 /// `is_admin` flag, then migrate the rest.
 async fn legacy_admin_migrates(test: TestDb) {
     let db = test.db.clone();
-    let dir = match test.backend {
-        Backend::Sqlite => "migrations/sqlite",
-        Backend::Postgres => "migrations/postgres",
-    };
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
-    let mut migrator = sqlx::migrate::Migrator::new(path).await.expect("migrator");
-    let before: Vec<_> = migrator
-        .iter()
-        .filter(|m| m.version <= 20_261_217_130_000)
-        .cloned()
-        .collect();
-    migrator.migrations = before.into();
+    migrate_until(&test, 20_261_217_130_000).await;
 
     let insert = "INSERT INTO users (id, username, email, display_name, kind, is_admin, disabled, created_at, updated_at) VALUES ($1, $2, $3, $2, 'user', $4, $5, $6, $6)";
     let rows = [
@@ -263,7 +252,6 @@ async fn legacy_admin_migrates(test: TestDb) {
     let mut ids = Vec::new();
     match &db {
         Db::Sqlite(p) => {
-            migrator.run(&p.writer).await.expect("old migrations");
             for (name, admin, disabled) in rows {
                 let id = new_id();
                 sqlx::query(insert)
@@ -280,12 +268,6 @@ async fn legacy_admin_migrates(test: TestDb) {
             }
         }
         Db::Postgres(p) => {
-            let create = format!("CREATE SCHEMA \"{}\"", p.schema);
-            sqlx::query(AssertSqlSafe(create))
-                .execute(&p.pool)
-                .await
-                .expect("schema");
-            migrator.run(&p.pool).await.expect("old migrations");
             for (name, admin, disabled) in rows {
                 let id = new_id();
                 sqlx::query(insert)

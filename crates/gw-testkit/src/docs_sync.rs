@@ -132,7 +132,7 @@ pub fn command_kind_names() -> BTreeSet<String> {
 }
 
 /// The tables the SQLite migrations leave behind: every `CREATE TABLE` minus every later
-/// `DROP TABLE`.
+/// `DROP TABLE`, with the names `ALTER TABLE ... RENAME TO` gives.
 pub fn migration_tables() -> BTreeSet<String> {
     let dir = workspace_root().join("crates/gw-db/migrations/sqlite");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -153,6 +153,13 @@ pub fn migration_tables() -> BTreeSet<String> {
                 .split_whitespace()
                 .map(|word| word.trim_matches(|c| c == '"' || c == '`').to_lowercase())
                 .collect();
+            if let [alter, table, old, rename, to, new, ..] = words.as_slice()
+                && [alter, table, rename, to] == ["alter", "table", "rename", "to"]
+            {
+                tables.remove(&table_name(old));
+                tables.insert(table_name(new));
+                continue;
+            }
             let mut at = 0;
             while at + 2 < words.len() {
                 if words[at] == "create" && words[at + 1] == "table" {

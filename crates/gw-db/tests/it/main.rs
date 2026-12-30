@@ -7,6 +7,8 @@
 #[macro_use]
 #[path = "../support/harness.rs"]
 mod harness;
+#[path = "../support/migrations.rs"]
+mod migrations;
 
 mod api_tokens_repo;
 mod audit_repo;

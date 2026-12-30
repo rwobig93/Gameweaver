@@ -265,7 +265,7 @@ export function VersionFilesDialog({ gameId, trigger }: VersionFilesDialogProps)
 							<TextField label="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
 							<FileInput
 								label="File"
-								hint="A server archive (zip or tar.gz) or a single binary or jar"
+								hint="A server archive (zip, tar.gz or tar.xz) or a single binary or jar"
 								onChange={(event) => setFile(event.target.files?.[0] ?? null)}
 							/>
 							<Switch label="Make this the current file" checked={makeCurrent} onCheckedChange={setMakeCurrent} />

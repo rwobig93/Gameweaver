@@ -23,6 +23,7 @@ fs = [
     "dep:zip",
     "dep:tar",
     "dep:flate2",
+    "dep:lzma-rust2",
 ]
 
 [dependencies]
@@ -38,6 +39,7 @@ sha2 = { workspace = true, optional = true }
 zip = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
+lzma-rust2 = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-service.workspace = true
@@ -50,6 +52,7 @@ rustix = { workspace = true, features = ["fs"] }
 proptest.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
 tempfile.workspace = true
+lzma-rust2 = { workspace = true, features = ["encoder"] }
 # Enables `fs` for the crate's own unit and integration tests.
 gw-common = { path = ".", features = ["fs"] }
 

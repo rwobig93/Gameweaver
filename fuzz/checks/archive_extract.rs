@@ -10,10 +10,11 @@ pub fn check(data: &[u8]) {
     let Some((&selector, bytes)) = data.split_first() else {
         return;
     };
-    let kind = match selector % 3 {
+    let kind = match selector % 4 {
         0 => ArchiveKind::Zip,
         1 => ArchiveKind::Tar,
-        _ => ArchiveKind::TarGz,
+        2 => ArchiveKind::TarGz,
+        _ => ArchiveKind::TarXz,
     };
     let options = ExtractOptions {
         limits: Limits {

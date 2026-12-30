@@ -24,6 +24,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-db - repository traits, sqlx SQLite/PostgreSQL, migrations per dialect
 - crates/gw-db/migrations/ - per-dialect SQL migrations (sqlite/, postgres/), timestamp-named; each item adds its own files
 - crates/gw-db/tests/support/harness.rs - with_each_backend test harness (SQLite, PostgreSQL template copies, stale test database sweep), also used by gw-server and gw-woven tests
+- crates/gw-db/tests/support/migrations.rs - databases as an earlier version left them, for tests of a single migration
 - crates/gw-db/src/repo/ - repository traits and SQL per table (users, pending_registrations, sessions, secrets, roles, grants, audit, job_runs, notifications, notification_channels (channels, deliveries, subscriptions), settings, mfa, email_outbox, api_tokens, identity_providers, identity_links, email_tokens, invitations, hosts (incl. telemetry columns), host_metrics, enroll_tokens, woven_certs incl. woven_ca, commands incl. command_secrets); repo/mod.rs is the append-only module list
 - crates/gw-server - axum server: api, auth, rbac, audit, jobs, events, ws, settings, woven, catalog, servers, updates, http, service
 - crates/gw-server/src/auth/ - accounts, password hashing, sessions, CSRF, login throttle, first-run setup

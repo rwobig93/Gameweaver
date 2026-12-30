@@ -97,7 +97,7 @@ pub enum Layout {
         /// Target path.
         path: String,
     },
-    /// A zip, tar or tar.gz archive extracted into the server directory.
+    /// A zip, tar, tar.gz or tar.xz archive extracted into the server directory.
     Archive {
         /// Leading path components dropped from every entry.
         #[serde(default)]

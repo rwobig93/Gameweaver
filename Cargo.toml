@@ -119,6 +119,8 @@ sysinfo = { version = "0.40.5", default-features = false }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tar = { version = "0.4.47", default-features = false }
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+# Pure Rust xz decoder; without its `optimization` feature the crate has no unsafe code.
+lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz"] }
 # Backup archives (gw-woven): tar entries compressed with zstd.
 zstd = { version = "0.14", default-features = false }
 

@@ -196,8 +196,8 @@ pub enum InstallError {
     /// A confined file operation failed.
     #[error(transparent)]
     Fs(#[from] FsError),
-    /// The artifact is not a zip, tar or tar.gz archive.
-    #[error("the file is not a zip, tar or tar.gz archive")]
+    /// The artifact is not a zip, tar, tar.gz or tar.xz archive.
+    #[error("the file is not a zip, tar, tar.gz or tar.xz archive")]
     NotAnArchive,
     /// An archive entry would land in Woven's reserved directory.
     #[error("the archive writes to the reserved `{RESERVED_DIR}` directory")]

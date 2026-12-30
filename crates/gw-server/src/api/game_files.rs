@@ -152,7 +152,7 @@ pub struct FileView {
     version: String,
     /// Name the upload had; never used as a path.
     filename: String,
-    /// `binary`, `zip` or `tar_gz`.
+    /// `binary`, `zip`, `tar_gz` or `tar_xz`.
     format: String,
     /// Size in bytes.
     size: i64,
@@ -222,7 +222,7 @@ struct UploadBody {
     version: String,
     /// Notes; send before `file`.
     notes: Option<String>,
-    /// `binary`, `zip` or `tar_gz`; chosen from the file name when absent. Send before `file`.
+    /// `binary`, `zip`, `tar_gz` or `tar_xz`; chosen from the file name when absent. Send before `file`.
     format: Option<String>,
     /// `true` to make the file current. Send before `file`.
     make_current: Option<bool>,
@@ -372,7 +372,7 @@ async fn upload_file(
                 let text = text_field(&mut field).await?;
                 meta.format = Some(
                     FileFormat::parse(text.trim())
-                        .ok_or_else(|| invalid("format: must be binary, zip or tar_gz"))?,
+                        .ok_or_else(|| invalid("format: must be binary, zip, tar_gz or tar_xz"))?,
                 );
             }
             "make_current" => {

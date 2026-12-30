@@ -9,7 +9,7 @@ A manual game gets its server files from uploads or from a URL the server checks
 1. [Add the game](games.md#add-a-game) with source **Manual**
 2. Open the game and choose **Manage version files**
 3. Enter the **Version** and any **Notes**
-4. Pick the **File**: a zip or tar.gz archive, or a single program or jar
+4. Pick the **File**: a zip, tar.gz or tar.xz archive, or a single program or jar
 5. Turn on **Make this the current file**, then choose **Upload**
 
 When the upload ends, the SHA-256 is shown. Compare it with the publisher's value
@@ -128,7 +128,7 @@ An update replaces only the files the new version contains. Worlds, saves and se
 | Call | Purpose |
 | --- | --- |
 | `GET /api/v1/games/<id>/files` | List versions |
-| `POST /api/v1/games/<id>/files` | Upload as `multipart/form-data`: `version`, optional `notes`, `format` (`binary`, `zip`, `tar_gz`), `make_current`, then `file` last |
+| `POST /api/v1/games/<id>/files` | Upload as `multipart/form-data`: `version`, optional `notes`, `format` (`binary`, `zip`, `tar_gz`, `tar_xz`), `make_current`, then `file` last |
 | `PATCH`, `DELETE /api/v1/games/<id>/files/<file id>` | Edit, make current (`{"current": true}`) or delete |
 | `PUT /api/v1/games/<id>/version-check` | Save a version check |
 | `POST /api/v1/games/<id>/version-check/test` | Test one without saving |

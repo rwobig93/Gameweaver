@@ -1,4 +1,4 @@
-//! Safe extraction of zip, tar and tar.gz archives into a [`Confined`] root.
+//! Safe extraction of zip, tar, tar.gz and tar.xz archives into a [`Confined`] root.
 //!
 //! Entries are read with the `zip` and `tar` crates but written only through [`Confined`]; the
 //! crates' own extract and unpack functions are never used. Every entry path is checked with
@@ -7,8 +7,9 @@
 //! rejected (or skipped) and never created; FIFOs and devices
 //! are refused; set-id and sticky bits are dropped; and entry count, sizes and the
 //! decompression ratio are capped on the bytes actually produced, not on the sizes an archive
-//! declares. Extraction goes into a staging directory beside the target, which is renamed into
-//! place only when every entry succeeded.
+//! declares. The xz decoder gets at most [`XZ_MEMORY_KIB`] of memory. Extraction goes into a
+//! staging directory beside the target, which is renamed into place only when every entry
+//! succeeded.
 
 use std::ffi::OsStr;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -26,6 +27,8 @@ pub enum ArchiveKind {
     Tar,
     /// Gzip-compressed tar.
     TarGz,
+    /// Xz-compressed tar.
+    TarXz,
 }
 
 impl ArchiveKind {
@@ -35,6 +38,8 @@ impl ArchiveKind {
             Some(Self::Zip)
         } else if head.starts_with(&[0x1f, 0x8b]) {
             Some(Self::TarGz)
+        } else if head.starts_with(b"\xfd7zXZ\0") {
+            Some(Self::TarXz)
         } else if head.get(257..262) == Some(b"ustar") {
             Some(Self::Tar)
         } else {
@@ -71,6 +76,10 @@ pub struct Limits {
 /// Output size up to which the ratio cap does not apply, so small, highly compressible files
 /// (text, empty padding) are not refused.
 pub const RATIO_FLOOR: u64 = 1024 * 1024;
+
+/// Memory the xz decoder may take in KiB: enough for the 64 MiB dictionary of `xz -9`, the
+/// largest preset. The archive says how much it needs, up to 4 GiB.
+pub const XZ_MEMORY_KIB: u32 = 72 * 1024;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -233,13 +242,14 @@ pub fn extract<R: Read + Seek>(
             ArchiveKind::Zip => extract_zip(src, &mut sink)?,
             ArchiveKind::Tar => extract_tar(src, &mut sink)?,
             ArchiveKind::TarGz => {
-                let budget = sink.ratio_budget;
                 let gz = flate2::read::GzDecoder::new(io::BufReader::new(src));
-                let reader = RatioReader {
-                    inner: gz,
-                    count: 0,
-                    budget,
-                };
+                let reader = RatioReader::new(gz, sink.ratio_budget);
+                extract_tar(reader, &mut sink)?;
+            }
+            ArchiveKind::TarXz => {
+                let src = io::BufReader::new(src);
+                let xz = lzma_rust2::XzReader::new_mem_limit(src, true, XZ_MEMORY_KIB);
+                let reader = RatioReader::new(xz, sink.ratio_budget);
                 extract_tar(reader, &mut sink)?;
             }
         }
@@ -456,27 +466,51 @@ fn map_read_error(e: io::Error, max_ratio: u64) -> ArchiveError {
         .is_some_and(<dyn std::error::Error + Send + Sync>::is::<RatioTripped>)
     {
         ArchiveError::Ratio(max_ratio)
+    } else if e.kind() == io::ErrorKind::OutOfMemory {
+        ArchiveError::Format("unpacking it needs too much memory".to_owned())
     } else {
         ArchiveError::Io(e)
     }
 }
 
-/// Counts decompressed bytes and fails once they pass the ratio budget, so a gzip bomb is
-/// stopped even inside entries that are skipped rather than written.
+/// Counts decompressed bytes and fails once they pass the ratio budget, so a compression bomb is
+/// stopped even inside entries that are skipped rather than written. After an error it never
+/// asks the decoder again: what a decoder does then is not defined.
 struct RatioReader<R> {
-    inner: R,
+    inner: Option<R>,
     count: u64,
     budget: u64,
 }
 
+impl<R> RatioReader<R> {
+    const fn new(inner: R, budget: u64) -> Self {
+        Self {
+            inner: Some(inner),
+            count: 0,
+            budget,
+        }
+    }
+}
+
 impl<R: Read> Read for RatioReader<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.count = self.count.saturating_add(n as u64);
-        if self.count > self.budget {
-            return Err(io::Error::other(RatioTripped));
+        let Some(inner) = &mut self.inner else {
+            return Err(io::Error::other("the archive could not be read before"));
+        };
+        let result = inner.read(buf).and_then(|n| {
+            self.count = self.count.saturating_add(n as u64);
+            if self.count > self.budget {
+                return Err(io::Error::other(RatioTripped));
+            }
+            Ok(n)
+        });
+        if result
+            .as_ref()
+            .is_err_and(|e| e.kind() != io::ErrorKind::Interrupted)
+        {
+            self.inner = None;
         }
-        Ok(n)
+        result
     }
 }
 

@@ -2,7 +2,8 @@
 //! server's profile, and the migration that added both, on every available backend.
 #![allow(clippy::expect_used)]
 
-use crate::harness::{Backend, TestDb, with_each_backend};
+use crate::harness::{TestDb, with_each_backend};
+use crate::migrations::{migrate_until, run};
 
 use gw_db::repo::game_servers::{
     ACTUAL_STATES, Delivery, GameServerRepo, HOST_PROFILE_UNKNOWN, HeldPath, HostProfile,
@@ -13,28 +14,10 @@ use gw_db::repo::games::{
 };
 use gw_db::repo::profiles::{KIND_DEFAULT, KIND_SERVER, KIND_SHARED, ProfileRepo, SqlProfileRepo};
 use gw_db::{Db, DbError, Tx, TxFuture, new_id};
-use sqlx::AssertSqlSafe;
 
 const T0: &str = "2026-01-01T00:00:00.000Z";
 const T1: &str = "2026-01-02T00:00:00.000Z";
 const BEFORE: i64 = 20_261_225_120_000;
-
-/// Run `sql` with text parameters.
-async fn run(db: &Db, sql: &str, binds: &[&str]) -> Result<(), sqlx::Error> {
-    macro_rules! on {
-        ($pool:expr) => {{
-            let mut query = sqlx::query(AssertSqlSafe(sql.to_owned()));
-            for bind in binds {
-                query = query.bind(*bind);
-            }
-            query.execute($pool).await.map(|_| ())
-        }};
-    }
-    match db {
-        Db::Sqlite(p) => on!(&p.writer),
-        Db::Postgres(p) => on!(&p.pool),
-    }
-}
 
 /// A host, a game with a profile of each kind and a server of it, inserted with the columns
 /// every version of the schema has. Returns the ids of the game, the server and the profiles by
@@ -141,29 +124,7 @@ async fn command(db: &Db, server: &str, kind: &str, state: &str) -> String {
 
 async fn upgraded(test: TestDb) {
     let db = test.db.clone();
-    let dir = match test.backend {
-        Backend::Sqlite => "migrations/sqlite",
-        Backend::Postgres => "migrations/postgres",
-    };
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
-    let mut migrator = sqlx::migrate::Migrator::new(path).await.expect("migrator");
-    let before: Vec<_> = migrator
-        .iter()
-        .filter(|m| m.version <= BEFORE)
-        .cloned()
-        .collect();
-    migrator.migrations = before.into();
-    match &db {
-        Db::Sqlite(p) => migrator.run(&p.writer).await.expect("old migrations"),
-        Db::Postgres(p) => {
-            let create = format!("CREATE SCHEMA \"{}\"", p.schema);
-            sqlx::query(AssertSqlSafe(create))
-                .execute(&p.pool)
-                .await
-                .expect("schema");
-            migrator.run(&p.pool).await.expect("old migrations");
-        }
-    }
+    migrate_until(&test, BEFORE).await;
     let (game, server, [default, shared, _]) = seed(&db, "old").await;
     // Every state, with nothing on record and with each command that tells something.
     let mut servers = Vec::new();
