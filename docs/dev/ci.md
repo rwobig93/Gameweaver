@@ -202,9 +202,9 @@ scripts/setup-gitlab-project.sh                              # prompts for the t
 
 Env: `GITLAB_URL` (default `https://gitlab.wobig.tech`), `PROJECT_PATH` (default `applications/gameweaver`), `GITLAB_TOKEN` (token with `api` scope and Maintainer role; prompted when unset). Requires `curl` and `jq`.
 
-The "merge checks" section sets `only_allow_merge_if_pipeline_succeeds` and `only_allow_merge_if_all_discussions_are_resolved` to true and verifies `merge_method` is `ff` and `squash_option` is `never`. A second run reports no changes.
+The "merge checks" section sets `only_allow_merge_if_pipeline_succeeds` and `only_allow_merge_if_all_discussions_are_resolved` to true and verifies `merge_method` is `ff`, `squash_option` is `never` and `ci_pipeline_variables_minimum_override_role` is `maintainer`. A second run reports no changes.
 
-Read with the GitLab API on 2026-12-29: `only_allow_merge_if_pipeline_succeeds` and `only_allow_merge_if_all_discussions_are_resolved` are `true`, `merge_method` is `ff`, `squash_option` is `never`, `ci_push_repository_for_job_token_allowed` is `true`, and the parent group refuses duplicate generic files except `^gameweaver(-dryrun)?-latest$`.
+Read with the GitLab API on 2026-12-29: `only_allow_merge_if_pipeline_succeeds` and `only_allow_merge_if_all_discussions_are_resolved` are `true`, `merge_method` is `ff`, `squash_option` is `never`, `ci_pipeline_variables_minimum_override_role` is `maintainer`, `ci_push_repository_for_job_token_allowed` is `true`, and the parent group refuses duplicate generic files except `^gameweaver(-dryrun)?-latest$`.
 
 ## Rust toolchain on linux jobs
 

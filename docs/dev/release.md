@@ -305,6 +305,7 @@ Set once by a Maintainer or Owner; the pipeline cannot set them. The values name
 4. Deleting packages needs the Maintainer role: the owner of the pipeline schedule that runs `release:cleanup` must have it (read: the owner of the one active schedule has the Owner role)
 5. CI/CD variables (**Settings > CI/CD > Variables**): the signing variables ([CI storage](release-keys.md#ci-storage)) and `WT_GITHUB_MIRROR_TOKEN` ([Rotate the GitHub token](#rotate-the-github-token)). No `GITLAB_TOKEN` or test key variable is needed: the release notes call no API and the dry run makes its key in the job
 6. Runner and project: `package:docker` needs a privileged runner that shares `/certs/client`, and the maximum artifact size must exceed the release artifacts ([Packaging and signing](ci.md#packaging-and-signing)). Fork pipelines, job log visibility and runner tags: [Runner and project hardening](ci.md#runner-and-project-hardening)
+7. Pipeline variables: only Maintainers may set them (**Settings > CI/CD > Variables > Minimum role to use pipeline variables**, `ci_pipeline_variables_minimum_override_role`, read `maintainer`). A manual [release dry run](ci.md#release-dry-run) and a [backfill](#publish-an-older-release-on-github) therefore need a Maintainer. `scripts/setup-gitlab-project.sh` verifies it
 
 ### Retry a failed release
 

@@ -12,7 +12,8 @@
 #
 # Sections (each ensures settings and is safe to re-run):
 #   merge checks   pipelines must succeed, discussions must resolve; verifies ff merges
-#                  and squash never are unchanged
+#                  and squash never are unchanged and that only Maintainers may set pipeline
+#                  variables
 #   hardening      fork pipelines disabled, job logs members-only, job token allowlist limited
 #                  to this project, container registry cleanup policy, keep latest artifact
 #   packages       generic duplicates refused in the parent group except the latest-pointer
@@ -104,6 +105,7 @@ section_merge_checks() {
     ensure only_allow_merge_if_all_discussions_are_resolved true
     verify merge_method ff
     verify squash_option never
+    verify ci_pipeline_variables_minimum_override_role maintainer
 }
 
 # ---- section: hardening ----
