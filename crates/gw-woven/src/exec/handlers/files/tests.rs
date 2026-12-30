@@ -341,3 +341,43 @@ async fn without_a_link_transfers_are_unavailable_and_cancel_is_honored() {
         .unwrap_err();
     assert!(error.is_canceled());
 }
+
+#[tokio::test]
+async fn an_uploaded_or_renamed_world_is_not_the_one_a_first_start_left_unfinished() {
+    for upload in [true, false] {
+        let fx = Fixture::new();
+        let dir = fx.dir.path();
+        fs::create_dir(dir.join(".gameweaver")).unwrap();
+        fs::create_dir(dir.join("saves")).unwrap();
+        let marker = dir.join(".gameweaver/first-start");
+        fs::write(&marker, "saves/world.zip").unwrap();
+        fs::write(dir.join("saves/mine.zip"), "world").unwrap();
+        if upload {
+            let body = b"world";
+            for path in ["saves/other.zip", "saves/world.zip"] {
+                assert!(marker.exists(), "{path}");
+                fx.serve(Some(5), vec![body]);
+                let rule = WriteRule {
+                    expected_modified_at: None,
+                    overwrite: false,
+                };
+                fx.handlers
+                    .receive(
+                        &Stub::default(),
+                        fx.root(),
+                        path.into(),
+                        Uuid::new_v4(),
+                        5,
+                        sha256(body),
+                        rule,
+                    )
+                    .await
+                    .unwrap();
+            }
+        } else {
+            files::rename(&fx.root(), "saves/mine.zip", "saves/world.zip").unwrap();
+        }
+        assert!(!marker.exists(), "upload: {upload}");
+        assert_eq!(fs::read(dir.join("saves/world.zip")).unwrap(), b"world");
+    }
+}

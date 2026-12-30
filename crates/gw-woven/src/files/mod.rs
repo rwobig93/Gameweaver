@@ -31,6 +31,7 @@ use gw_protocol::files::{DirEntry, FileKind};
 use gw_protocol::limits::MAX_LIST_ITEMS;
 
 use crate::exec::CommandError;
+use crate::runtime::first_start::Marker;
 
 /// Largest share of a frame one listing may take, in bytes of names; the rest of the frame
 /// holds the envelope and the other entry fields.
@@ -436,7 +437,9 @@ pub fn rename(root: &Confined, from: &str, to: &str) -> Result<(), CommandError>
             format!("the folder `{parent}` does not exist"),
         ));
     }
-    root.rename(&from, &to).map_err(|e| fs_error(&e))
+    root.rename_new(&from, &to).map_err(|e| fs_error(&e))?;
+    Marker::file_placed(root, &to);
+    Ok(())
 }
 
 /// Creates the directory `rel` and its missing parents. An existing directory is fine;

@@ -25,6 +25,7 @@ use crate::exec::{CommandError, codes as exec_codes};
 use crate::files::transfer::{ChunkInfo, HttpTransfers, TransferError, TransferLink};
 use crate::files::{self, OpenedFile, TrustedOwners, WriteRule, codes};
 use crate::keystore::Keystore;
+use crate::runtime::first_start::Marker;
 use crate::runtime::isolation::{self, IsolationConfig};
 
 /// The kinds these handlers serve.
@@ -363,6 +364,7 @@ impl FileHandlers {
         let modified_at = blocking(move || {
             files::check_write(&root, &rel, rule)?;
             file.commit().map_err(|e| files::fs_error(&e))?;
+            Marker::file_placed(&root, &rel);
             hand_back
                 .hand_back(&root, &rel)
                 .map_err(|e| ownership(&rel, &e))?;

@@ -674,7 +674,7 @@ impl Inner {
             return Ok(());
         }
         let file = created_file(server, first)?;
-        if file.is_ready().map_err(RuntimeError::Failed)? {
+        if file.missing().map_err(RuntimeError::Failed)?.is_none() {
             return Ok(());
         }
         self.stop_leftover_steps(server_id, Some(launch::graceful_timeout(server)))
@@ -817,9 +817,10 @@ impl Inner {
         let config = &self.parts.config;
         let definition = launch::definition(server).map_err(failed)?;
         if let Some((step, first)) = first_start_of(&definition, config.os)
-            && !created_file(server, first)?
-                .is_ready()
+            && created_file(server, first)?
+                .missing()
                 .map_err(RuntimeError::Failed)?
+                .is_some()
         {
             return Err(RuntimeError::Failed(format!(
                 "first_start_needed: `{}` is missing; Woven runs launch step `{}`, which makes it, only when somebody starts the server",
