@@ -1,8 +1,8 @@
 //! A catalog repository as servers download it, the two public addresses and a custom one that
 //! answer with it, and a sync that asks them.
 //!
-//! The files are those of the branch `stable`: the entries for Minecraft Java and Valheim, the
-//! list of Steam servers and the index, signed with a throwaway key.
+//! The files are laid out as on the branch `stable`: the entries for Minecraft Java and Valheim,
+//! the list of Steam servers and the index, signed with a throwaway key.
 //!
 //! Declared once in `tests/it/main.rs` as `catalog_source`, next to the modules it uses.
 #![allow(dead_code, unreachable_pub, clippy::unwrap_used, clippy::expect_used)]
@@ -99,7 +99,7 @@ pub struct Publish {
 }
 
 impl Publish {
-    /// The catalog as it is published today.
+    /// A small catalog of two games, whatever the built-in one holds.
     pub fn new(sequence: u64) -> Self {
         let mut files = BTreeMap::new();
         for (path, text) in [

@@ -10,6 +10,7 @@ use axum::http::{Method, StatusCode};
 use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_db::repo::games::{GameRepo, SqlGameRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
+use gw_server::catalog::collection::Catalog;
 use harness::with_each_backend;
 use serde_json::Value;
 use woven_support::rig;
@@ -17,6 +18,16 @@ use woven_support::rig;
 const LIST: &str = "/api/v1/catalog/builtins";
 const MINECRAFT: &str = "/api/v1/catalog/builtins/minecraft-java";
 const UNKNOWN: &str = "/api/v1/catalog/builtins/no-such-game";
+
+/// The entry of Minecraft Java in the list, which holds every game of the built-in catalog.
+fn minecraft(list: &Value) -> &Value {
+    let entries = list.as_array().expect("a list");
+    assert_eq!(entries.len(), Catalog::built_in().unwrap().list().len());
+    entries
+        .iter()
+        .find(|e| e["id"] == "minecraft-java")
+        .expect("minecraft")
+}
 
 async fn send(world: &World, who: Who, method: Method, path: &str) -> (StatusCode, Value) {
     let mut call = Call::new(method, path).ip(95);
@@ -34,7 +45,7 @@ async fn a_builtin_is_listed_added_once_and_then_marked_added() {
 
         let (status, list) = send(&world, Who::Operator, Method::GET, LIST).await;
         assert_eq!(status, StatusCode::OK, "{list}");
-        let entry = &list[0];
+        let entry = minecraft(&list);
         assert_eq!(entry["id"], "minecraft-java");
         assert_eq!(entry["added"], false);
         assert_eq!(entry["linked"], false);
@@ -64,9 +75,16 @@ async fn a_builtin_is_listed_added_once_and_then_marked_added() {
         );
 
         let (_, list) = send(&world, Who::Operator, Method::GET, LIST).await;
-        assert_eq!(list[0]["added"], true);
-        assert_eq!(list[0]["linked"], true);
-        assert_eq!(list[0]["game_id"], id);
+        let entry = minecraft(&list);
+        assert_eq!(entry["added"], true);
+        assert_eq!(entry["linked"], true);
+        assert_eq!(entry["game_id"], id);
+        let added = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["added"] == true);
+        assert_eq!(added.count(), 1, "{list}");
 
         let (status, again) = send(&world, Who::Admin, Method::POST, MINECRAFT).await;
         assert_eq!(status, StatusCode::CONFLICT, "{again}");
