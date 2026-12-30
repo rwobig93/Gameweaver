@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use super::openapi::{BadRequest, NotFound, Unauthorized};
+use super::servers::TextRuleView;
 use crate::app::AppState;
 use crate::catalog::profiles::ProfileLayers;
 use crate::catalog::systems::Systems;
@@ -161,6 +162,23 @@ struct PasswordOption {
     /// The official page about it, an `https` address.
     #[schema(required = true)]
     url: Option<String>,
+    /// The text the game takes; without one, whatever Gameweaver takes.
+    #[schema(required = true)]
+    rule: Option<TextRuleView>,
+}
+
+/// What the game says about the name of a server.
+#[derive(Debug, Serialize, ToSchema)]
+struct NameOption {
+    /// What to know about it.
+    #[schema(required = true)]
+    help: Option<String>,
+    /// The official page about it, an `https` address.
+    #[schema(required = true)]
+    url: Option<String>,
+    /// The text the game takes; without one, whatever Gameweaver takes.
+    #[schema(required = true)]
+    rule: Option<TextRuleView>,
 }
 
 /// A named value the game cannot start without, which the creator has to set. It is not secret.
@@ -218,6 +236,9 @@ struct CreateOptions {
     settings: Vec<SettingOption>,
     /// The passwords the game says something about, and its token when it takes one.
     passwords: Vec<PasswordOption>,
+    /// What the game says about the name of the server.
+    #[schema(required = true)]
+    name: Option<NameOption>,
     /// The named values the creator has to set; one that the shared profile sets is not here.
     variables: Vec<VariableOption>,
     /// The currency and the caller's balance; absent while the currency is off.
@@ -286,8 +307,19 @@ fn passwords_of(definition: &Definition) -> Vec<PasswordOption> {
             generated: spec.generate,
             help: spec.help,
             url: spec.url,
+            rule: spec.rule.map(TextRuleView::new),
         })
         .collect()
+}
+
+fn name_of(definition: &Definition) -> Option<NameOption> {
+    let mut told = told(definition).into_iter();
+    let (_, spec) = told.find(|(value, _)| *value == Placeholder::ServerName)?;
+    Some(NameOption {
+        help: spec.help,
+        url: spec.url,
+        rule: spec.rule.map(TextRuleView::new),
+    })
 }
 
 fn port_preview(found: &Preview) -> PortPreview {
@@ -475,6 +507,7 @@ async fn options(
         acceptances,
         settings,
         passwords,
+        name: definition.as_ref().and_then(name_of),
         variables: resolved.as_ref().map_or_default(VariableOption::all),
         currency: shown,
     }))

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { VARIABLE_RULE, VARIABLE_VALUE } from "@/features/profiles/definition";
-import type { PasswordName, PasswordOption, PortRole, SettingOption, VariableOption } from "./api";
+import { textRuleIssue } from "@/features/servers/textRule";
+import type { CreateOptions, PasswordName, PasswordOption, PortRole, SettingOption, VariableOption } from "./api";
 
 /** Limits the server enforces; the wizard mirrors them so errors show before the request. */
 export const NAME_MAX = 64;
@@ -74,6 +75,8 @@ export interface StepContext {
 	settings: readonly SettingOption[];
 	/** Passwords the game says something about, and its token when it takes one. */
 	passwords: readonly PasswordOption[];
+	/** What the game says about the name of a server. */
+	name: CreateOptions["name"];
 	/** Named values the game cannot start without. */
 	variables: readonly VariableOption[];
 	/** Roles the chosen host would allocate; manual ports are asked for these. */
@@ -139,11 +142,20 @@ export function stepSchema(step: StepId, context: StepContext): z.ZodType<Wizard
 					ctx.addIssue({ code: "custom", path: ["name"], message: `At most ${NAME_MAX} characters` });
 				} else if (CONTROL.test(name)) {
 					ctx.addIssue({ code: "custom", path: ["name"], message: "Must not contain control characters" });
+				} else {
+					const message = textRuleIssue(context.name?.rule, name);
+					if (message) {
+						ctx.addIssue({ code: "custom", path: ["name"], message });
+					}
 				}
 				for (const needed of context.passwords) {
 					const field = passwordKey(needed.kind);
 					if (needed.required && !needed.generated && !values[field]) {
 						ctx.addIssue({ code: "custom", path: [field], message: "The game does not start without it" });
+					}
+					const message = values[field] ? textRuleIssue(needed.rule, values[field]) : null;
+					if (message) {
+						ctx.addIssue({ code: "custom", path: [field], message });
 					}
 				}
 				for (const field of ["password", "adminPassword", "rconPassword", "gameToken"] as const) {

@@ -18,7 +18,10 @@ use crate::model::{
     StepDefinition, StepStop, StopMethod, StopPatch, StopSignal, StopSpec,
 };
 use crate::placeholders::{Escape, Placeholder, Segment, Template};
-use crate::values::{MAX_HELP_BYTES, ValueSpec, is_page_address};
+use crate::values::{
+    MAX_HELP_BYTES, MAX_RULE_CHARS, MAX_RULE_LENGTH, MIN_PASSWORD_LIMIT, TextRule, ValueSpec,
+    is_page_address,
+};
 use crate::variables::{MAX_CHOICES, MAX_VARIABLES, is_name, is_value};
 
 pub use crate::admin::AdminReason;
@@ -1328,12 +1331,24 @@ fn check_profile_folder(c: &mut Collector, def: &Definition) {
 fn check_values(c: &mut Collector, def: &Definition) {
     for (value, spec) in &def.values {
         let loc = format!("values.{value}");
-        if !value.is_user_value() {
+        if *value == Placeholder::ServerName {
+            if spec.required || spec.generate || spec.default.is_some() {
+                c.push(
+                    loc.as_str(),
+                    IssueCode::InvalidValue,
+                    "every server has a name, so only a label, help and a rule fit here",
+                );
+                continue;
+            }
+        } else if !value.is_user_value() {
             c.push(
                 loc.as_str(),
                 IssueCode::InvalidValue,
                 "not a value that a user sets for a server",
             );
+        }
+        if let Some(rule) = &spec.rule {
+            check_text_rule(c, &format!("{loc}.rule"), *value, rule);
         }
         if spec.generate && !value.is_password() {
             c.push(
@@ -1373,6 +1388,47 @@ fn check_values(c: &mut Collector, def: &Definition) {
         if *spec == ValueSpec::default() {
             c.push(loc, IssueCode::InvalidValue, "says nothing");
         }
+    }
+}
+
+fn check_text_rule(c: &mut Collector, loc: &str, value: Placeholder, rule: &TextRule) {
+    let mut bad = |message: String| c.push(loc, IssueCode::InvalidValue, message);
+    if value != Placeholder::ServerName && !value.is_password() {
+        bad("only the server name and passwords have a rule".to_owned());
+    }
+    if *rule == TextRule::default() {
+        bad("says nothing".to_owned());
+    }
+    let least = if value.is_password() {
+        MIN_PASSWORD_LIMIT
+    } else {
+        1
+    };
+    if rule
+        .max_length
+        .is_some_and(|max| !(least..=MAX_RULE_LENGTH).contains(&max))
+    {
+        bad(format!("max_length needs {least} to {MAX_RULE_LENGTH}"));
+    }
+    if rule.letters_digits_and.is_some() && rule.without.is_some() {
+        bad("`letters_digits_and` and `without` exclude each other".to_owned());
+    }
+    for list in [&rule.letters_digits_and, &rule.without]
+        .into_iter()
+        .flatten()
+    {
+        if list.chars().count() > MAX_RULE_CHARS
+            || list
+                .chars()
+                .any(|c| c.is_control() || c.is_ascii_alphanumeric())
+        {
+            bad(format!(
+                "a list has up to {MAX_RULE_CHARS} characters other than letters and digits"
+            ));
+        }
+    }
+    if rule.without.as_deref() == Some("") {
+        bad("`without` names no character".to_owned());
     }
 }
 

@@ -177,6 +177,27 @@ pub fn told(definition: &Definition) -> Vec<(Placeholder, ValueSpec)> {
         .collect()
 }
 
+/// Refuses `text` as `value` when the game of `definition` does not take it. The answer never
+/// holds the text.
+pub(super) fn check_text(
+    definition: &Definition,
+    value: Placeholder,
+    text: &str,
+) -> Result<(), ApiError> {
+    match definition.rule_of(value) {
+        Some(rule) if !rule.allows(text) => {
+            let field = match value {
+                Placeholder::ServerName => "name",
+                other => other.name(),
+            };
+            Err(ApiError::Validation(format!(
+                "{field}: the game takes {rule}"
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Whether the game does not start without the password `kind`.
 pub(super) fn needs(definition: &Definition, kind: PasswordKind) -> bool {
     definition

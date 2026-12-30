@@ -28,7 +28,7 @@ use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::profiles::{KIND_SERVER, KIND_SHARED, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::repo::secrets::SecretRow;
 use gw_db::{Db, DbError};
-use gw_gamedef::{Definition, Os, Placeholder, ProfileOverlay};
+use gw_gamedef::{Definition, Os, Placeholder, ProfileOverlay, TextRule};
 use gw_protocol::command::{CommandKind, ConfigFile, ConfigScope, DesiredServer};
 use gw_protocol::envelope::capability;
 use secrecy::{ExposeSecret, SecretString};
@@ -46,7 +46,7 @@ use super::host_profile::{StartWith, archive_folder_on, definition_hash, paths_o
 use super::install_plan;
 use super::license::License;
 use super::limits::{ServerLimits, host_memory_bytes};
-use super::required_values::{check_chosen, needs};
+use super::required_values::{check_chosen, check_text, needs};
 use crate::app::AppState;
 use crate::audit::{AuditActor, AuditEvent};
 use crate::auth::{AuthState, now, timestamp};
@@ -283,17 +283,22 @@ pub fn clean_name(raw: &str) -> Result<String, ApiError> {
     Ok(name.to_owned())
 }
 
-/// A random password of letters and digits, so it never starts with `-` or `@`.
-fn generate_password() -> Result<String, ApiError> {
+/// A random password of letters and digits, so it never starts with `-` or `@` and follows every
+/// rule of a game. It is shorter only when the game takes less.
+fn generate_password(rule: Option<&TextRule>) -> Result<String, ApiError> {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    let limit = rule.and_then(|rule| rule.max_length).map(usize::from);
+    let length = limit.map_or(GENERATED_PASSWORD_LEN, |max| {
+        max.min(GENERATED_PASSWORD_LEN)
+    });
     // Bytes at or above this bound are dropped so every character is equally likely.
     let bound = 256 - 256 % ALPHABET.len();
-    let mut out = String::with_capacity(GENERATED_PASSWORD_LEN);
+    let mut out = String::with_capacity(length);
     let mut buffer = [0_u8; 64];
-    while out.len() < GENERATED_PASSWORD_LEN {
+    while out.len() < length {
         getrandom::fill(&mut buffer).map_err(|e| ApiError::internal(anyhow::anyhow!("{e}")))?;
         for byte in buffer {
-            if usize::from(byte) < bound && out.len() < GENERATED_PASSWORD_LEN {
+            if usize::from(byte) < bound && out.len() < length {
                 out.push(char::from(ALPHABET[usize::from(byte) % ALPHABET.len()]));
             }
         }
@@ -725,8 +730,10 @@ impl ServerService {
         &self,
         server_id: &str,
         column: SecretColumn,
+        definition: Option<&Definition>,
     ) -> Result<SealedPassword, ApiError> {
-        let mut value = generate_password()?;
+        let value = PasswordKind::of_column(column).placeholder();
+        let mut value = generate_password(definition.and_then(|d| d.rule_of(value)))?;
         let sealed = self.seal(server_id, column, &value);
         value.zeroize();
         Ok(SealedPassword {
@@ -797,14 +804,9 @@ impl ServerService {
         let server_id = gw_db::new_id();
         let at = timestamp(now());
         let mut sealed = Vec::new();
-        let mut has_rcon = false;
         for (kind, value) in &passwords {
             check_secret(*kind, value.expose_secret())?;
-            has_rcon |= *kind == PasswordKind::RconPassword;
             sealed.push(self.seal(&server_id, kind.column(), value.expose_secret())?);
-        }
-        if !has_rcon {
-            sealed.push(self.seal_generated(&server_id, SecretColumn::RconPassword)?);
         }
         let chosen = ProfileOverlay {
             variables: request.variables.clone(),
@@ -882,15 +884,21 @@ impl ServerService {
             if row.game_token_secret_id.is_some() {
                 check_takes_token(&definition)?;
             }
-            for value in definition.generated_values() {
-                let mut kinds = PasswordKind::ALL.into_iter();
-                let Some(kind) = kinds.find(|kind| kind.placeholder() == value) else {
+            check_text(&definition, Placeholder::ServerName, &row.name)?;
+            for (kind, value) in &passwords {
+                check_text(&definition, kind.placeholder(), value.expose_secret())?;
+            }
+            for kind in PasswordKind::ALL {
+                let mut generated = definition.generated_values();
+                if kind != PasswordKind::RconPassword
+                    && !generated.any(|value| value == kind.placeholder())
+                {
                     continue;
-                };
+                }
                 if kind.current(&row).is_some() {
                     continue;
                 }
-                let made = self.seal_generated(&server_id, kind.column())?;
+                let made = self.seal_generated(&server_id, kind.column(), Some(&definition))?;
                 *kind.current_mut(&mut row) = Some(made.row.id.clone());
                 sealed.push(made);
             }
@@ -1666,6 +1674,13 @@ impl ServerService {
         let mut next = row.clone();
         if let Some(name) = &patch.name {
             next.name = clean_name(name)?;
+            // A name from before the game had a rule stays until somebody changes it.
+            if next.name != row.name
+                && let Ok(effective) = self.effective_config(row).await
+            {
+                let definition = effective.resolved.to_definition();
+                check_text(&definition, Placeholder::ServerName, &next.name)?;
+            }
         }
         // Sending the current profile again changes nothing.
         if let Some(shared) = &patch.shared_profile_id
@@ -1952,12 +1967,15 @@ impl ServerService {
         ip: IpAddr,
     ) -> Result<(), ApiError> {
         authz.authorize(Verb::ServerEdit, Some(&scope_of(row)))?;
+        let effective = self.effective_config(row).await;
+        let definition = effective.map(|effective| effective.resolved.to_definition());
         let (sealed, done) = match &change {
             PasswordChange::Set(value) => {
                 check_secret(kind, value.expose_secret())?;
                 if kind == PasswordKind::GameToken {
-                    let effective = self.effective_config(row).await?;
-                    check_takes_token(&effective.resolved.to_definition())?;
+                    check_takes_token(&definition?)?;
+                } else if let Ok(definition) = &definition {
+                    check_text(definition, kind.placeholder(), value.expose_secret())?;
                 }
                 let sealed = self.seal(&row.id, kind.column(), value.expose_secret())?;
                 (Some(sealed), "set")
@@ -1968,18 +1986,15 @@ impl ServerService {
                 ));
             }
             PasswordChange::Generate => (
-                Some(self.seal_generated(&row.id, kind.column())?),
+                Some(self.seal_generated(&row.id, kind.column(), definition.as_ref().ok())?),
                 "generated",
             ),
             PasswordChange::Clear => {
-                if kind.current(row).is_some() {
-                    let effective = self.effective_config(row).await;
-                    if effective.is_ok_and(|e| needs(&e.resolved.to_definition(), kind)) {
-                        return Err(ApiError::Validation(format!(
-                            "the game needs {} to start; it cannot be cleared",
-                            kind.as_str()
-                        )));
-                    }
+                if kind.current(row).is_some() && definition.is_ok_and(|d| needs(&d, kind)) {
+                    return Err(ApiError::Validation(format!(
+                        "the game needs {} to start; it cannot be cleared",
+                        kind.as_str()
+                    )));
                 }
                 (None, "cleared")
             }
@@ -2244,7 +2259,7 @@ mod tests {
     #[test]
     fn generated_passwords_are_safe_launch_arguments() {
         for _ in 0..50 {
-            let password = generate_password().unwrap_or_default();
+            let password = generate_password(None).unwrap_or_default();
             assert_eq!(password.len(), GENERATED_PASSWORD_LEN);
             assert!(password.chars().all(|c| c.is_ascii_alphanumeric()));
             assert!(check_password(&password).is_ok());

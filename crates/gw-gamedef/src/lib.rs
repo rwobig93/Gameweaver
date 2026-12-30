@@ -47,7 +47,7 @@ pub use validate::{
     Issue, IssueCode, PathError, Validated, ValidationErrors, profile_variables,
     validate_definition, validate_overlay, validate_relative_path,
 };
-pub use values::ValueSpec;
+pub use values::{TextRule, ValueSpec};
 
 /// JSON Schema of [`Definition`] for import validation and docs.
 pub fn definition_schema() -> serde_json::Value {

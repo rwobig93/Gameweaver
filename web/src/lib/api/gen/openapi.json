@@ -20648,7 +20648,7 @@
 			"CreateOptions": {
 				"type": "object",
 				"description": "What the wizard needs for one game and host.",
-				"required": ["hosts", "ports", "acceptances", "settings", "passwords", "variables", "currency"],
+				"required": ["hosts", "ports", "acceptances", "settings", "passwords", "name", "variables", "currency"],
 				"properties": {
 					"acceptances": {
 						"type": "array",
@@ -20674,6 +20674,17 @@
 							"$ref": "#/components/schemas/HostOption"
 						},
 						"description": "Every host the caller can see, with eligibility."
+					},
+					"name": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/NameOption",
+								"description": "What the game says about the name of the server."
+							},
+							{
+								"type": "null"
+							}
+						]
 					},
 					"passwords": {
 						"type": "array",
@@ -24330,6 +24341,32 @@
 					}
 				}
 			},
+			"NameOption": {
+				"type": "object",
+				"description": "What the game says about the name of a server.",
+				"required": ["help", "url", "rule"],
+				"properties": {
+					"help": {
+						"type": ["string", "null"],
+						"description": "What to know about it."
+					},
+					"rule": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/TextRuleView",
+								"description": "The text the game takes; without one, whatever Gameweaver takes."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"url": {
+						"type": ["string", "null"],
+						"description": "The official page about it, an `https` address."
+					}
+				}
+			},
 			"NewEnrollment": {
 				"type": "object",
 				"description": "Body of `POST /api/v1/hosts/enrollments`.",
@@ -24923,7 +24960,7 @@
 			"PasswordOption": {
 				"type": "object",
 				"description": "A password the game says something about, or its token.",
-				"required": ["kind", "label", "required", "generated", "help", "url"],
+				"required": ["kind", "label", "required", "generated", "help", "url", "rule"],
 				"properties": {
 					"generated": {
 						"type": "boolean",
@@ -24944,6 +24981,17 @@
 					"required": {
 						"type": "boolean",
 						"description": "The game cannot start without it."
+					},
+					"rule": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/TextRuleView",
+								"description": "The text the game takes; without one, whatever Gameweaver takes."
+							},
+							{
+								"type": "null"
+							}
+						]
 					},
 					"url": {
 						"type": ["string", "null"],
@@ -28194,6 +28242,31 @@
 					}
 				}
 			},
+			"TextRuleView": {
+				"type": "object",
+				"description": "The text a game takes as a name or password.",
+				"required": ["max_length", "letters_digits_and", "without", "text"],
+				"properties": {
+					"letters_digits_and": {
+						"type": ["string", "null"],
+						"description": "When set, only the letters A to Z, digits and these characters."
+					},
+					"max_length": {
+						"type": ["integer", "null"],
+						"format": "int32",
+						"description": "Most characters.",
+						"minimum": 0
+					},
+					"text": {
+						"type": "string",
+						"description": "The rule in words."
+					},
+					"without": {
+						"type": ["string", "null"],
+						"description": "Characters it does not take."
+					}
+				}
+			},
 			"TlsMode": {
 				"type": "string",
 				"description": "How the SMTP connection is secured.",
@@ -29072,7 +29145,7 @@
 			"ValueHelp": {
 				"type": "object",
 				"description": "What the game says about one value of a server.",
-				"required": ["name", "label", "required", "default", "help", "url"],
+				"required": ["name", "label", "required", "default", "help", "url", "rule"],
 				"properties": {
 					"default": {
 						"type": ["integer", "null"],
@@ -29090,11 +29163,22 @@
 					},
 					"name": {
 						"type": "string",
-						"description": "`password`, `admin_password`, `rcon_password`, `game_token`, `max_players`,\n`memory_min_mb` or `memory_max_mb`."
+						"description": "`server_name`, `password`, `admin_password`, `rcon_password`, `game_token`,\n`max_players`, `memory_min_mb` or `memory_max_mb`."
 					},
 					"required": {
 						"type": "boolean",
 						"description": "The game does not start without it."
+					},
+					"rule": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/TextRuleView",
+								"description": "The text the game takes; without one, whatever Gameweaver takes."
+							},
+							{
+								"type": "null"
+							}
+						]
 					},
 					"url": {
 						"type": ["string", "null"],

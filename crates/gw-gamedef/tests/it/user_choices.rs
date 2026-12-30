@@ -268,7 +268,7 @@ fn an_option_is_left_out_while_its_optional_value_is_empty() {
             .collect::<Vec<_>>()
     };
     let join = ("join".to_owned(), "{{gw.password}}".to_owned(), true);
-    assert_eq!(options(json!({}), json!({})), [join.clone()]);
+    assert_eq!(options(json!({}), json!({})), std::slice::from_ref(&join));
     let chosen = ("workshop".to_owned(), "123".to_owned(), false);
     assert_eq!(
         options(json!({ "collection": "123" }), json!({})),
@@ -306,6 +306,79 @@ fn an_option_is_left_out_while_its_optional_value_is_empty() {
     // A value with a default is never empty, so there is nothing to leave out.
     let fixed = base(|d| d["variables"]["collection"] = json!({ "default": "1" }));
     assert!(validate_definition(&fixed).is_err());
+}
+
+#[test]
+fn a_text_rule_says_what_the_game_takes_and_never_stops_a_start() {
+    let ruled = |value: &str, rule: Value| {
+        let mut values = serde_json::Map::new();
+        values.insert(value.to_owned(), json!({ "rule": rule }));
+        let values = Value::Object(values);
+        definition(move |d| {
+            d["values"] = values;
+            d["launch"][0]["args"] = json!(["-n={{gw.server_name}}", "-p={{gw.password}}"]);
+        })
+    };
+    let name = ruled(
+        "server_name",
+        json!({ "max_length": 5, "letters_digits_and": " _" }),
+    );
+    assert!(
+        validate_definition(&name).is_ok(),
+        "{:?}",
+        validate_definition(&name)
+    );
+    let rule = name.rule_of(Placeholder::ServerName).unwrap();
+    for (text, taken) in [
+        ("a_ 1", true),
+        ("abcde", true),
+        ("abcdef", false),
+        ("a-b", false),
+        ("ä", false),
+    ] {
+        assert_eq!(rule.allows(text), taken, "{text}");
+    }
+    assert_eq!(
+        rule.to_string(),
+        "at most 5 characters, only letters A to Z, digits and space _"
+    );
+    let password = ruled("password", json!({ "without": "-+;" }));
+    let rule = password.rule_of(Placeholder::Password).unwrap();
+    assert!(rule.allows("ä b") && !rule.allows("a;b"));
+    assert_eq!(rule.to_string(), "none of - + ;");
+    // A game whose templates do not use the value has nothing to say about it.
+    let unused = definition(|d| {
+        d["values"] = json!({ "admin_password": { "rule": { "max_length": 9 } } });
+    });
+    assert_eq!(unused.rule_of(Placeholder::AdminPassword), None);
+    // The host starts the game with a name from before the rule.
+    let values = PlaceholderValues::default()
+        .with_server_name("longer; than")
+        .with_password("x");
+    assert!(build_launch(&name, Os::Linux, &values).is_ok());
+
+    for (value, rule) in [
+        ("game_token", json!({ "max_length": 9 })),
+        ("max_players", json!({ "max_length": 9 })),
+        ("server_name", json!({})),
+        ("server_name", json!({ "max_length": 0 })),
+        ("server_name", json!({ "max_length": 129 })),
+        ("password", json!({ "max_length": 7 })),
+        ("password", json!({ "without": "a" })),
+        ("password", json!({ "without": "" })),
+        (
+            "password",
+            json!({ "without": ";", "letters_digits_and": "_" }),
+        ),
+        ("password", json!({ "without": ";".repeat(33) })),
+    ] {
+        assert!(
+            validate_definition(&ruled(value, rule.clone())).is_err(),
+            "{value} {rule}"
+        );
+    }
+    let named = definition(|d| d["values"] = json!({ "server_name": { "required": true } }));
+    assert!(validate_definition(&named).is_err());
 }
 
 #[test]

@@ -149,6 +149,7 @@ A template with an unset password renders with empty text. For some games that i
 | `help` | What the value is for and where to get it, up to 500 bytes on one line. Shown next to the field |
 | `url` | The official page about it: `https`, a host name, no user name and no port |
 
+- `rule` is for a game that takes less text than Gameweaver does as `server_name` or as one of the three passwords, see [Text the game takes](#text-the-game-takes)
 - A value counts only while a template of the effective definition uses it. A profile that replaces the item or argument lifts the requirement. A catalog entry with a value nothing uses is refused
 - A generated password has 24 letters and digits from the random source of the operating system and is sealed like every other one (`servers/required_values.rs`). `game_servers.*_password_generated` remembers which ones were made up. Only those can be shown again, see [Generated passwords](api.md#generated-passwords)
 - Generating happens at the creation only. When a new version of the definition needs a password that an existing server lacks, the server keeps running and nothing is made up: a password nobody knows about would lock out its players or hide who is admin. Start and restart are refused with 409 `value_required` until somebody sets a value or asks for a generated one. An update of a server that should run is refused as well, before it is stopped, because it ends with a start
@@ -156,6 +157,22 @@ A template with an unset password renders with empty text. For some games that i
 - Without a default, a limit in an argument or file must be set when a server is created. With one it may stay empty. The server fills it in for files and Woven for arguments, both from the definition. When the user sets only one of the two memory limits, the default of the other gives way to it, so the minimum never ends up above the maximum
 - Woven checks again: `build_launch` fails with `LaunchError::ValueRequired`. It knows the values of config items too, because it gets every value with the start
 - The required values and the defaults count for `definition_hash`, labels, help texts and addresses do not. A Woven before 0.3.0 refuses the definition, so an entry with them needs Woven 0.3.0
+
+### Text the game takes
+
+```json
+"values": {
+  "server_name": { "rule": { "max_length": 30, "letters_digits_and": " _" } },
+  "password": { "rule": { "without": "-+;" } }
+}
+```
+
+- `max_length` is the most characters, up to 128, and at least 8 for a password
+- `letters_digits_and` allows only the letters A to Z, digits and the characters it lists; `""` allows none besides. `without` allows everything but the characters it lists. An entry has one of the two, with up to 32 characters other than letters and digits
+- The forms show the rule and check it while the user types. The server checks it when a server is created, renamed or gets a password, and answers 400 with the rule, never with the text
+- Nothing checks it before a start. A name or password from before the rule stays as it is until somebody changes it, so an update of an entry stops no server
+- A password that Gameweaver makes up has only letters and digits, and is shorter than 24 characters when `max_length` is
+- Under `server_name` only `rule`, `label`, `help` and `url` are allowed. A rule does not count for `definition_hash`
 
 ### License
 

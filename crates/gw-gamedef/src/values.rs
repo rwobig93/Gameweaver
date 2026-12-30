@@ -5,6 +5,8 @@
 //! admin or the first start waits for input. [`ValueSpec`] says which values a server has to
 //! have before the game may start. Only the game default can say so.
 
+use std::fmt;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +35,72 @@ pub struct ValueSpec {
     /// The official page about the value (`https` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The text the game takes: for `server_name` and passwords only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<TextRule>,
+}
+
+/// The text a game takes as the name of a server or as a password, when it takes less than
+/// Gameweaver does. It is checked when somebody enters the text, never before a start.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextRule {
+    /// Most characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<u16>,
+    /// Only the letters A to Z, digits and these characters. Not together with `without`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letters_digits_and: Option<String>,
+    /// Any character except these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub without: Option<String>,
+}
+
+/// Longest text a rule can allow, in characters.
+pub const MAX_RULE_LENGTH: u16 = 128;
+/// Shortest limit a rule can set for a password, which Gameweaver may have to make up.
+pub const MIN_PASSWORD_LIMIT: u16 = 8;
+/// Most characters a rule can list.
+pub const MAX_RULE_CHARS: usize = 32;
+
+impl TextRule {
+    /// Whether the game takes `text`.
+    pub fn allows(&self, text: &str) -> bool {
+        self.max_length
+            .is_none_or(|max| text.chars().count() <= usize::from(max))
+            && text.chars().all(|c| {
+                let listed = |list: &String| list.contains(c);
+                let only = self.letters_digits_and.as_ref();
+                only.is_none_or(|list| c.is_ascii_alphanumeric() || listed(list))
+                    && !self.without.as_ref().is_some_and(listed)
+            })
+    }
+}
+
+impl fmt::Display for TextRule {
+    /// The rule in words, such as `at most 30 characters, only letters A to Z and digits`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let list = |chars: &str| {
+            let named = chars.chars().map(|c| match c {
+                ' ' => "space".to_owned(),
+                other => other.to_string(),
+            });
+            named.collect::<Vec<_>>().join(" ")
+        };
+        let mut parts = Vec::new();
+        if let Some(max) = self.max_length {
+            parts.push(format!("at most {max} characters"));
+        }
+        match self.letters_digits_and.as_deref() {
+            Some("") => parts.push("only letters A to Z and digits".to_owned()),
+            Some(more) => parts.push(format!("only letters A to Z, digits and {}", list(more))),
+            None => {}
+        }
+        if let Some(without) = &self.without {
+            parts.push(format!("none of {}", list(without)));
+        }
+        f.write_str(&parts.join(", "))
+    }
 }
 
 /// Longest help text of a value, in bytes.
@@ -132,6 +200,12 @@ impl Definition {
     pub fn uses(&self, value: Placeholder) -> bool {
         self.templates()
             .any(|(t, _)| t.placeholders().any(|used| used == value))
+    }
+
+    /// The text the game takes as `value`, when a template uses it and the definition says so.
+    pub fn rule_of(&self, value: Placeholder) -> Option<&TextRule> {
+        let rule = self.values.get(&value)?.rule.as_ref();
+        rule.filter(|_| self.uses(value))
     }
 
     /// The limit the game gets while the user sets none.

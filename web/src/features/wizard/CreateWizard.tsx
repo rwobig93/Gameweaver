@@ -95,6 +95,7 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 		() => ({
 			settings: options.data?.settings ?? [],
 			passwords: options.data?.passwords ?? [],
+			name: options.data?.name ?? null,
 			variables: options.data?.variables ?? [],
 			portRoles: options.data?.ports?.ports.map((port) => port.role) ?? [],
 			eulaRequired: options.data?.acceptances.some((a) => a.kind === "eula" && a.required) ?? false,

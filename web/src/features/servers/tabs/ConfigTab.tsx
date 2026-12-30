@@ -14,6 +14,7 @@ import { rowsOfEffective } from "../configRows";
 import { useFailureToast } from "../notify";
 import { type ServerAccess, VERBS } from "../permissions";
 import classes from "../Servers.module.css";
+import { textRuleIssue } from "../textRule";
 import type { ServerDraft } from "../useServerDraft";
 import { ValueNote } from "../ValueNote";
 
@@ -56,6 +57,7 @@ function PasswordRow({ server, kind, label, isSet, access }: { server: Server; k
 	const needed = server.missing_values.includes(kind);
 	const token = kind === "game_token";
 	const note = server.value_help.find((value) => value.name === kind);
+	const issue = textRuleIssue(note?.rule, value);
 	const changed = (title: string) => {
 		setValue("");
 		setShown(null);
@@ -84,11 +86,18 @@ function PasswordRow({ server, kind, label, isSet, access }: { server: Server; k
 	});
 	return (
 		<Stack gap="sm">
-			<SecretField label={label} hint={hintOf(isSet, generated, needed, token)} value={value} onValueChange={setValue} />
+			<SecretField
+				label={label}
+				hint={hintOf(isSet, generated, needed, token)}
+				value={value}
+				onValueChange={setValue}
+				error={issue ?? undefined}
+				rule={note?.rule}
+			/>
 			{note ? <ValueNote help={note.help} url={note.url} /> : null}
 			{shown !== null && generated ? <CodeBlock code={shown} label={`Generated ${name}`} /> : null}
 			<Stack direction="row" gap="sm">
-				<Button intent="neutral" pending={save.isPending} disabled={value === ""} onClick={() => save.mutate(value)}>
+				<Button intent="neutral" pending={save.isPending} disabled={value === "" || issue !== null} onClick={() => save.mutate(value)}>
 					Save {name}
 				</Button>
 				{needed && !token ? (
@@ -130,6 +139,9 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 	const rows = useMemo(() => (config.data ? rowsOfEffective(config.data.resolved, overlay ?? DefinitionEdit.emptyOverlay()) : []), [config.data, overlay]);
 	const readOnly = !draft.editing;
 	const { fields, invalid } = draft;
+	const nameRule = server.value_help.find((value) => value.name === "server_name")?.rule;
+	// A name from before the game had a rule stays until somebody changes it
+	const nameIssue = fields.name.trim() === server.name ? undefined : (textRuleIssue(nameRule, fields.name.trim()) ?? undefined);
 	const editableConfig = draft.editing && overlay !== null;
 
 	return (
@@ -140,7 +152,7 @@ export function ConfigTab({ server, draft, access }: ConfigTabProps) {
 						label="Name"
 						value={fields.name}
 						readOnly={readOnly}
-						error={invalid.has("name") ? "A name is required" : undefined}
+						error={invalid.has("name") ? "A name is required" : nameIssue}
 						maxLength={100}
 						onChange={(event) => draft.setField("name", event.target.value)}
 					/>

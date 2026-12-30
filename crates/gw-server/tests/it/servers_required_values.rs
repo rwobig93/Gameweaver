@@ -235,7 +235,7 @@ async fn a_password_that_is_not_generated_can_be_set_after_the_creation() {
             options["passwords"],
             json!([{
                 "kind": "admin_password", "required": true, "generated": false,
-                "label": null, "help": null, "url": null,
+                "label": null, "help": null, "url": null, "rule": null,
             }])
         );
 
@@ -483,6 +483,83 @@ async fn a_required_named_value_is_asked_at_the_creation_and_before_a_start() {
         let body = json!({ "expected_version": server["version"], "name": "Renamed" });
         let (status, saved) = send(&world, Who::Owner, Method::PATCH, &path, Some(body)).await;
         assert_eq!(status, StatusCode::OK, "{saved}");
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_and_password_follow_the_rule_of_the_game_when_they_are_entered() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let old = create(&world, "Old; name", None).await;
+        let mut definition = default_definition();
+        definition["launch"][0]["args"] = json!([
+            "-n={{gw.server_name}}",
+            "-p={{gw.password}}",
+            "-r={{gw.rcon_password}}"
+        ]);
+        definition["values"] = json!({
+            "server_name": { "rule": { "max_length": 9, "letters_digits_and": " " } },
+            "password": { "rule": { "without": "-+;" } },
+            "rcon_password": { "rule": { "max_length": 12 } },
+        });
+        set_definition(&world, &definition).await;
+
+        let options = format!("{SERVERS}/create-options?game_id={GAME}");
+        let (_, options) = send(&world, Who::Owner, Method::GET, &options, None).await;
+        assert_eq!(options["name"]["rule"]["max_length"], 9, "{options}");
+        assert_eq!(options["passwords"][0]["rule"]["without"], "-+;");
+        let typed = uuid::Uuid::new_v4().simple().to_string();
+        let new = async |name: &str, password: String| {
+            let body = json!({
+                "name": name, "host_id": world.entities.host_own, "game_id": GAME,
+                "password": password,
+            });
+            send(&world, Who::Owner, Method::POST, SERVERS, Some(body)).await
+        };
+        for (name, password, field) in [
+            ("New; one", typed.clone(), "name: "),
+            ("Much too long", typed.clone(), "name: "),
+            ("New one", format!("{typed};"), "password: "),
+        ] {
+            let (status, refused) = new(name, password).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+            let text = refused.to_string();
+            assert!(
+                text.contains(field) && text.contains("the game takes"),
+                "{text}"
+            );
+            assert!(!text.contains(&typed), "{text}");
+        }
+        let (status, made) = new("New one", typed.clone()).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{made}");
+        // What Gameweaver makes up fits the game.
+        let id = made["server"]["id"].as_str().unwrap();
+        let (_, shown) = reveal(&world, Who::Owner, id, "rcon_password").await;
+        assert_eq!(shown["value"].as_str().unwrap().len(), 12);
+
+        // A name from before the rule stops nothing until somebody changes it.
+        let id = old["id"].as_str().unwrap();
+        let path = format!("{SERVERS}/{id}");
+        assert_eq!(act(&world, id, "start").await.0, StatusCode::ACCEPTED);
+        let rename = async |name: &str| {
+            let (_, server) = send(&world, Who::Owner, Method::GET, &path, None).await;
+            let body =
+                json!({ "expected_version": server["version"], "name": name, "is_private": true });
+            send(&world, Who::Owner, Method::PATCH, &path, Some(body))
+                .await
+                .0
+        };
+        assert_eq!(rename("Old; name").await, StatusCode::OK);
+        assert_eq!(rename("Old; other").await, StatusCode::BAD_REQUEST);
+        assert_eq!(rename("Old name").await, StatusCode::OK);
+        let bad = json!({ "value": format!("{typed}+") });
+        let (status, refused) = change(&world, id, "password", bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert!(!refused.to_string().contains(&typed));
+        let good = json!({ "value": typed });
+        assert!(change(&world, id, "password", good).await.0.is_success());
         world.app.state.shutdown.cancel();
     })
     .await;

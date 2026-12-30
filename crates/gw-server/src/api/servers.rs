@@ -20,7 +20,7 @@ use axum::response::{IntoResponse, Response};
 use gw_db::repo::game_servers::{
     GameServerQuery, GameServerRepo, GameServerRow, GameServerSort, SqlGameServerRepo,
 };
-use gw_gamedef::{Placeholder, ValueSpec};
+use gw_gamedef::{Placeholder, TextRule, ValueSpec};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -289,11 +289,38 @@ pub struct VariableView {
     label: String,
 }
 
+/// The text a game takes as a name or password.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TextRuleView {
+    /// Most characters.
+    #[schema(required = true)]
+    max_length: Option<u16>,
+    /// When set, only the letters A to Z, digits and these characters.
+    #[schema(required = true)]
+    letters_digits_and: Option<String>,
+    /// Characters it does not take.
+    #[schema(required = true)]
+    without: Option<String>,
+    /// The rule in words.
+    text: String,
+}
+
+impl TextRuleView {
+    pub(super) fn new(rule: TextRule) -> Self {
+        Self {
+            text: rule.to_string(),
+            max_length: rule.max_length,
+            letters_digits_and: rule.letters_digits_and,
+            without: rule.without,
+        }
+    }
+}
+
 /// What the game says about one value of a server.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ValueHelp {
-    /// `password`, `admin_password`, `rcon_password`, `game_token`, `max_players`,
-    /// `memory_min_mb` or `memory_max_mb`.
+    /// `server_name`, `password`, `admin_password`, `rcon_password`, `game_token`,
+    /// `max_players`, `memory_min_mb` or `memory_max_mb`.
     name: &'static str,
     /// What the company behind the game calls it.
     #[schema(required = true)]
@@ -309,6 +336,9 @@ pub struct ValueHelp {
     /// The official page about it, an `https` address.
     #[schema(required = true)]
     url: Option<String>,
+    /// The text the game takes; without one, whatever Gameweaver takes.
+    #[schema(required = true)]
+    rule: Option<TextRuleView>,
 }
 
 impl ValueHelp {
@@ -320,6 +350,7 @@ impl ValueHelp {
             default: spec.default,
             help: spec.help,
             url: spec.url,
+            rule: spec.rule.map(TextRuleView::new),
         }
     }
 }

@@ -4749,6 +4749,7 @@ export interface components {
 			currency: components["schemas"]["CurrencyOption"] | null;
 			/** @description Every host the caller can see, with eligibility. */
 			hosts: components["schemas"]["HostOption"][];
+			name: components["schemas"]["NameOption"] | null;
 			/** @description The passwords the game says something about, and its token when it takes one. */
 			passwords: components["schemas"]["PasswordOption"][];
 			ports: components["schemas"]["PortPreview"] | null;
@@ -6623,6 +6624,14 @@ export interface components {
 			/** @description A newer version than the installed one is known. */
 			update_available: boolean;
 		};
+		/** @description What the game says about the name of a server. */
+		NameOption: {
+			/** @description What to know about it. */
+			help: string | null;
+			rule: components["schemas"]["TextRuleView"] | null;
+			/** @description The official page about it, an `https` address. */
+			url: string | null;
+		};
 		/** @description Body of `POST /api/v1/hosts/enrollments`. */
 		NewEnrollment: {
 			/** @description Up to 64 characters; becomes the host's name. The host's own name is used when empty. */
@@ -6912,6 +6921,7 @@ export interface components {
 			label: string | null;
 			/** @description The game cannot start without it. */
 			required: boolean;
+			rule: components["schemas"]["TextRuleView"] | null;
 			/** @description The official page about it, an `https` address. */
 			url: string | null;
 		};
@@ -8626,6 +8636,20 @@ export interface components {
 			/** @description The status after the test. */
 			status: components["schemas"]["SmtpStatus"];
 		};
+		/** @description The text a game takes as a name or password. */
+		TextRuleView: {
+			/** @description When set, only the letters A to Z, digits and these characters. */
+			letters_digits_and: string | null;
+			/**
+			 * Format: int32
+			 * @description Most characters.
+			 */
+			max_length: number | null;
+			/** @description The rule in words. */
+			text: string;
+			/** @description Characters it does not take. */
+			without: string | null;
+		};
 		/**
 		 * @description How the SMTP connection is secured.
 		 * @enum {string}
@@ -9034,12 +9058,13 @@ export interface components {
 			/** @description What the company behind the game calls it. */
 			label: string | null;
 			/**
-			 * @description `password`, `admin_password`, `rcon_password`, `game_token`, `max_players`,
-			 *     `memory_min_mb` or `memory_max_mb`.
+			 * @description `server_name`, `password`, `admin_password`, `rcon_password`, `game_token`,
+			 *     `max_players`, `memory_min_mb` or `memory_max_mb`.
 			 */
 			name: string;
 			/** @description The game does not start without it. */
 			required: boolean;
+			rule: components["schemas"]["TextRuleView"] | null;
 			/** @description The official page about it, an `https` address. */
 			url: string | null;
 		};

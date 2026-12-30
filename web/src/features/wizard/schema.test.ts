@@ -15,7 +15,16 @@ const MAX_PLAYERS: SettingOption = {
 };
 
 function context(overrides: Partial<StepContext> = {}): StepContext {
-	return { settings: [], passwords: [], variables: [], portRoles: ["game", "query"], eulaRequired: false, eligibleHosts: new Set(["h1"]), ...overrides };
+	return {
+		settings: [],
+		passwords: [],
+		name: null,
+		variables: [],
+		portRoles: ["game", "query"],
+		eulaRequired: false,
+		eligibleHosts: new Set(["h1"]),
+		...overrides,
+	};
 }
 
 function values(overrides: Partial<WizardValues> = {}): WizardValues {
@@ -55,10 +64,21 @@ describe("validateStep", () => {
 
 	it("asks for a password the game needs unless the server makes one up", () => {
 		const needs = (generated: boolean) =>
-			context({ passwords: [{ kind: "admin_password", label: null, required: true, generated, help: null, url: null }] });
+			context({ passwords: [{ kind: "admin_password", label: null, rule: null, required: true, generated, help: null, url: null }] });
 		expect(validateStep("access", values({ name: "Fine" }), needs(false))).toEqual({ adminPassword: "The game does not start without it" });
 		expect(validateStep("access", values({ name: "Fine", adminPassword: "ok-pass" }), needs(false))).toEqual({});
 		expect(validateStep("access", values({ name: "Fine" }), needs(true))).toEqual({});
+	});
+
+	it("follows the rules of the game for the name and passwords", () => {
+		const rule = { max_length: 9, letters_digits_and: "", without: null, text: "the rule" };
+		const option = { kind: "password", label: null, required: false, generated: false, help: null, url: null, rule } as const;
+		const strict = context({ name: { help: null, url: null, rule }, passwords: [option] });
+		expect(validateStep("access", values({ name: "Fine one", password: "a-b" }), strict)).toEqual({
+			name: "The game takes the rule",
+			password: "The game takes the rule",
+		});
+		expect(validateStep("access", values({ name: "Fine1" }), strict)).toEqual({});
 	});
 
 	it("asks for the named values the game needs", () => {

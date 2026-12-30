@@ -69,6 +69,8 @@ Each game setting shows where its value comes from: **Default**, **Shared** or *
 
 ![Config tab with the game's settings](../images/screenshots/user-server-config.png)
 
+Some games take only certain characters or a shorter text as server name or password. The field says so and shows an error while you type. A name from before such a rule stays until you change it
+
 Player and memory limits exist only for games that use them. A memory limit above the host's memory is refused
 
 ## Change a password

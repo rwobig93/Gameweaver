@@ -339,7 +339,7 @@ describe("ServerDetailPage", () => {
 	});
 
 	it("says which limits the game uses while they are empty", async () => {
-		const fallback = (name: string, value: number) => ({ name, label: null, required: false, default: value, help: "", url: "" });
+		const fallback = (name: string, value: number) => ({ name, label: null, rule: null, required: false, default: value, help: "", url: "" });
 		stub(server({ value_help: [fallback("max_players", 8), fallback("memory_min_mb", 1024), fallback("memory_max_mb", 4096)] }));
 		await renderWithApp(page("config"));
 		expect(await screen.findByLabelText("Player limit")).toHaveAccessibleDescription("Empty for 8");
@@ -378,7 +378,15 @@ describe("ServerDetailPage", () => {
 				missing_values: ["game_token"],
 				missing_variables: [{ name: "address", label: "Host address" }],
 				value_help: [
-					{ name: "game_token", label: "Player ID", required: true, default: null, help: "Create one per server", url: "https://example.com/tokens" },
+					{
+						name: "game_token",
+						label: "Player ID",
+						rule: null,
+						required: true,
+						default: null,
+						help: "Create one per server",
+						url: "https://example.com/tokens",
+					},
 				],
 			}),
 		);
@@ -388,6 +396,30 @@ describe("ServerDetailPage", () => {
 		expect(screen.getByText(/Create one per server/)).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: /example.com/ })).toHaveAttribute("href", "https://example.com/tokens");
 		expect(screen.queryByRole("button", { name: "Generate and save" })).not.toBeInTheDocument();
+	});
+
+	it("checks a new name and password against the rule of the game while they are typed", async () => {
+		const user = userEvent.setup();
+		const about = { label: null, required: false, default: null, help: null, url: null };
+		const rule = { max_length: null, letters_digits_and: null, without: ";", text: "none of ;" };
+		const old = "Old; name";
+		stub(
+			server({
+				name: old,
+				value_help: [
+					{ ...about, name: "server_name", rule },
+					{ ...about, name: "password", rule },
+				],
+			}),
+		);
+		await renderWithApp(page("config"));
+		await user.click(await screen.findByRole("button", { name: "Edit" }));
+		const name = screen.getByLabelText("Name");
+		expect(name).toBeValid();
+		await user.type(name, "r");
+		expect(name).toHaveAccessibleDescription("The game takes none of ;");
+		await user.type(screen.getByLabelText("Join password"), "a;b");
+		expect(screen.getByRole("button", { name: "Save join password" })).toBeDisabled();
 	});
 
 	it("says which value the game needs and generates a password only when asked", async () => {

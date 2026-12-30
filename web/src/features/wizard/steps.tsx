@@ -5,6 +5,7 @@ import { Stack } from "@/components/layout";
 import { SystemList } from "@/components/status";
 import { Button, Checkbox, GameArt, IconButton, RadioGroup, Select, Switch, Text, TextField } from "@/components/ui";
 import { UNTESTED_EXPLANATION, UntestedBadge, useUntestedEntries } from "@/features/games/Untested";
+import { type TextRule, textRuleIssue } from "@/features/servers/textRule";
 import { ValueNote } from "@/features/servers/ValueNote";
 import type { CreateOptions, GameView, PasswordName, PortRole, ProfileSummary } from "./api";
 import { HostPicker } from "./HostPicker";
@@ -181,9 +182,17 @@ export function SettingsStep({ values, errors, change, blur, options, profiles }
 
 const RANDOM_WORDS = ["Amber", "Basalt", "Cedar", "Delta", "Ember", "Flint", "Granite", "Harbor", "Iron", "Juniper"];
 
-function randomName(): string {
+function randomName(rule: TextRule | null | undefined): string {
 	const bytes = crypto.getRandomValues(new Uint8Array(2));
-	return `${RANDOM_WORDS[(bytes[0] ?? 0) % RANDOM_WORDS.length]}-${String(bytes[1] ?? 0).padStart(3, "0")}`;
+	const word = RANDOM_WORDS[(bytes[0] ?? 0) % RANDOM_WORDS.length];
+	const number = String(bytes[1] ?? 0).padStart(3, "0");
+	const name = `${word}-${number}`;
+	return textRuleIssue(rule, name) ? `${word}${number}`.slice(0, rule?.max_length ?? undefined) : name;
+}
+
+/** The rule of the game in words, before anything breaks it. */
+function ruleHint(rule: TextRule | null | undefined): string | undefined {
+	return rule ? `The game takes ${rule.text}` : undefined;
 }
 
 export interface AccessStepProps extends StepProps {
@@ -195,7 +204,9 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 	const preview = options?.ports ?? null;
 	const roles = preview?.ports.map((port) => port.role) ?? [];
 	const passwordOption = (kind: PasswordName) => options?.passwords.find((password) => password.kind === kind);
-	const passwordHint = (kind: PasswordName, otherwise: string) => {
+	const passwordHint = (kind: PasswordName, otherwise: string) =>
+		[emptyHint(kind, otherwise), ruleHint(passwordOption(kind)?.rule)].filter(Boolean).join(". ");
+	const emptyHint = (kind: PasswordName, otherwise: string) => {
 		const option = passwordOption(kind);
 		if (option?.generated) {
 			return "Leave empty to have one generated. The server page shows it";
@@ -217,20 +228,23 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 				maxLength={128}
 				autoComplete="off"
 				error={errors.name}
+				hint={ruleHint(options?.name?.rule)}
 				onChange={(event) => change({ name: event.target.value })}
 				onBlur={() => blur("name")}
 				adornment={
-					<IconButton label="Generate a server name" intent="neutral" onClick={() => change({ name: randomName() })}>
+					<IconButton label="Generate a server name" intent="neutral" onClick={() => change({ name: randomName(options?.name?.rule) })}>
 						<MdAutorenew />
 					</IconButton>
 				}
 			/>
+			{options?.name ? <ValueNote help={options.name.help} url={options.name.url} /> : null}
 			<SecretField
 				label={labelOf("password", "Join password")}
 				value={values.password}
 				onValueChange={(password) => change({ password })}
 				onBlur={() => blur("password")}
 				error={errors.password}
+				rule={passwordOption("password")?.rule}
 				hint={passwordHint("password", "Leave empty for none")}
 			/>
 			{passwordNote("password")}
@@ -240,6 +254,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 				onValueChange={(adminPassword) => change({ adminPassword })}
 				onBlur={() => blur("adminPassword")}
 				error={errors.adminPassword}
+				rule={passwordOption("admin_password")?.rule}
 				hint={passwordHint("admin_password", "Leave empty for none")}
 			/>
 			{passwordNote("admin_password")}
@@ -249,6 +264,7 @@ export function AccessStep({ values, errors, change, blur, options, optionsLoadi
 				onValueChange={(rconPassword) => change({ rconPassword })}
 				onBlur={() => blur("rconPassword")}
 				error={errors.rconPassword}
+				rule={passwordOption("rcon_password")?.rule}
 				hint={passwordHint("rcon_password", "Leave empty to have one generated")}
 			/>
 			{passwordNote("rcon_password")}
