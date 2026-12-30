@@ -411,8 +411,17 @@ impl Applier {
                                 .get(&game.id)
                                 .is_none_or(|r| r.applied_digest != entry.digest()) =>
                         {
-                            self.step(game, entry, Cause::Update, None, &mut applied)
-                                .await
+                            // The license counts from now on, also while the update waits. One
+                            // that the entry drops goes with the update.
+                            let url = entry.eula().map(|eula| eula.url.clone());
+                            let mut recorded = Ok(());
+                            if url.is_some() && licenses.get(&game.id) != url.as_ref() {
+                                recorded = self.set_license(&game.id, url).await;
+                            }
+                            let stepped = self
+                                .step(game, entry, Cause::Update, None, &mut applied)
+                                .await;
+                            recorded.and(stepped)
                         }
                         Some(entry) => {
                             let url = entry.eula().map(|eula| eula.url.clone());
@@ -462,7 +471,8 @@ impl Applier {
         Ok(applied)
     }
 
-    /// Records the license of an entry that a game got before licenses were recorded.
+    /// Records the license of an entry whose definition the game already has, or does not get
+    /// yet.
     async fn set_license(&self, game: &str, url: Option<String>) -> anyhow::Result<()> {
         let (licenses, game) = (SqlGameLicenseRepo::new(self.db.clone()), game.to_owned());
         self.db

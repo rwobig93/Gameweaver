@@ -332,13 +332,21 @@ async fn an_update_that_would_break_a_server_waits_and_is_told_once() {
         let breaks = insert_server(&db, &host, &eula_text(), None).await;
         insert_server(&db, &host, &plain(), None).await;
         let before = default_of(&db).await;
-        source.publish("github", &changed(2, eula_as_ini));
+        source.publish(
+            "github",
+            &changed(2, |entry| {
+                eula_as_ini(entry);
+                entry["eula"]["url"] = json!("https://example.com/new-license");
+            }),
+        );
         for _ in 0..3 {
             let report = source.run().await;
             assert_eq!((report.applied.updated, report.applied.held.len()), (0, 1));
             assert_eq!(report.applied.held[0].reason, HeldReason::NewIssues);
         }
         assert_eq!(default_of(&db).await, before, "the old entry stays whole");
+        let license = SqlGameLicenseRepo::new(db.clone()).url(GAME).await.unwrap();
+        assert_eq!(license.as_deref(), Some("https://example.com/new-license"));
         assert_eq!(effective(world, &breaks).await["issues"], json!([]));
         assert_eq!(
             source.notices().await,
