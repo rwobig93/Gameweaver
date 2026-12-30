@@ -217,7 +217,7 @@ impl NativeParts {
 struct Launch {
     id: Uuid,
     since: Instant,
-    rcon_stop: Option<String>,
+    rcon_stop: Option<launch::RconCommands>,
     monitor: Option<AbortHandle>,
 }
 
@@ -271,7 +271,7 @@ impl Inner {
         }
     }
 
-    fn stop_monitor(&self, server_id: Uuid) -> Option<String> {
+    fn stop_monitor(&self, server_id: Uuid) -> Option<launch::RconCommands> {
         let mut launches = self.launches();
         let launch = launches.get_mut(&server_id)?;
         if let Some(monitor) = launch.monitor.take() {
@@ -1060,21 +1060,33 @@ impl Inner {
     }
 
     /// Stops the process observed under `id` (the server id for the primary step, a channel
-    /// for the others): the RCON command when given, the shim's graceful stop or the
+    /// for the others): the RCON commands when given, the shim's graceful stop or the
     /// service manager's, then a kill. Returns whether it ended.
     async fn stop_one(
         &self,
         id: Uuid,
         record: &RuntimeRecord,
         graceful: Duration,
-        rcon_stop: Option<String>,
+        rcon_stop: Option<launch::RconCommands>,
     ) -> bool {
         let config = &self.parts.config;
         let limit = graceful + config.stop_margin;
         let mut ended = false;
-        if let (Some(command), Some(rcon)) = (rcon_stop, self.parts.rcon.as_ref()) {
-            match rcon.send(id, &command).await {
-                Ok(()) => ended = self.wait_ended(id, record, graceful).await,
+        if let (Some(stop), Some(rcon)) = (rcon_stop, self.parts.rcon.as_ref()) {
+            let started = Instant::now();
+            for command in &stop.before {
+                if let Err(error) = rcon.send(id, command).await {
+                    tracing::warn!(%error, server = %id, "an RCON command before the stop command failed");
+                }
+            }
+            if !stop.before.is_empty() {
+                tokio::time::sleep(stop.wait.min(graceful)).await;
+            }
+            match rcon.send(id, &stop.command).await {
+                Ok(()) => {
+                    let left = graceful.saturating_sub(started.elapsed());
+                    ended = self.wait_ended(id, record, left).await;
+                }
                 Err(error) => {
                     tracing::warn!(%error, server = %id, "the RCON stop command failed; using the shim's stop");
                 }

@@ -10,11 +10,12 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::formats;
+use crate::launch::primary_step;
 use crate::model::{
-    ContentType, Definition, Interpreter, ItemPatch, LaunchPatch, LaunchStep,
-    OVERLAY_SCHEMA_VERSION, Os, PortRole, ProfileOverlay, QueryProtocol, ReadinessCheck, Resource,
-    ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION, StepDefinition, StopMethod,
-    StopPatch, StopSignal,
+    ContentType, Definition, Interpreter, ItemPatch, LaunchPatch, LaunchStep, MAX_STOP_BEFORE,
+    MAX_STOP_WAIT_SECS, OVERLAY_SCHEMA_VERSION, Os, PortRole, ProfileOverlay, QueryProtocol,
+    ReadinessCheck, Resource, ResourceFile, ResourcePatch, ResourceType, SCHEMA_VERSION,
+    StepDefinition, StepStop, StopMethod, StopPatch, StopSignal, StopSpec,
 };
 use crate::placeholders::{Escape, Placeholder, Segment, Template};
 use crate::values::{MAX_HELP_BYTES, ValueSpec, is_page_address};
@@ -689,8 +690,9 @@ fn check_process_patch(c: &mut Collector, loc: &str, patch: &LaunchPatch) {
         options,
         extra_args,
         primary,
+        stop,
     } = patch;
-    let replaces = program.is_some() || args.is_some() || !env.is_empty();
+    let replaces = program.is_some() || args.is_some() || !env.is_empty() || stop.is_some();
     let adjusts = !options.is_empty() || extra_args.is_some() || primary.is_some();
     if *remove && (define.is_some() || replaces || adjusts) {
         c.push(
@@ -703,7 +705,7 @@ fn check_process_patch(c: &mut Collector, loc: &str, patch: &LaunchPatch) {
         c.push(
             loc,
             IssueCode::Conflict,
-            "a new step names its program, arguments and environment in `define`",
+            "a new step names its program, arguments, environment and stop in `define`",
         );
     }
     if let Some(define) = define {
@@ -721,12 +723,16 @@ fn check_process_patch(c: &mut Collector, loc: &str, patch: &LaunchPatch) {
             priority: 0,
             env: BTreeMap::new(),
             options: Vec::new(),
+            stop: None,
         }
         .to_step(step.clone());
         check_launch_step(c, &format!("{loc}.program"), &step);
     }
     if let Some(args) = args {
         check_args(c, &format!("{loc}.args"), args, Escape::Arg);
+    }
+    if let Some(stop) = stop {
+        check_step_stop(c, &format!("{loc}.stop"), stop);
     }
     if c.count(&format!("{loc}.env"), env.len(), MAX_ENV) {
         for (name, value) in env {
@@ -744,14 +750,23 @@ fn check_stop_patch(c: &mut Collector, stop: &StopPatch) {
     match stop.method {
         Some(method) => check_stop_method(
             c,
-            method,
-            stop.command.as_deref(),
-            stop.signal.unwrap_or_default(),
+            "stop",
+            &StopSpec {
+                method,
+                command: stop.command.clone(),
+                before: stop.before.clone(),
+                wait_secs: stop.wait_secs,
+                signal: stop.signal.unwrap_or_default(),
+                // The one in force is checked on the resolved definition.
+                graceful_timeout_secs: 1,
+            },
         ),
         None => {
             for (field, is_set) in [
                 ("command", stop.command.is_some()),
                 ("signal", stop.signal.is_some()),
+                ("before", !stop.before.is_empty()),
+                ("wait_secs", stop.wait_secs > 0),
             ] {
                 if is_set {
                     c.push(
@@ -1038,6 +1053,9 @@ fn is_woven_folder(path: &str) -> bool {
 
 fn check_launch_step(c: &mut Collector, loc: &str, step: &LaunchStep) {
     c.key(&format!("{loc}.key"), &step.key);
+    if let Some(stop) = &step.stop {
+        check_step_stop(c, &format!("{loc}.stop"), stop);
+    }
     if let Some(dir) = &step.working_dir {
         let loc = format!("{loc}.working_dir");
         let plain = c.path(&loc, dir);
@@ -1570,45 +1588,88 @@ fn fold_case(path: &str, os: Os) -> String {
     }
 }
 
-fn check_stop_method(
-    c: &mut Collector,
-    method: StopMethod,
-    command: Option<&str>,
-    signal: StopSignal,
-) {
-    if method == StopMethod::Stdin && signal != StopSignal::default() {
-        c.push(
-            "stop.signal",
-            IssueCode::InvalidValue,
-            "the stdin method sends no signal",
-        );
+/// Checks a stop at `loc` except for its timeout.
+fn check_stop_method(c: &mut Collector, loc: &str, stop: &StopSpec) {
+    let mut bad = |field: &str, message: String| {
+        c.push(format!("{loc}.{field}"), IssueCode::InvalidValue, message);
+    };
+    if stop.method == StopMethod::Stdin && stop.signal != StopSignal::default() {
+        bad("signal", "the stdin method sends no signal".to_owned());
     }
-    match (method, command) {
+    match (stop.method, &stop.command) {
         (StopMethod::Signal, Some(_)) => {
-            c.push(
-                "stop.command",
-                IssueCode::InvalidValue,
-                "the signal method takes no command",
-            );
+            bad("command", "the signal method takes no command".to_owned());
         }
         (StopMethod::Stdin | StopMethod::Rcon, None) => {
+            bad("command", "stdin and rcon stops need a command".to_owned());
+        }
+        _ => {}
+    }
+    if stop.method == StopMethod::Signal && !stop.before.is_empty() {
+        bad("before", "the signal method takes no commands".to_owned());
+    }
+    if stop.before.len() > MAX_STOP_BEFORE {
+        bad("before", format!("at most {MAX_STOP_BEFORE} commands"));
+    }
+    if stop.wait_secs > 0 && stop.before.is_empty() {
+        bad("wait_secs", "there is no command to wait for".to_owned());
+    }
+    if stop.wait_secs > MAX_STOP_WAIT_SECS {
+        bad("wait_secs", format!("at most {MAX_STOP_WAIT_SECS} seconds"));
+    }
+    let before = stop.before.iter().enumerate();
+    let before = before.map(|(i, command)| (format!("{loc}.before[{i}]"), command));
+    let command = stop.command.iter().map(|c| (format!("{loc}.command"), c));
+    for (at, command) in before.chain(command).take(MAX_STOP_BEFORE + 1) {
+        c.text(&at, command, MAX_COMMAND_BYTES);
+        if command.trim().is_empty() {
+            c.push(at, IssueCode::InvalidValue, "the stop command is empty");
+        }
+    }
+}
+
+/// The wait is part of the graceful timeout, so it must leave the game time to stop.
+fn check_stop_wait(c: &mut Collector, loc: &str, stop: &StopSpec) {
+    if stop.wait_secs > 0 && stop.wait_secs >= stop.graceful_timeout_secs {
+        c.push(
+            format!("{loc}.wait_secs"),
+            IssueCode::InvalidValue,
+            "must be shorter than the graceful timeout",
+        );
+    }
+}
+
+/// The stops of single steps, once every layer is applied: the primary step has the one of the
+/// server.
+fn check_step_stops(c: &mut Collector, def: &Definition) {
+    for (i, step) in def.launch.iter().enumerate() {
+        let Some(stop) = &step.stop else { continue };
+        let loc = format!("launch[{i}].stop");
+        check_stop_wait(c, &loc, &stop.with_timeout(def.stop.graceful_timeout_secs));
+        let on = |os: &Os| step.os.is_none_or(|only| only == *os);
+        let primary = |os: Os| primary_step(def, os).is_some_and(|p| p.key == step.key);
+        if let Some(os) = Os::ALL.into_iter().filter(on).find(|os| primary(*os)) {
             c.push(
-                "stop.command",
-                IssueCode::InvalidValue,
-                "stdin and rcon stops need a command",
+                loc,
+                IssueCode::Conflict,
+                format!(
+                    "the step is the primary one on {}, which `stop` of the definition stops",
+                    os.name()
+                ),
             );
         }
-        (_, Some(command)) => {
-            c.text("stop.command", command, MAX_COMMAND_BYTES);
-            if command.trim().is_empty() {
-                c.push(
-                    "stop.command",
-                    IssueCode::InvalidValue,
-                    "the stop command is empty",
-                );
-            }
-        }
-        (StopMethod::Signal, None) => {}
+    }
+}
+
+fn check_step_stop(c: &mut Collector, loc: &str, stop: &StepStop) {
+    // The timeout belongs to the server and is checked there.
+    check_stop_method(c, loc, &stop.with_timeout(1));
+    if stop.method == StopMethod::Rcon {
+        c.push(
+            format!("{loc}.method"),
+            IssueCode::InvalidValue,
+            "RCON belongs to the primary step; use stdin or signal",
+        );
     }
 }
 
@@ -1623,13 +1684,10 @@ fn check_graceful_timeout(c: &mut Collector, secs: u32) {
 }
 
 fn check_runtime_specs(c: &mut Collector, def: &Definition) {
-    check_stop_method(
-        c,
-        def.stop.method,
-        def.stop.command.as_deref(),
-        def.stop.signal,
-    );
+    check_stop_method(c, "stop", &def.stop);
     check_graceful_timeout(c, def.stop.graceful_timeout_secs);
+    check_stop_wait(c, "stop", &def.stop);
+    check_step_stops(c, def);
 
     let mut roles = BTreeMap::new();
     if c.count("ports.ports", def.ports.ports.len(), 16) {

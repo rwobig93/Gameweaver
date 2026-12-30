@@ -12,6 +12,8 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use gw_common::paths::Confined;
+use gw_gamedef::Os;
+use gw_gamedef::launch::primary_step;
 use gw_protocol::backup::{BackupPlan, Quiesce, QuiesceVia};
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::ResultData;
@@ -287,6 +289,37 @@ async fn is_running(deps: &BackupDeps, record: &ServerRecord) -> Result<bool, Co
         .map_err(|e| CommandError::new(codes::RUNTIME_FAILED, e.to_string()))
 }
 
+/// The runtime channels of the launch steps `named`, or of the primary step without any. A step
+/// that does not run has nothing to save and is left out.
+async fn quiesce_targets(
+    state: &StateStore,
+    record: &ServerRecord,
+    server_id: Uuid,
+    named: &[String],
+) -> Vec<Uuid> {
+    if named.is_empty() {
+        return vec![server_id];
+    }
+    let definition = launch::definition(record).ok();
+    let primary = definition
+        .as_ref()
+        .and_then(|d| primary_step(d, Os::current()));
+    let mut targets = Vec::with_capacity(named.len());
+    for key in named {
+        if primary.is_some_and(|step| step.key == *key) {
+            targets.push(server_id);
+            continue;
+        }
+        match super::console::step_target(state, server_id, key).await {
+            Ok(channel) => targets.push(channel),
+            Err(error) => {
+                tracing::warn!(server = %server_id, step = %key, code = %error.code, "a launch step gets no quiesce commands");
+            }
+        }
+    }
+    targets
+}
+
 /// What quiesce commands are sent through; a channel the host lacks sends nothing.
 #[derive(Clone, Copy, Default)]
 pub struct QuiesceLinks<'a> {
@@ -296,36 +329,38 @@ pub struct QuiesceLinks<'a> {
     pub rcon: Option<&'a dyn RconStop>,
 }
 
-/// Send `commands` to `server_id` over `via` in order; a failure is logged and the rest are
-/// still sent. Returns how many went out.
+/// Send `commands` to every one of `targets` over `via` in order; a failure is logged and the
+/// rest are still sent. Returns how many went out.
 async fn send_commands(
     links: QuiesceLinks<'_>,
     via: QuiesceVia,
-    server_id: Uuid,
+    targets: &[Uuid],
     commands: &[String],
 ) -> usize {
     let mut sent = 0;
-    for line in commands {
-        let outcome = match via {
-            QuiesceVia::Console => match links.stdin {
-                Some(stdin) => super::console::send_input(stdin, server_id, line)
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| error.code),
-                None => return sent,
-            },
-            QuiesceVia::Rcon => match links.rcon {
-                Some(rcon) => rcon
-                    .send(server_id, line)
-                    .await
-                    .map_err(|_| "rcon_failed".to_owned()),
-                None => return sent,
-            },
-        };
-        match outcome {
-            Ok(()) => sent += 1,
-            Err(code) => {
-                tracing::warn!(server = %server_id, %code, "a quiesce command was not sent");
+    for &target in targets {
+        for line in commands {
+            let outcome = match via {
+                QuiesceVia::Console => match links.stdin {
+                    Some(stdin) => super::console::send_input(stdin, target, line)
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.code),
+                    None => return sent,
+                },
+                QuiesceVia::Rcon => match links.rcon {
+                    Some(rcon) => rcon
+                        .send(target, line)
+                        .await
+                        .map_err(|_| "rcon_failed".to_owned()),
+                    None => return sent,
+                },
+            };
+            match outcome {
+                Ok(()) => sent += 1,
+                Err(code) => {
+                    tracing::warn!(channel = %target, %code, "a quiesce command was not sent");
+                }
             }
         }
     }
@@ -337,7 +372,7 @@ async fn send_commands(
 /// went out, also when `work` failed or `canceled` fired during the wait.
 pub async fn run_quiesced<T>(
     links: QuiesceLinks<'_>,
-    server_id: Uuid,
+    targets: &[Uuid],
     quiesce: Option<&Quiesce>,
     canceled: impl Future<Output = ()>,
     work: impl Future<Output = Result<T, CommandError>>,
@@ -346,13 +381,13 @@ pub async fn run_quiesced<T>(
         return work.await;
     };
     let via = quiesce.via;
-    let paused = send_commands(links, via, server_id, &quiesce.before).await > 0;
+    let paused = send_commands(links, via, targets, &quiesce.before).await > 0;
     if quiesce.wait_secs > 0 {
         tokio::select! {
             () = tokio::time::sleep(Duration::from_secs(u64::from(quiesce.wait_secs))) => {}
             () = canceled => {
                 if paused {
-                    send_commands(links, via, server_id, &quiesce.after).await;
+                    send_commands(links, via, targets, &quiesce.after).await;
                 }
                 return Err(CommandError::canceled());
             }
@@ -360,7 +395,7 @@ pub async fn run_quiesced<T>(
     }
     let result = work.await;
     if paused {
-        send_commands(links, via, server_id, &quiesce.after).await;
+        send_commands(links, via, targets, &quiesce.after).await;
     }
     result
 }
@@ -377,6 +412,8 @@ async fn create(
         Some(q) if is_running(deps, &record).await? => Some(q.clone()),
         _ => None,
     };
+    let named = quiesce.as_ref().map_or(&[][..], |q| &q.steps);
+    let targets = quiesce_targets(&deps.state, &record, server_id, named).await;
     let request = CreateRequest {
         layout: deps.layout.clone(),
         server_id,
@@ -397,7 +434,7 @@ async fn create(
             stdin: deps.stdin.as_deref(),
             rcon: deps.rcon.as_deref(),
         },
-        server_id,
+        &targets,
         quiesce.as_ref(),
         ctx.canceled(),
         supervised(ctx, deps.worker.create(request)),

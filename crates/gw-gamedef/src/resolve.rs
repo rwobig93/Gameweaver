@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::{
     ArchiveFolder, ConfigItem, ContentType, Definition, ItemId, ItemPatch, LaunchPatch, LaunchStep,
     ModSpec, PerSystem, PortRole, PortSpec, ProfileOverlay, QueryProtocol, QuerySpec,
-    ReadinessCheck, ReadinessSpec, Requirements, Resource, ResourceType, StopMethod, StopSpec,
+    ReadinessCheck, ReadinessSpec, Requirements, Resource, ResourceType, StepStop, StopMethod,
+    StopSpec,
 };
 use crate::placeholders::Placeholder;
 use crate::values::ValueSpec;
@@ -139,6 +140,8 @@ pub struct ResolvedLaunchStep {
     pub options: Vec<OptionProvenance>,
     /// Layer that set the extra args.
     pub extra_args_provenance: Layer,
+    /// Layer that set how the step is asked to stop.
+    pub stop_provenance: Layer,
 }
 
 impl ResolvedLaunchStep {
@@ -157,6 +160,7 @@ impl ResolvedLaunchStep {
                 })
                 .collect(),
             extra_args_provenance: layer,
+            stop_provenance: layer,
             step,
         }
     }
@@ -202,6 +206,10 @@ impl ResolvedLaunchStep {
         }
         if let Some(primary) = patch.primary {
             self.step.primary = Some(primary);
+        }
+        if let Some(stop) = &patch.stop {
+            self.step.stop = Some(stop.clone()).filter(|stop| *stop != StepStop::default());
+            self.stop_provenance = layer;
         }
         unknown
     }
@@ -529,6 +537,8 @@ fn apply_overlay(out: &mut Resolved, overlay: &ProfileOverlay, layer: Layer) {
                 .command
                 .clone()
                 .filter(|_| method != StopMethod::Signal);
+            out.stop.before.clone_from(&stop.before);
+            out.stop.wait_secs = stop.wait_secs;
             out.stop.signal = stop
                 .signal
                 .filter(|_| method != StopMethod::Stdin)

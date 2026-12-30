@@ -42,10 +42,11 @@ use uuid::Uuid;
 use super::ServerService;
 use super::config::host_os;
 use super::create::{HookError, HookFuture};
-use super::host_profile::HostState;
+use super::host_profile::{HostState, is_older, woven_too_old};
 use super::service::{ServerRemoval, scope_of};
 use crate::audit::{AuditActor, AuditEvent};
 use crate::auth::{AuthState, now, timestamp};
+use crate::catalog::entry::STEP_QUIESCE_WOVEN_VERSION;
 use crate::error::ApiError;
 use crate::jobs::clock::stamp;
 use crate::jobs::registry::JobDeps;
@@ -179,6 +180,7 @@ pub fn plan_of(definition: &gw_gamedef::Definition, os: gw_gamedef::Os) -> Backu
                 gw_gamedef::backup::QuiesceChannel::Console => QuiesceVia::Console,
                 gw_gamedef::backup::QuiesceChannel::Rcon => QuiesceVia::Rcon,
             },
+            steps: q.steps_on(definition, os),
         }),
     }
 }
@@ -302,6 +304,13 @@ impl BackupService {
             )
         })?;
         let plan = plan_for_host(&servers.host_state(row).await?, os);
+        if plan.quiesce.as_ref().is_some_and(|q| !q.steps.is_empty()) {
+            let wanted = semver::Version::parse(STEP_QUIESCE_WOVEN_VERSION);
+            let wanted = wanted.map_err(ApiError::internal)?;
+            if is_older(&host, &wanted) {
+                return Err(woven_too_old(&host, &wanted, "the backup of this game"));
+            }
+        }
         if plan.include.is_empty() {
             return Err(coded(
                 StatusCode::CONFLICT,

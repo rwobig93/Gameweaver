@@ -313,6 +313,52 @@ impl StdinLink for Recorder {
     }
 }
 
+/// Records which console got which line.
+#[derive(Debug, Default)]
+struct Consoles(Mutex<Vec<(Uuid, String)>>);
+
+impl StdinLink for Consoles {
+    fn send_stdin<'a>(
+        &'a self,
+        channel: Uuid,
+        line: &'a str,
+    ) -> BoxFuture<'a, Result<(), StdinError>> {
+        self.0.lock().unwrap().push((channel, line.to_owned()));
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn every_named_step_gets_the_quiesce_commands() {
+    let consoles = Consoles::default();
+    let (surface, caves) = (Uuid::new_v4(), Uuid::new_v4());
+    let quiesce = Quiesce {
+        before: vec!["save".to_owned()],
+        after: vec!["resume".to_owned()],
+        ..Quiesce::default()
+    };
+    let result = run_quiesced(
+        QuiesceLinks {
+            stdin: Some(&consoles),
+            rcon: None,
+        },
+        &[surface, caves],
+        Some(&quiesce),
+        std::future::pending(),
+        async { Ok(()) },
+    )
+    .await;
+    assert!(result.is_ok());
+    let sent = consoles.0.lock().unwrap().clone();
+    let expected = [
+        (surface, "save"),
+        (caves, "save"),
+        (surface, "resume"),
+        (caves, "resume"),
+    ];
+    assert_eq!(sent, expected.map(|(id, line)| (id, line.to_owned())));
+}
+
 #[tokio::test]
 async fn quiesce_commands_are_sent_in_order() {
     let recorder = Arc::new(Recorder::default());
@@ -321,6 +367,7 @@ async fn quiesce_commands_are_sent_in_order() {
         after: vec!["save-on".to_owned()],
         wait_secs: 0,
         via: QuiesceVia::Console,
+        steps: Vec::new(),
     };
     let log = Arc::clone(&recorder);
     let result = run_quiesced(
@@ -328,7 +375,7 @@ async fn quiesce_commands_are_sent_in_order() {
             stdin: Some(recorder.as_ref() as &dyn StdinLink),
             rcon: None,
         },
-        Uuid::new_v4(),
+        &[Uuid::new_v4()],
         Some(&quiesce),
         std::future::pending(),
         async move {
@@ -349,7 +396,7 @@ async fn quiesce_commands_are_sent_in_order() {
             stdin: Some(failing.as_ref() as &dyn StdinLink),
             rcon: None,
         },
-        Uuid::new_v4(),
+        &[Uuid::new_v4()],
         Some(&quiesce),
         std::future::pending(),
         async {
@@ -387,6 +434,7 @@ async fn quiesce_commands_go_over_rcon_when_the_plan_asks_for_it() {
         after: vec!["save-on".to_owned()],
         wait_secs: 0,
         via: QuiesceVia::Rcon,
+        steps: Vec::new(),
     };
     let log = Arc::clone(&rcon);
     let result = run_quiesced(
@@ -394,7 +442,7 @@ async fn quiesce_commands_go_over_rcon_when_the_plan_asks_for_it() {
             stdin: Some(console.as_ref() as &dyn StdinLink),
             rcon: Some(rcon.as_ref() as &dyn gw_woven::runtime::native::RconStop),
         },
-        Uuid::new_v4(),
+        &[Uuid::new_v4()],
         Some(&quiesce),
         std::future::pending(),
         async move {
@@ -422,7 +470,7 @@ async fn quiesce_commands_go_over_rcon_when_the_plan_asks_for_it() {
             stdin: Some(console.as_ref() as &dyn StdinLink),
             rcon: None,
         },
-        Uuid::new_v4(),
+        &[Uuid::new_v4()],
         Some(&quiesce),
         std::future::pending(),
         async move {

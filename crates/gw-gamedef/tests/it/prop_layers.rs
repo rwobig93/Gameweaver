@@ -5,8 +5,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use gw_gamedef::{
-    AdminKind, Definition, OVERLAY_SCHEMA_VERSION, ProfileOverlay, SCHEMA_VERSION, overlay_between,
-    resolve, validate_definition, validate_overlay,
+    AdminKind, Definition, OVERLAY_SCHEMA_VERSION, Os, ProfileOverlay, SCHEMA_VERSION,
+    launch::primary_step, overlay_between, resolve, validate_definition, validate_overlay,
 };
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
@@ -68,28 +68,34 @@ fn step(key: &'static str) -> impl Strategy<Value = Option<Value>> {
         words(),
         proptest::option::of(word()),
         proptest::option::of(word()),
+        proptest::option::of(word()),
     );
     proptest::option::weighted(
         0.8,
-        parts.prop_map(move |(exe, args, env, log, priority, extra, option, dir)| {
-            let mut options = vec![json!({ "key": "log", "args": ["-log"], "enabled": log })];
-            options.extend(option.map(|key| json!({ "key": key, "args": ["-o"] })));
-            let mut step = json!({
-                "key": key, "executable": format!("bin/{exe}"), "args": args, "env": env,
-                "priority": priority, "options": options, "extra_args": extra,
-            });
-            if let Some(dir) = dir {
-                step["working_dir"] = json!(dir);
-            }
-            step
-        }),
+        parts.prop_map(
+            move |(exe, args, env, log, priority, extra, option, dir, stop)| {
+                let mut options = vec![json!({ "key": "log", "args": ["-log"], "enabled": log })];
+                options.extend(option.map(|key| json!({ "key": key, "args": ["-o"] })));
+                let mut step = json!({
+                    "key": key, "executable": format!("bin/{exe}"), "args": args, "env": env,
+                    "priority": priority, "options": options, "extra_args": extra,
+                });
+                if let Some(dir) = dir {
+                    step["working_dir"] = json!(dir);
+                }
+                if let Some(command) = stop {
+                    step["stop"] = json!({ "method": "stdin", "command": command });
+                }
+                step
+            },
+        ),
     )
 }
 
 fn definition() -> impl Strategy<Value = Definition> {
     let specs = (
         10..14_u32,
-        0..3_u8,
+        0..4_u8,
         10..14_u32,
         any::<bool>(),
         proptest::option::of(any::<bool>()),
@@ -116,6 +122,11 @@ fn definition() -> impl Strategy<Value = Definition> {
             match stop {
                 0 => {}
                 1 => doc["stop"]["signal"] = json!("sigint"),
+                2 => {
+                    doc["stop"]["method"] = json!("stdin");
+                    doc["stop"]["command"] = json!("quit");
+                    doc["stop"]["before"] = json!(["save"]);
+                }
                 _ => {
                     doc["stop"]["method"] = json!("stdin");
                     doc["stop"]["command"] = json!("quit");
@@ -131,7 +142,15 @@ fn definition() -> impl Strategy<Value = Definition> {
             if let Some(glob) = backup {
                 doc["backup"] = json!({ "exclude_globs": [glob] });
             }
-            Definition::from_json(&doc.to_string()).unwrap()
+            let mut def = Definition::from_json(&doc.to_string()).unwrap();
+            // The primary step stops as `stop` of the definition says.
+            for os in Os::ALL {
+                let primary = primary_step(&def, os).map(|step| step.key.clone());
+                for step in &mut def.launch {
+                    step.stop.take_if(|_| Some(&step.key) == primary.as_ref());
+                }
+            }
+            def
         })
 }
 

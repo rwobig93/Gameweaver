@@ -492,6 +492,7 @@ pub fn apply(
             options: Vec::new(),
             extra_args: Vec::new(),
             primary: None,
+            stop: None,
         });
     }
     if let Some(choice) = &choices.program {

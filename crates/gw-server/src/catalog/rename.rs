@@ -178,6 +178,13 @@ impl<'a> Names<'a> {
             }
             let mut seen = HashSet::new();
             backup.include.retain(|key| seen.insert(key.clone()));
+            if let Some(quiesce) = &mut backup.quiesce {
+                for key in &mut quiesce.steps {
+                    *key = self.key(&Element::Step { key: key.clone() });
+                }
+                let mut seen = HashSet::new();
+                quiesce.steps.retain(|key| seen.insert(key.clone()));
+            }
         }
         out.overlay = if beneath == ProfileOverlay::default() {
             top.normalized()

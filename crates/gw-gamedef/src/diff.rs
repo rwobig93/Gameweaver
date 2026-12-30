@@ -11,7 +11,7 @@ use crate::launch::launch_order;
 use crate::model::{
     ConfigItem, Definition, ItemId, ItemPatch, LaunchPatch, LaunchStep, Os, PortRole,
     ProfileOverlay, ProgramPatch, QueryProtocol, QuerySpec, ReadinessPatch, Resource, ResourceFile,
-    ResourcePatch, StepDefinition, StopPatch, StopSignal,
+    ResourcePatch, StepDefinition, StepStop, StopPatch, StopSignal,
 };
 use crate::resolve::resolve;
 
@@ -118,10 +118,20 @@ pub fn overlay_between(base: &Definition, target: &Definition) -> Kept {
     overlay.readiness = (readiness != ReadinessPatch::default()).then_some(readiness);
 
     let (old, new) = (&base.stop, &target.stop);
-    let method = old.method != new.method || old.command != new.command || old.signal != new.signal;
+    let method = old.method != new.method
+        || old.command != new.command
+        || old.signal != new.signal
+        || old.before != new.before
+        || old.wait_secs != new.wait_secs;
     let stop = StopPatch {
         method: method.then_some(new.method),
         command: new.command.clone().filter(|_| method),
+        before: if method {
+            new.before.clone()
+        } else {
+            Vec::new()
+        },
+        wait_secs: if method { new.wait_secs } else { 0 },
         signal: (method && new.signal != StopSignal::default()).then_some(new.signal),
         graceful_timeout_secs: (old.graceful_timeout_secs != new.graceful_timeout_secs)
             .then_some(new.graceful_timeout_secs),
@@ -418,6 +428,9 @@ fn step_patch(old: &LaunchStep, new: &LaunchStep) -> Option<LaunchPatch> {
         extra_args: (old.extra_args != new.extra_args).then(|| new.extra_args.clone()),
         primary: (old.primary.unwrap_or_default() != new.primary.unwrap_or_default())
             .then(|| new.primary.unwrap_or_default()),
+        // A stop that is gone is the default one.
+        stop: Some(new.stop.clone().unwrap_or_default())
+            .filter(|stop| *stop != old.stop.clone().unwrap_or_default()),
     };
     let empty = LaunchPatch {
         step: new.key.clone(),
@@ -464,6 +477,8 @@ impl ProfileOverlay {
                 Some(StopPatch {
                     method: method.method,
                     command: method.command.clone(),
+                    before: method.before.clone(),
+                    wait_secs: method.wait_secs,
                     signal: method.signal,
                     graceful_timeout_secs: top
                         .graceful_timeout_secs
@@ -575,6 +590,7 @@ fn merge_step(beneath: LaunchPatch, mut top: LaunchPatch) -> LaunchPatch {
         options,
         extra_args: top.extra_args.or(beneath.extra_args),
         primary: top.primary.or(beneath.primary),
+        stop: top.stop.or(beneath.stop),
     };
     merged.env.append(&mut top.env);
     if let Some(define) = &mut merged.define {
@@ -586,6 +602,9 @@ fn merge_step(beneath: LaunchPatch, mut top: LaunchPatch) -> LaunchPatch {
         }
         if let Some(args) = merged.args.take() {
             define.args = args;
+        }
+        if let Some(stop) = merged.stop.take() {
+            define.stop = Some(stop).filter(|stop| *stop != StepStop::default());
         }
         for (name, value) in std::mem::take(&mut merged.env) {
             match value {

@@ -35,7 +35,7 @@ A definition has:
 - `profile_folder` - optional folder for the user profile of the game, see [User profile of the game](#user-profile-of-the-game). Overlays cannot change it.
 - `steam_branch` - optional Steam branch per operating system, see [Steam branch](#steam-branch). Overlays cannot change it.
 - `values` - optional map of the values the game cannot start without, see [Values the game needs](#values-the-game-needs). Overlays cannot change it.
-- `backup` - optional backup spec (`BackupSpec`, `src/backup.rs`): `include` lists resource keys (at most 64; empty means every save, backup-path and config resource), `exclude_globs` lists paths to leave out (at most 64 patterns of 256 bytes; `*` and `?` stay in one segment, `**` spans segments) and `quiesce` holds console commands sent `before` and `after` the archive (at most 16 of 1024 bytes each, `wait_secs` at most 300, `via` is `console` or `rcon`).
+- `backup` - optional backup spec (`BackupSpec`, `src/backup.rs`): `include` lists resource keys (at most 64; empty means every save, backup-path and config resource), `exclude_globs` lists paths to leave out (at most 64 patterns of 256 bytes; `*` and `?` stay in one segment, `**` spans segments) and `quiesce` holds console commands sent `before` and `after` the archive (at most 16 of 1024 bytes each, `wait_secs` at most 300, `via` is `console` or `rcon`; `steps` names the launch steps whose consoles get them, see [Stop of a step](#stop-of-a-step)).
 
 Config items have `path` (XML path, JSON Pointer or raw line locator), `category` (INI section), `key`, a `value` template, `duplicate_key`, `friendly_name` and `omit_when_empty` (see [Settings left out while empty](#settings-left-out-while-empty)). Their identity is `(path, category, key)`. Items only belong to `ini`, `json`, `xml` and `raw` resources.
 
@@ -67,7 +67,8 @@ Overlays cannot change ports, `requires`, `mods`, `archive_folder`, `profile_fol
 | `path_windows`, `path_linux` of a resource | 2 | Admin | Admin |
 | `define` and `remove` of a launch step | 2 | Admin | Admin |
 | `program`, `args`, `env` of a launch step | 2 | Admin | Admin |
-| `stop.method`, `stop.command`, `stop.signal` | 2 | Admin | Admin |
+| `stop` of a launch step | 2 | Admin | Admin |
+| `stop.method`, `stop.command`, `stop.before`, `stop.wait_secs`, `stop.signal` | 2 | Admin | Admin |
 | `backup` | 2 | Admin | Admin |
 | `stop.graceful_timeout_secs`, `readiness.checks`, `query`, `variables` | 2 | Every editor of the profile | Every editor of the server |
 
@@ -234,7 +235,7 @@ A launch step has a `key`, an optional `os`, an `executable` (a relative path in
 
 - Woven maps `Program::Interpreter` to the absolute path in `[runtime.interpreters]` of `woven.toml` (Linux defaults `/usr/bin/java`, `/usr/bin/dotnet`, `/usr/bin/pwsh`, `/usr/bin/bash`; Windows defaults to Windows PowerShell and `%ProgramFiles%\dotnet\dotnet.exe` and has no Java default), and joins `Program::InstallDir` to the install dir, never passing a bare name that would search `PATH`. A start that needs an interpreter that is not configured fails with an error naming it. The working directory is the install dir, or the `working_dir` of the step.
 - Woven runs up to 4 launch steps per server and OS (`MAX_STEPS_PER_OS`), each as its own supervised process under its own shim, started in priority order (`launch_order`). Validation refuses more than 4 steps for one OS (`launch.too_many_steps`); a step without `os` counts for both.
-- One step per OS is the primary (`primary: true`, overridable by a profile's launch patch); without a marked step it is the last step in start order (`primary_position`, `primary_step`). More than one marked step for an OS is refused (`launch.multiple_primary`). The primary is the game: readiness, the definition's stop method, RCON and the server's state come from it. The other steps are helpers: they get the definition's graceful timeout with a signal stop, and a helper that is down marks the running server `degraded`. See [Woven: Native runtime](woven-runtime.md#native-runtime).
+- One step per OS is the primary (`primary: true`, overridable by a profile's launch patch); without a marked step it is the last step in start order (`primary_position`, `primary_step`). More than one marked step for an OS is refused (`launch.multiple_primary`). The primary is the game: readiness, the definition's stop method, RCON and the server's state come from it. The other steps are helpers: they get the definition's graceful timeout with a signal stop or the [stop of the step](#stop-of-a-step), and a helper that is down marks the running server `degraded`. See [Woven: Native runtime](woven-runtime.md#native-runtime).
 - The game's environment is minimal: on Linux `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` (the install dir, or the [profile folder](#user-profile-of-the-game)) and `LANG=C.UTF-8`; on Windows the system variables networking and runtimes need (`SystemRoot`, `SystemDrive`, `windir`, `ProgramData`, `NUMBER_OF_PROCESSORS`, `PROCESSOR_ARCHITECTURE`, `OS`, `PATHEXT`, `PATH`). The step's `env` is added on top.
 - For `cmd`, the spawner's own batch-file argument escaping applies; `cmd /c` is never built by hand.
 - `interpreter_args` are for `java` and `dotnet` only, see [.NET rules](#net-rules). For `java` each must be an allowed JVM option: `-Xms`, `-Xmx`, `-Xmn`, `-Xss`, `-Xlog:`, `-Xshare:`, the module options (`--add-opens=`, `--add-exports=`, `--add-modules=`, `--enable-native-access=`, `--enable-preview`), `-server`, `-ea`, `-da`, a list of GC selection switches (`-XX:+UseG1GC`, `-XX:+UseZGC` and similar), `-XX:` tuning options by name (`-XX:MaxRAMPercentage=`, `-XX:MaxGCPauseMillis=` and similar) and `-D` properties for encoding, locale and logging (`-Dfile.encoding=`, `-Dlog4j2.formatMsgNoLookups=` and similar). Every other option is rejected, among them `-XX:Flags=`, `-XX:VMOptionsFile=`, `-XX:+Unlock...`, `-XX:OnError=` and `-D` properties that load classes, libraries or policies.
@@ -323,9 +324,38 @@ Woven checks before an install that the configured `dotnet` exists (`dotnet_miss
 `stop.signal` is `sigterm` (default) or `sigint`, for games that save only on Ctrl+C. Nothing else is allowed:
 
 - It goes with the method: a layer that sets `stop.method` sets the signal too, or gets `sigterm`. `stdin` takes none; `rcon` uses it when the command does not end the game
-- Only the primary step gets it. Every other step gets `SIGTERM`
+- Only the primary step gets it. Every other step has [its own](#stop-of-a-step), or gets `SIGTERM`
 - A server on Windows always gets `CTRL_BREAK_EVENT`. Windows disables Ctrl+C in a new process group and cannot send it to one group only
 - `sigint` counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0
+
+`stop.before` lists up to 4 commands that go the same way (`stdin` or `rcon`) before `command`, in order. `stop.wait_secs` (at most 300) is the time between the last of them and `command`. The wait is part of the graceful timeout and must be shorter than it, so a stop never takes longer than `graceful_timeout_secs` before the kill:
+
+```json
+"stop": { "method": "stdin", "before": ["/save"], "wait_secs": 5, "command": "/stop", "graceful_timeout_secs": 60 }
+```
+
+- The commands go with the method: a layer that sets `stop.method` sets them too, or has none
+- A command of `before` that cannot be sent is logged, and the stop goes on. A kill does not wait
+- They count for `definition_hash` when there are any, and need Woven 0.3.0
+
+### Stop of a step
+
+A step that is not the primary one can have a `stop` of its own with `method` (`signal` or `stdin`), `command`, `before`, `wait_secs` and `signal`. It uses the graceful timeout of the server. A game with one process per world needs it, because a helper that only gets a signal may lose what it did since its last save. `backup.quiesce.steps` sends the save commands of a backup to the named steps instead of the primary one:
+
+```json
+"launch": [
+  { "key": "caves", "executable": "bin/server", "priority": 1, "stop": { "method": "stdin", "command": "c_shutdown()" } },
+  { "key": "surface", "executable": "bin/server", "priority": 2 }
+],
+"stop": { "method": "stdin", "command": "c_shutdown()" },
+"backup": { "quiesce": { "before": ["c_save()"], "wait_secs": 10, "steps": ["surface", "caves"] } }
+```
+
+- Refused: `rcon` for a step or together with `quiesce.steps` (the RCON port belongs to the primary step), a `stop` on the step that is the primary one on a system it runs on, a step in `quiesce.steps` that does not exist, and a system with steps of which none is named
+- Steps still stop one after another in reverse start order, each with the whole graceful timeout
+- A profile replaces the `stop` of a step as a whole with `"launch": [{ "step": "caves", "stop": {...} }]`; `{}` is the default stop
+- A named step that does not run at the time of a backup is left out and logged
+- Both need Woven 0.3.0. A backup with `quiesce.steps` on a host with an older Woven is refused with 409 `woven_too_old`, because that Woven would send the commands to the primary step only
 
 `readiness.checks` lists the signals that mark a started server ready; any one passing is enough:
 

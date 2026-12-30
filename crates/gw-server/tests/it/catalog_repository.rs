@@ -525,6 +525,32 @@ fn another_stop_signal_needs_a_newer_woven() {
 }
 
 #[test]
+fn stop_commands_and_steps_that_stop_or_save_need_a_newer_woven() {
+    let catalog = |change: fn(&mut Value)| {
+        Catalog::with(|e| {
+            let definition = &mut e["definition"];
+            definition["stop"] = json!({"method": "stdin", "command": "stop"});
+            let game = definition["launch"][0].clone();
+            let mut caves = game.clone();
+            caves["key"] = json!("caves");
+            definition["launch"] = json!([caves, game]);
+            change(definition);
+        })
+    };
+    assert_eq!(lowest_woven(&catalog(|_| ())), "0.1.0");
+    let own = catalog(|d| d["launch"][0]["stop"] = json!({"signal": "sigint"}));
+    assert_eq!(lowest_woven(&own), "0.3.0");
+    let before = catalog(|d| d["stop"]["before"] = json!(["save"]));
+    assert_eq!(lowest_woven(&before), "0.3.0");
+    let saves = catalog(|d| {
+        d["backup"] = json!({"quiesce": {"before": ["save"], "steps": ["caves"]}});
+    });
+    assert_eq!(lowest_woven(&saves), "0.3.0");
+    let primary = catalog(|d| d["launch"][1]["stop"] = json!({"signal": "sigint"}));
+    assert_finding(&primary.findings(), ENTRY, "launch[1].stop");
+}
+
+#[test]
 fn a_file_of_numbered_lines_needs_a_newer_woven() {
     let lowest = |lines: &[usize], load_existing: bool| {
         lowest_woven(&Catalog::with(|e| {

@@ -55,7 +55,7 @@ The rest of Woven uses it through two seams:
 - `IpcHandle` (cheap to clone): `is_attached`, `wait_attached`, `send_stdin`, `request_stop` (graceful or kill), `replay_since`, `detach` and `stats`
 - `ShimEventSink`, implemented by the supervisor and the console pipeline: `Attached`, `Console` lines, `Gap`, `Exited` (the exit report) and `Detached` events, plus host warnings
 
-A graceful stop runs the stop spec once: the stdin command, or the signal of the spec (`SIGTERM` or `SIGINT`) to the game's process group (Linux) or `CTRL_BREAK_EVENT` to it (Windows). After `graceful_timeout_secs` the shim kills the group. An OS stop request (`SIGTERM` from the unit, a console shutdown event on Windows) does the same and records reason `shutdown`; see [ADR 0003](adr/0003-persistent-game-processes.md#shim-shutdown-and-host-reboot) for host reboots.
+A graceful stop runs the stop spec once: the stdin command (after the lines of `before` and `wait_secs`, which count toward the graceful timeout), or the signal of the spec (`SIGTERM` or `SIGINT`) to the game's process group (Linux) or `CTRL_BREAK_EVENT` to it (Windows). After `graceful_timeout_secs` the shim kills the group. An OS stop request (`SIGTERM` from the unit, a console shutdown event on Windows) does the same and records reason `shutdown`; see [ADR 0003](adr/0003-persistent-game-processes.md#shim-shutdown-and-host-reboot) for host reboots.
 
 ## Game process isolation
 
@@ -162,9 +162,9 @@ A single-step server is unchanged: same unit, job, records, spec (no `step` fiel
 
 ### Stop and kill
 
-- Stop: nothing to do when no launch runs (a crashed server settles as stopped). Otherwise the RCON stop command when there is a client, then the shim's graceful stop over IPC, or `systemctl stop` when the shim is not connected (Linux; Windows has no equivalent and goes to the kill). Woven waits the graceful timeout plus 15 s, then kills: the shim's kill, then after 5 s `systemctl kill` or the job's `TerminateJobObject`. The record is cleared when the launch is gone
+- Stop: nothing to do when no launch runs (a crashed server settles as stopped). Otherwise the RCON stop commands when there is a client, then the shim's graceful stop over IPC, or `systemctl stop` when the shim is not connected (Linux; Windows has no equivalent and goes to the kill). Woven waits the graceful timeout plus 15 s, then kills: the shim's kill, then after 5 s `systemctl kill` or the job's `TerminateJobObject`. The record is cleared when the launch is gone
 - Kill: the same kill path at once, for every launch step in parallel
-- Several launch steps stop in reverse start order: each one is stopped (graceful, then kill) before the step started before it. The primary gets the RCON stop and its definition's stop; the server reads `stopping` until every step ended, and a step that survives its kill fails the stop naming it
+- Several launch steps stop in reverse start order: each one is stopped (graceful, then kill) before the step started before it. The primary gets the RCON stop and its definition's stop, the others the `stop` of their step or a signal; the server reads `stopping` until every step ended, and a step that survives its kill fails the stop naming it
 - When the primary step exits on its own (a crash), a guard task stops the other steps in reverse order; the reconciler counts one crash for the server. A non-primary step that is down while the primary runs makes `Runtime::condition` report `degraded`; the server keeps running. Every state report while the server is starting or running carries `degraded_steps` (the keys from `Runtime::degraded_steps`, in start order; empty when all run), and the `degraded` report also says it as text in `detail` (`degraded: <keys>`). A change in the set of down steps is reported again
 - Exits reach `Supervisor` as `Exited`: the launch ends (a crash unless a stop was requested or in progress), the record is cleared and the exit code and the last 50 console lines stay until the next start
 - A launch whose shim is not connected 30 s after it started is checked against its identity on every `status`; a gone process is settled from its `last-exit.json`

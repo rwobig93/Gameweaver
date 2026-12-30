@@ -619,6 +619,7 @@ impl LegacyConverter {
                 options: Vec::new(),
                 extra_args: Vec::new(),
                 primary: None,
+                stop: None,
             });
         }
         steps

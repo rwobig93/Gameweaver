@@ -34,6 +34,17 @@ pub enum Os {
 }
 
 impl Os {
+    /// Every system.
+    pub const ALL: [Self; 2] = [Self::Windows, Self::Linux];
+
+    /// `Windows` or `Linux`, for messages.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Windows => "Windows",
+            Self::Linux => "Linux",
+        }
+    }
+
     /// The operating system this binary was built for (non-Windows targets map to Linux).
     pub const fn current() -> Self {
         if cfg!(windows) {
@@ -507,6 +518,10 @@ pub struct LaunchStep {
     /// OS may set it; without one the last step in start order is the primary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary: Option<bool>,
+    /// How this step is asked to stop; `signal` to its process group when absent. Only for a step
+    /// that is not the primary one, which `stop` of the definition is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<StepStop>,
 }
 
 /// An optional group of arguments declared by the definition.
@@ -572,6 +587,13 @@ pub struct StopSpec {
     /// Single-line command for `stdin` and `rcon`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// Commands sent in order before `command`, over the same way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
+    /// Seconds between the last of `before` and `command`. They count toward
+    /// `graceful_timeout_secs`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wait_secs: u32,
     /// The signal of the methods `signal` and `rcon` on Linux.
     #[serde(default, skip_serializing_if = "StopSignal::is_default")]
     pub signal: StopSignal,
@@ -585,8 +607,58 @@ impl Default for StopSpec {
         Self {
             method: StopMethod::Signal,
             command: None,
+            before: Vec::new(),
+            wait_secs: 0,
             signal: StopSignal::Sigterm,
             graceful_timeout_secs: default_graceful_timeout(),
+        }
+    }
+}
+
+/// Most commands before the command that stops a process.
+pub const MAX_STOP_BEFORE: usize = 4;
+/// Longest wait between the commands and the one that stops a process, in seconds.
+pub const MAX_STOP_WAIT_SECS: u32 = 300;
+
+/// How a step that is not the primary one is asked to stop. It gets the graceful timeout of the
+/// server.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StepStop {
+    /// `signal` or `stdin`. RCON belongs to the primary step.
+    #[serde(default)]
+    pub method: StopMethod,
+    /// Single-line command for `stdin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// Commands sent in order before `command`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
+    /// Seconds between the last of `before` and `command`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wait_secs: u32,
+    /// The signal of the method `signal` on Linux.
+    #[serde(default, skip_serializing_if = "StopSignal::is_default")]
+    pub signal: StopSignal,
+}
+
+impl StepStop {
+    /// The same as the stop of a server, for the checks and the launch.
+    pub fn with_timeout(&self, graceful_timeout_secs: u32) -> StopSpec {
+        let Self {
+            method,
+            command,
+            before,
+            wait_secs,
+            signal,
+        } = self.clone();
+        StopSpec {
+            method,
+            command,
+            before,
+            wait_secs,
+            signal,
+            graceful_timeout_secs,
         }
     }
 }
@@ -930,6 +1002,9 @@ pub struct LaunchPatch {
     /// Replaces the step's `primary` flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary: Option<bool>,
+    /// Replaces how the step is asked to stop (requires an admin).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<StepStop>,
 }
 
 impl LaunchPatch {
@@ -941,6 +1016,7 @@ impl LaunchPatch {
             || self.program.is_some()
             || self.args.is_some()
             || !self.env.is_empty()
+            || self.stop.is_some()
     }
 }
 
@@ -975,6 +1051,9 @@ pub struct StepDefinition {
     /// Allowlisted optional arguments that later layers may toggle.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<LaunchOption>,
+    /// How this step is asked to stop, for a step that is not the primary one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<StepStop>,
 }
 
 impl StepDefinition {
@@ -993,6 +1072,7 @@ impl StepDefinition {
             options,
             extra_args: _,
             primary: _,
+            stop,
         } = step.clone();
         Self {
             os,
@@ -1004,6 +1084,7 @@ impl StepDefinition {
             priority,
             env,
             options,
+            stop,
         }
     }
 
@@ -1019,6 +1100,7 @@ impl StepDefinition {
             priority,
             env,
             options,
+            stop,
         } = self.clone();
         LaunchStep {
             key: key.into(),
@@ -1033,6 +1115,7 @@ impl StepDefinition {
             options,
             extra_args: Vec::new(),
             primary: None,
+            stop,
         }
     }
 }
@@ -1065,6 +1148,12 @@ pub struct StopPatch {
     /// Single-line command of the new `stdin` or `rcon` method.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// Commands of the new method sent before `command`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
+    /// Seconds between the last of `before` and `command`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wait_secs: u32,
     /// Signal of the new `signal` or `rcon` method on Linux; SIGTERM when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<StopSignal>,
@@ -1151,4 +1240,12 @@ const fn default_stall_timeout() -> u32 {
 )]
 const fn is_false(value: &bool) -> bool {
     !*value
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }

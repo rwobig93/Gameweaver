@@ -373,3 +373,35 @@ async fn a_new_shim_version_is_placed_while_a_game_runs_from_the_old_one() {
     assert!(new.exists());
     woven.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_commands_before_the_stop_command_arrive_first_and_leave_time() {
+    let launch = Launch::new().await;
+    let stop = StopSpec {
+        before: vec!["echo saved".to_owned(), "echo flushed".to_owned()],
+        wait_secs: 1,
+        ..stop_stdin("stop", 20)
+    };
+    launch.write_spec(&launch.spec(&[], stop));
+    let woven = launch.start_woven();
+    let mut shim = launch.start_shim();
+    launch.register(&shim).await;
+    assert!(woven.handle.wait_attached(launch.server, LONG).await);
+    assert!(wait_until(LONG, || woven.sink.game_pid().is_some()).await);
+    shim.game_pids.push(woven.sink.game_pid().unwrap());
+    let asked = std::time::Instant::now();
+    woven
+        .handle
+        .request_stop(launch.server, StopMode::Graceful)
+        .await
+        .unwrap();
+    assert_eq!(shim.wait_exit(LONG).await, Some(0));
+    assert!(asked.elapsed() >= Duration::from_secs(1));
+    let lines = woven.sink.lines();
+    let at = |text: &str| lines.iter().position(|line| line.text.contains(text));
+    let (saved, flushed) = (at("saved").unwrap(), at("flushed").unwrap());
+    assert!(saved < flushed, "{lines:?}");
+    assert_eq!(launch.stop_count(), vec!["stdin".to_owned()]);
+    assert_eq!(launch.last_exit().unwrap().reason, ExitReason::Stop);
+    woven.stop().await;
+}

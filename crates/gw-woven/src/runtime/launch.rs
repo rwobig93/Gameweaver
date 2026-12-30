@@ -16,7 +16,7 @@ use gw_common::fs_meta::EntryKind;
 use gw_common::paths::{Confined, FsError};
 use gw_gamedef::{
     Definition, Interpreter, Os, PlaceholderValues, PortRole, Program, QueryProtocol, QuerySpec,
-    ReadinessCheck, StopMethod, StopSignal, build_launch, primary_index,
+    ReadinessCheck, StopMethod, StopSignal, StopSpec, build_launch, primary_index,
 };
 use gw_shim::spec::{
     StopMethod as ShimStopMethod, StopSignal as ShimStopSignal, StopSpec as ShimStopSpec,
@@ -181,12 +181,23 @@ pub struct LaunchPlan {
     /// The shim's stop spec. RCON stops become a signal stop here; Woven sends the RCON
     /// command first when it can.
     pub stop: ShimStopSpec,
-    /// The RCON stop command, when the definition stops over RCON.
-    pub rcon_stop: Option<String>,
+    /// The RCON stop, when the definition stops over RCON.
+    pub rcon_stop: Option<RconCommands>,
     /// How readiness is decided.
     pub readiness: ReadinessPlan,
     /// The query probe for health checks, with its port.
     pub query: Option<(QuerySpec, u16)>,
+}
+
+/// The commands of a stop over RCON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RconCommands {
+    /// Sent in order first.
+    pub before: Vec<String>,
+    /// How long to wait after them.
+    pub wait: Duration,
+    /// Stops the game.
+    pub command: String,
 }
 
 impl fmt::Debug for LaunchPlan {
@@ -283,8 +294,8 @@ pub struct StepProcess {
     pub env: BTreeMap<String, String>,
     /// Names the shim copies from its own environment.
     pub inherit_env: Vec<String>,
-    /// The shim's stop spec: the profile's for the primary, a signal stop with the profile's
-    /// graceful timeout for the others.
+    /// The shim's stop spec: the profile's for the primary; for the others the one of the step, or
+    /// a signal stop, with the profile's graceful timeout.
     pub stop: ShimStopSpec,
 }
 
@@ -459,20 +470,24 @@ pub fn build_set(
         let (mut env, inherit_env) = base_env(&install_dir, os);
         env.extend(profile.iter().flat_map(|p| p.env.clone()));
         env.extend(command.env);
+        let key = command.key;
         steps.push(StepProcess {
-            key: command.key,
+            key: key.clone(),
             index,
             program,
             working_dir: command.working_dir,
             args: command.args,
             env,
             inherit_env,
-            stop: ShimStopSpec {
-                method: ShimStopMethod::Signal,
-                command: None,
-                signal: ShimStopSignal::default(),
-                graceful_timeout_secs,
-            },
+            stop: shim_stop(
+                &definition
+                    .launch
+                    .iter()
+                    .find(|step| step.key == key)
+                    .and_then(|step| step.stop.clone())
+                    .unwrap_or_default()
+                    .with_timeout(graceful_timeout_secs),
+            ),
         });
     }
     let plan = primary_plan(definition, values, &install_dir, &steps[primary])?;
@@ -483,6 +498,27 @@ pub fn build_set(
         plan,
         profile_folders: profile.map_or_default(|p| p.folders),
     })
+}
+
+/// What the shim does for `stop`. It has no RCON: that stop is Woven's, and the shim signals the
+/// game when the unit or the host stops it.
+fn shim_stop(stop: &StopSpec) -> ShimStopSpec {
+    let stdin = stop.method == StopMethod::Stdin;
+    ShimStopSpec {
+        method: if stdin {
+            ShimStopMethod::Stdin
+        } else {
+            ShimStopMethod::Signal
+        },
+        command: stop.command.clone().filter(|_| stdin),
+        before: stop.before.iter().filter(|_| stdin).cloned().collect(),
+        wait_secs: if stdin { stop.wait_secs } else { 0 },
+        signal: match stop.signal {
+            StopSignal::Sigterm => ShimStopSignal::Sigterm,
+            StopSignal::Sigint => ShimStopSignal::Sigint,
+        },
+        graceful_timeout_secs: stop.graceful_timeout_secs,
+    }
 }
 
 /// A folder of the install directory in the place of the user profile of the game account.
@@ -535,24 +571,14 @@ fn primary_plan(
     let inherit_env = process.inherit_env.clone();
     let install_dir = install_dir.to_path_buf();
 
-    let (method, stop_command, rcon_stop) = match definition.stop.method {
-        StopMethod::Signal => (ShimStopMethod::Signal, None, None),
-        StopMethod::Stdin => (ShimStopMethod::Stdin, definition.stop.command.clone(), None),
-        StopMethod::Rcon => (
-            ShimStopMethod::Signal,
-            None,
-            definition.stop.command.clone(),
-        ),
-    };
-    let stop = ShimStopSpec {
-        method,
-        command: stop_command,
-        signal: match definition.stop.signal {
-            StopSignal::Sigterm => ShimStopSignal::Sigterm,
-            StopSignal::Sigint => ShimStopSignal::Sigint,
-        },
-        graceful_timeout_secs: definition.stop.graceful_timeout_secs,
-    };
+    let over_rcon = definition.stop.method == StopMethod::Rcon;
+    let command = definition.stop.command.clone().filter(|_| over_rcon);
+    let rcon_stop = command.map(|command| RconCommands {
+        before: definition.stop.before.clone(),
+        wait: Duration::from_secs(u64::from(definition.stop.wait_secs)),
+        command,
+    });
+    let stop = shim_stop(&definition.stop);
 
     let query = definition
         .query
@@ -899,6 +925,41 @@ mod tests {
     }
 
     #[test]
+    fn a_step_gets_its_own_stop_and_rcon_stays_with_the_game() {
+        let steps = serde_json::json!([
+            {"key": "caves", "executable": "s", "priority": 1,
+             "stop": {"method": "stdin", "command": "down", "before": ["save"], "wait_secs": 2}},
+            {"key": "helper", "executable": "s", "priority": 2, "stop": {"signal": "sigint"}},
+            {"key": "game", "executable": "s", "priority": 3},
+        ]);
+        let stop = serde_json::json!({"stop": {
+            "method": "rcon", "command": "/stop", "before": ["/save"], "wait_secs": 3,
+            "graceful_timeout_secs": 40,
+        }});
+        let set = plan_set(&definition(steps, stop));
+        let [caves, helper, game] = &set.steps[..] else {
+            panic!("three steps");
+        };
+        assert_eq!(caves.stop.method, ShimStopMethod::Stdin);
+        assert_eq!(caves.stop.command.as_deref(), Some("down"));
+        assert_eq!(
+            (&caves.stop.before[..], caves.stop.wait_secs),
+            (&["save".to_owned()][..], 2)
+        );
+        assert_eq!(caves.stop.graceful_timeout_secs, 40);
+        assert_eq!(helper.stop.signal, ShimStopSignal::Sigint);
+        // The shim of the game has no RCON, so it signals.
+        assert_eq!(game.stop.method, ShimStopMethod::Signal);
+        assert!(game.stop.before.is_empty() && game.stop.wait_secs == 0);
+        let rcon = set.plan.rcon_stop.unwrap();
+        assert_eq!(
+            (rcon.before, rcon.command),
+            (vec!["/save".to_owned()], "/stop".to_owned())
+        );
+        assert_eq!(rcon.wait, Duration::from_secs(3));
+    }
+
+    #[test]
     fn several_steps_plan_in_start_order_with_the_primary_last_or_marked() {
         let def = definition(
             serde_json::json!([
@@ -1027,7 +1088,11 @@ mod tests {
         );
         let plan = planned(&rcon, &values).unwrap();
         assert_eq!(plan.stop.method, ShimStopMethod::Signal);
-        assert_eq!(plan.rcon_stop.as_deref(), Some("save-all"));
+        let rcon = plan.rcon_stop.unwrap();
+        assert_eq!(
+            (rcon.command.as_str(), rcon.wait),
+            ("save-all", Duration::ZERO)
+        );
     }
 
     #[test]

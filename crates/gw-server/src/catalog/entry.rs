@@ -111,6 +111,24 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
+    // A stop of more than one command, or of its own for a step.
+    Feature {
+        used: Used::Definition(|definition| {
+            let mut steps = definition.launch.iter();
+            !definition.stop.before.is_empty() || steps.any(|step| step.stop.is_some())
+        }),
+        server: "0.3.0",
+        woven: "0.3.0",
+    },
+    // Save commands for the consoles of named steps.
+    Feature {
+        used: Used::Definition(|definition| {
+            let quiesce = definition.backup.as_ref().and_then(|b| b.quiesce.as_ref());
+            quiesce.is_some_and(|quiesce| !quiesce.steps.is_empty())
+        }),
+        server: "0.3.0",
+        woven: STEP_QUIESCE_WOVEN_VERSION,
+    },
     // The user profile of the game inside its server folder.
     Feature {
         used: Used::Definition(|definition| definition.profile_folder.is_some()),
@@ -159,6 +177,10 @@ const FEATURES: &[Feature] = &[
 fn version(text: &str) -> semver::Version {
     semver::Version::parse(text).unwrap_or_else(|_| semver::Version::new(u64::MAX, 0, 0))
 }
+
+/// Lowest Woven that sends the save commands of a backup to the launch steps they name. An older
+/// one would send them to the primary step only and say nothing.
+pub const STEP_QUIESCE_WOVEN_VERSION: &str = "0.3.0";
 
 /// The lowest Woven version that can run a server with `definition`.
 pub fn woven_for(definition: &Definition) -> semver::Version {

@@ -745,6 +745,7 @@ fn admin_sample(kind: AdminKind) -> (u16, &'static str) {
         ),
         AdminKind::Arguments => (2, r#""launch": [{ "step": "s", "args": [] }]"#),
         AdminKind::Environment => (2, r#""launch": [{ "step": "s", "env": { "A": null } }]"#),
+        AdminKind::StepStop => (2, r#""launch": [{ "step": "s", "stop": {} }]"#),
         AdminKind::Stop => (2, r#""stop": { "method": "signal" }"#),
         AdminKind::Backup => (2, r#""backup": {}"#),
     }

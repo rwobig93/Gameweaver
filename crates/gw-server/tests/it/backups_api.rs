@@ -16,6 +16,7 @@ use gw_db::repo::backups::{BackupRepo, BackupRow, SqlBackupRepo};
 use gw_db::repo::commands::{CommandRepo, SUCCEEDED, SqlCommandRepo};
 use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SqlGameServerRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
+use gw_db::repo::hosts::{HostHello, HostTelemetryRepo, SqlHostRepo};
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::ResultData;
@@ -819,6 +820,59 @@ async fn a_pending_backup_of_a_deleted_server_is_canceled_and_removed() {
                 .unwrap()
                 .unwrap();
             assert_eq!(row.state, "canceled");
+        })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_save_commands_of_named_steps_need_a_woven_that_knows_them() {
+    with_each_backend(|db, _| {
+        Box::pin(async move {
+            let rig = Rig::new(db.clone()).await;
+            let mut game = definition();
+            game["launch"] = json!([
+                { "key": "caves", "executable": "s", "priority": 1 },
+                { "key": "surface", "executable": "s", "priority": 2 },
+                { "key": "surface-windows", "executable": "s.exe", "os": "windows", "priority": 3 }
+            ]);
+            game["backup"]["quiesce"]["steps"] = json!(["surface-windows", "surface", "caves"]);
+            let profiles = SqlProfileRepo::new(db.clone());
+            let mut row = profiles.default_for_game(GAME).await.unwrap().unwrap();
+            row.definition_json = game.to_string();
+            db.tx(move |tx| Box::pin(async move { profiles.update_in(tx, &row, 1).await }))
+                .await
+                .unwrap();
+            let path = format!("/api/v1/servers/{}/backups", rig.world.entities.server_own);
+            for version in ["0.2.0", "0.3.0"] {
+                let hello = HostHello {
+                    os: "linux",
+                    arch: "x86_64",
+                    woven_version: version,
+                    failed_versions: "[]",
+                    capabilities: "[]",
+                };
+                let hosts = SqlHostRepo::new(db.clone());
+                let host = &rig.world.entities.host_own;
+                hosts.set_hello(host, &hello).await.unwrap();
+                let body = Some(json!({}));
+                let (status, body) = rig.send(Who::Owner, Method::POST, &path, body).await;
+                if version == "0.2.0" {
+                    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+                    assert_eq!(body["code"], "woven_too_old");
+                    continue;
+                }
+                assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+                let id = body["id"].as_str().unwrap();
+                let row = rig.backups().repo().get(id).await.unwrap().unwrap();
+                let CommandKind::BackupCreate { plan, .. } =
+                    rig.command(&row.command_id.unwrap()).await
+                else {
+                    panic!("a backup command");
+                };
+                assert_eq!(plan.quiesce.unwrap().steps, ["caves", "surface"]);
+            }
+            rig.world.app.state.shutdown.cancel();
         })
     })
     .await;

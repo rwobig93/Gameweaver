@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::model::ProfileOverlay;
+use crate::model::{ProfileOverlay, StopPatch};
 
 /// Why a document needs an admin to write it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,7 +54,12 @@ pub enum AdminReason {
         /// Launch step key.
         step: String,
     },
-    /// An overlay replaces the stop method or its command.
+    /// An overlay replaces how a launch step is asked to stop.
+    StepStop {
+        /// Launch step key.
+        step: String,
+    },
+    /// An overlay replaces the stop method or its commands.
     Stop,
     /// An overlay replaces the backup spec.
     Backup,
@@ -79,6 +84,8 @@ pub enum AdminKind {
     Arguments,
     /// [`AdminReason::Environment`].
     Environment,
+    /// [`AdminReason::StepStop`].
+    StepStop,
     /// [`AdminReason::Stop`].
     Stop,
     /// [`AdminReason::Backup`].
@@ -87,7 +94,7 @@ pub enum AdminKind {
 
 impl AdminKind {
     /// Every kind.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::ExtraArgs,
         Self::NewResource,
         Self::ResourcePath,
@@ -96,6 +103,7 @@ impl AdminKind {
         Self::Program,
         Self::Arguments,
         Self::Environment,
+        Self::StepStop,
         Self::Stop,
         Self::Backup,
     ];
@@ -120,6 +128,7 @@ impl AdminReason {
             Self::Program { .. } => AdminKind::Program,
             Self::Arguments { .. } => AdminKind::Arguments,
             Self::Environment { .. } => AdminKind::Environment,
+            Self::StepStop { .. } => AdminKind::StepStop,
             Self::Stop => AdminKind::Stop,
             Self::Backup => AdminKind::Backup,
         }
@@ -137,6 +146,7 @@ impl std::fmt::Display for AdminReason {
             Self::Program { step } => write!(f, "program of launch step `{step}`"),
             Self::Arguments { step } => write!(f, "arguments of launch step `{step}`"),
             Self::Environment { step } => write!(f, "environment of launch step `{step}`"),
+            Self::StepStop { step } => write!(f, "stop of launch step `{step}`"),
             Self::Stop => f.write_str("stop method and command"),
             Self::Backup => f.write_str("backup settings"),
         }
@@ -191,16 +201,29 @@ impl ProfileOverlay {
             if !patch.env.is_empty() {
                 push(AdminReason::Environment { step: step() }, json!(patch.env));
             }
+            if let Some(stop) = &patch.stop {
+                push(AdminReason::StepStop { step: step() }, json!(stop));
+            }
             if let Some(extra) = patch.extra_args.as_ref().filter(|a| !a.is_empty()) {
                 push(AdminReason::ExtraArgs { step: step() }, json!(extra));
             }
         }
         if let Some(stop) = &self.stop
-            && (stop.method.is_some() || stop.command.is_some() || stop.signal.is_some())
+            && *stop
+                != (StopPatch {
+                    graceful_timeout_secs: stop.graceful_timeout_secs,
+                    ..StopPatch::default()
+                })
         {
             push(
                 AdminReason::Stop,
-                json!([stop.method, stop.command, stop.signal]),
+                json!([
+                    stop.method,
+                    stop.command,
+                    stop.signal,
+                    stop.before,
+                    stop.wait_secs
+                ]),
             );
         }
         if let Some(backup) = &self.backup {

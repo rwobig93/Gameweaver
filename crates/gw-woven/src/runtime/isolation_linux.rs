@@ -1638,6 +1638,8 @@ mod tests {
             env: BTreeMap::new(),
             inherit_env: Vec::new(),
             stop: gw_shim::spec::StopSpec {
+                before: Vec::new(),
+                wait_secs: 0,
                 method: gw_shim::spec::StopMethod::Signal,
                 command: None,
                 signal: gw_shim::spec::StopSignal::Sigterm,

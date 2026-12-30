@@ -13,6 +13,8 @@ pub const MAX_BACKUP_EXCLUDES: usize = 64;
 pub const MAX_BACKUP_GLOB_BYTES: usize = 256;
 /// Most console commands on each side of a quiesce.
 pub const MAX_QUIESCE_COMMANDS: usize = 16;
+/// Most launch steps that get the quiesce commands: every one of both systems.
+pub const MAX_QUIESCE_STEPS: usize = 8;
 /// Longest quiesce command, in bytes.
 pub const MAX_QUIESCE_COMMAND_BYTES: usize = 1024;
 /// Longest wait after the `before` commands, in seconds.
@@ -61,6 +63,20 @@ pub struct QuiesceSpec {
     /// Where the commands go: the game's console (default) or its RCON port.
     #[serde(default, skip_serializing_if = "QuiesceChannel::is_console")]
     pub via: QuiesceChannel,
+    /// Keys of the launch steps whose consoles get the commands; the primary step's alone when
+    /// empty. A step of the other system is passed over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
+}
+
+impl QuiesceSpec {
+    /// The named steps that run on `os`, in start order.
+    pub fn steps_on(&self, def: &Definition, os: Os) -> Vec<String> {
+        let order = crate::launch::launch_order(def, os);
+        let mut keys: Vec<String> = order.into_iter().map(|step| step.key.clone()).collect();
+        keys.retain(|key| self.steps.contains(key));
+        keys
+    }
 }
 
 /// How quiesce commands reach the game.
@@ -155,6 +171,26 @@ impl BackupSpec {
             return Vec::new();
         };
         let mut out = spec.limits();
+        let steps = spec.quiesce.iter().flat_map(|q| &q.steps);
+        for key in steps {
+            if !def.launch.iter().any(|step| step.key == *key) {
+                out.push((
+                    "backup.quiesce.steps".to_owned(),
+                    format!("no launch step has the key `{key}`"),
+                ));
+            }
+        }
+        if let Some(quiesce) = spec.quiesce.as_ref().filter(|q| !q.steps.is_empty()) {
+            for os in Os::ALL {
+                let named = quiesce.steps_on(def, os);
+                if named.is_empty() && !crate::launch::launch_order(def, os).is_empty() {
+                    out.push((
+                        "backup.quiesce.steps".to_owned(),
+                        format!("no step on {} is named", os.name()),
+                    ));
+                }
+            }
+        }
         for key in &spec.include {
             if def.resource(key).is_none() {
                 out.push((
@@ -211,6 +247,21 @@ impl BackupSpec {
                         ),
                     );
                 }
+            }
+            let mut keys = quiesce.steps.clone();
+            keys.sort();
+            keys.dedup();
+            if keys.len() != quiesce.steps.len() || keys.len() > MAX_QUIESCE_STEPS {
+                push(
+                    "quiesce.steps",
+                    format!("at most {MAX_QUIESCE_STEPS} different steps"),
+                );
+            }
+            if !quiesce.steps.is_empty() && quiesce.via != QuiesceChannel::Console {
+                push(
+                    "quiesce.steps",
+                    "only for the console; RCON belongs to the primary step".to_owned(),
+                );
             }
             if quiesce.wait_secs > MAX_QUIESCE_WAIT_SECS {
                 push(
@@ -274,6 +325,7 @@ mod tests {
                 after: Vec::new(),
                 wait_secs: 9999,
                 via: QuiesceChannel::default(),
+                steps: Vec::new(),
             }),
         }));
         assert_eq!(BackupSpec::issues(&bad).len(), 4);

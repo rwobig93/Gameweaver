@@ -52,12 +52,17 @@ fn default_definition() -> Value {
             { "key": "notes", "kind": "config_file", "content": "raw", "path_linux": "notes.txt" }
         ],
         "launch": [{
+            "key": "caves", "executable": "bin/server",
+            "stop": { "method": "stdin", "command": "quit", "before": ["save"], "wait_secs": 2 }
+        }, {
             "key": "server", "executable": "bin/server",
             "working_dir": "bin",
             "args": ["-port", "{{gw.game_port}}"],
             "options": [{ "key": "log", "args": ["-log"], "enabled": true }]
         }],
-        "stop": { "method": "signal", "signal": "sigint", "graceful_timeout_secs": 60 },
+        "stop": { "method": "rcon", "signal": "sigint", "command": "quit", "before": ["save"],
+            "graceful_timeout_secs": 60 },
+        "backup": { "quiesce": { "before": ["save"], "steps": ["server", "caves"] } },
         "archive_folder": { "linux": "*/Linux" },
         "profile_folder": { "windows": "profile", "linux": "profile" },
         "steam_branch": { "linux": "linux_test" },

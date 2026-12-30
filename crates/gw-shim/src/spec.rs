@@ -63,12 +63,29 @@ pub struct StopSpec {
     /// Single-line command for `stdin`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// Lines for `stdin` before `command`, at most [`MAX_STOP_BEFORE`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
+    /// Seconds between the last of `before` and `command`, as part of the graceful timeout.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wait_secs: u32,
     /// Signal for `signal`; without a meaning on Windows.
     #[serde(default)]
     pub signal: StopSignal,
     /// Seconds the game gets before the shim kills it. The unit's `TimeoutStopSec` must be
     /// longer.
     pub graceful_timeout_secs: u32,
+}
+
+/// Most lines before the stop command.
+pub const MAX_STOP_BEFORE: usize = 4;
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Console log limits.
@@ -352,6 +369,26 @@ impl LaunchSpec {
             }
             (StopMethod::Signal, None) => {}
         }
+        let StopSpec {
+            method,
+            before,
+            wait_secs,
+            ..
+        } = &self.stop;
+        let sent = *method == StopMethod::Stdin || before.is_empty();
+        let good = |line: &String| !line.is_empty() && valid_stdin_line(line);
+        if !sent || before.len() > MAX_STOP_BEFORE || !before.iter().all(good) {
+            return Err(invalid(
+                "stop.before",
+                format!("at most {MAX_STOP_BEFORE} lines, only for the stdin method"),
+            ));
+        }
+        if *wait_secs > 0 && (before.is_empty() || *wait_secs >= self.stop.graceful_timeout_secs) {
+            return Err(invalid(
+                "stop.wait_secs",
+                "needs lines to wait after and must be shorter than the graceful timeout",
+            ));
+        }
         Ok(())
     }
 
@@ -464,6 +501,8 @@ mod tests {
             env: BTreeMap::from([("LANG".to_owned(), "C.UTF-8".to_owned())]),
             inherit_env: vec!["SystemRoot".to_owned()],
             stop: StopSpec {
+                before: Vec::new(),
+                wait_secs: 0,
                 method: StopMethod::Stdin,
                 command: Some("stop".to_owned()),
                 signal: StopSignal::Sigterm,
@@ -603,6 +642,22 @@ mod tests {
                 Box::new(|s| s.stop.command = Some("a\nb".to_owned())),
             ),
             ("stop.command", Box::new(|s| s.stop.command = None)),
+            (
+                "stop.before",
+                Box::new(|s| s.stop.before = vec!["save".to_owned(); MAX_STOP_BEFORE + 1]),
+            ),
+            (
+                "stop.before",
+                Box::new(|s| s.stop.before = vec!["a\nb".to_owned()]),
+            ),
+            ("stop.wait_secs", Box::new(|s| s.stop.wait_secs = 1)),
+            (
+                "stop.wait_secs",
+                Box::new(|s| {
+                    s.stop.before = vec!["save".to_owned()];
+                    s.stop.wait_secs = s.stop.graceful_timeout_secs;
+                }),
+            ),
             (
                 "stop.command",
                 Box::new(|s| s.stop.method = StopMethod::Signal),

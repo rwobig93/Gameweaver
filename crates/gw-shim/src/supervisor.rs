@@ -18,7 +18,7 @@ use crate::last_exit::{FILE_NAME as LAST_EXIT_FILE, LastExit};
 use crate::protocol::{ExitReason, ExitReport, ProtocolPolicy, Stream};
 use crate::spec::LaunchSpec;
 use crate::stdio::{pump_output, stdin_writer};
-use crate::stop::{StopAction, StopCause, StopState, run_stop_spec};
+use crate::stop::{StopAction, StopCause, StopState, run_before, run_stop_spec};
 
 /// How long the shim waits for the game's output to drain after it exits.
 const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
@@ -133,6 +133,8 @@ pub async fn run(
 
     let mut stop = StopState::default();
     let mut deadline: Option<Instant> = None;
+    // When the stop command follows the ones before it.
+    let mut stop_command: Option<Instant> = None;
     let graceful = Duration::from_secs(u64::from(spec.stop.graceful_timeout_secs));
     let status = loop {
         let action = tokio::select! {
@@ -150,6 +152,11 @@ pub async fn run(
                 tracing::info!("shutdown requested; running the stop spec");
                 stop.request(StopCause::Shutdown)
             }
+            () = sleep_until(stop_command.unwrap_or_else(Instant::now)), if stop_command.is_some() => {
+                stop_command = None;
+                run_stop_spec(&spec.stop, game_pid, &stdin);
+                StopAction::None
+            }
             () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
                 tracing::warn!("the game did not stop within the graceful timeout; killing it");
                 deadline = None;
@@ -159,10 +166,14 @@ pub async fn run(
         match action {
             StopAction::None => {}
             StopAction::Graceful => {
-                run_stop_spec(&spec.stop, game_pid, &stdin);
                 deadline = Some(Instant::now() + graceful);
+                match run_before(&spec.stop, &stdin) {
+                    Some(wait) => stop_command = Some(Instant::now() + wait),
+                    None => run_stop_spec(&spec.stop, game_pid, &stdin),
+                }
             }
             StopAction::Kill => {
+                stop_command = None;
                 if let Err(error) = crate::platform::kill_game(&mut child) {
                     tracing::warn!(%error, "cannot kill the game");
                 }

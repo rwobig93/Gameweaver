@@ -246,6 +246,10 @@ fn sample(kind: AdminKind) -> Value {
         AdminKind::Environment => {
             json!({ "launch": [{ "step": "server", "env": { "EXTRA": "1" } }] })
         }
+        // A step the game does not have: the entry has the primary one only.
+        AdminKind::StepStop => {
+            json!({ "launch": [{ "step": "helper", "stop": { "method": "stdin", "command": "quit" } }] })
+        }
         AdminKind::Stop => json!({ "stop": { "method": "stdin", "command": "halt" } }),
         AdminKind::Backup => json!({ "backup": { "include": ["world"] } }),
     };
@@ -270,6 +274,7 @@ fn edited_default(kind: AdminKind) -> Value {
         AdminKind::Program => def["launch"][0]["executable"] = json!("other.jar"),
         AdminKind::Arguments => def["launch"][0]["args"] = json!(["--gui"]),
         AdminKind::Environment => def["launch"][0]["env"] = json!({ "EXTRA": "1" }),
+        AdminKind::StepStop => unreachable!("the entry has no step for one"),
         AdminKind::Stop => def["stop"]["command"] = json!("halt"),
         AdminKind::Backup => def["backup"]["include"] = json!(["world"]),
     }
@@ -322,6 +327,7 @@ impl Route {
         match self {
             // Free-form arguments and new resources never kept a profile from being assigned.
             Self::AssignOnCreate | Self::AssignOnEdit => Some(kind.is_strict()),
+            Self::LinkGame if kind == AdminKind::StepStop => None,
             Self::AcceptDiscovery => {
                 matches!(kind, AdminKind::NewStep | AdminKind::NewResource).then_some(true)
             }
@@ -658,6 +664,7 @@ fn changed_sample(kind: AdminKind) -> Value {
         AdminKind::Program => overlay["launch"][0]["program"]["executable"] = json!("x"),
         AdminKind::Arguments => overlay["launch"][0]["args"] = json!(["-y"]),
         AdminKind::Environment => overlay["launch"][0]["env"]["EXTRA"] = json!("2"),
+        AdminKind::StepStop => overlay["launch"][0]["stop"]["command"] = json!("halt"),
         AdminKind::Stop => overlay["stop"]["command"] = json!("quit"),
         AdminKind::Backup => overlay["backup"]["include"] = json!(["eula"]),
     }

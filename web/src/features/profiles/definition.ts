@@ -59,6 +59,8 @@ export interface LaunchStep {
 	env?: Record<string, string>;
 	options?: LaunchOption[];
 	extra_args?: string[];
+	/** How a step that is not the primary one is asked to stop. */
+	stop?: Record<string, unknown>;
 }
 
 export interface Definition {

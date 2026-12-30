@@ -278,6 +278,8 @@ impl Launch {
 
 pub fn stop_stdin(command: &str, secs: u32) -> StopSpec {
     StopSpec {
+        before: Vec::new(),
+        wait_secs: 0,
         method: StopMethod::Stdin,
         command: Some(command.to_owned()),
         signal: StopSignal::Sigterm,
@@ -287,6 +289,8 @@ pub fn stop_stdin(command: &str, secs: u32) -> StopSpec {
 
 pub fn stop_signal(secs: u32) -> StopSpec {
     StopSpec {
+        before: Vec::new(),
+        wait_secs: 0,
         method: StopMethod::Signal,
         command: None,
         signal: StopSignal::Sigterm,

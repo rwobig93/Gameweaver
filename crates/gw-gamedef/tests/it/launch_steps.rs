@@ -274,3 +274,138 @@ fn a_profile_changes_the_working_folder_with_the_program_only() {
         json!({ "schema_version": 2, "launch": [{ "step": "server", "working_dir": "x" }] });
     assert!(ProfileOverlay::from_json(&alone.to_string()).is_err());
 }
+
+/// A shard game: the caves are a helper of the surface.
+fn shards(caves: &Value, stop: &Value, backup: &Value) -> Definition {
+    let mut caves_step = json!({ "key": "caves", "executable": "bin/s", "priority": 1 });
+    if !caves.is_null() {
+        caves_step["stop"] = caves.clone();
+    }
+    let document = json!({
+        "schema_version": 1,
+        "launch": [caves_step, { "key": "surface", "executable": "bin/s", "priority": 2 }],
+        "stop": stop, "backup": backup,
+    });
+    Definition::from_json(&document.to_string()).unwrap()
+}
+
+#[test]
+fn a_step_and_a_server_have_their_own_stop_with_commands_before_it() {
+    let own = json!({ "method": "stdin", "command": "c_shutdown()" });
+    let server = json!({
+        "method": "stdin", "command": "/stop", "before": ["/save"], "wait_secs": 5,
+        "graceful_timeout_secs": 60,
+    });
+    let saves = json!({ "quiesce": { "before": ["c_save()"], "steps": ["caves", "surface"] } });
+    let good = shards(&own, &server, &saves);
+    assert!(validate_definition(&good).is_ok());
+    let quiesce = good.backup.as_ref().unwrap().quiesce.as_ref().unwrap();
+    assert_eq!(quiesce.steps_on(&good, Os::Linux), ["caves", "surface"]);
+
+    let nothing = Value::Null;
+    let plain = json!({});
+    let with = |field: &str, value: Value| {
+        let mut stop = server.clone();
+        stop[field] = value;
+        stop
+    };
+    let step = |stop: Value| shards(&stop, &plain, &plain);
+    let bad = [
+        (
+            step(json!({ "method": "rcon", "command": "x" })),
+            "launch[0].stop.method",
+        ),
+        (step(json!({ "method": "stdin" })), "launch[0].stop.command"),
+        (
+            step(json!({ "method": "stdin", "command": "a\nb" })),
+            "launch[0].stop.command",
+        ),
+        (step(json!({ "before": ["x"] })), "launch[0].stop.before"),
+        (
+            step(json!({ "method": "stdin", "command": "x", "before": ["y"], "wait_secs": 200 })),
+            "launch[0].stop.wait_secs",
+        ),
+        (
+            shards(&nothing, &with("before", json!([])), &plain),
+            "stop.wait_secs",
+        ),
+        (
+            shards(
+                &nothing,
+                &with("before", json!(["a", "b", "c", "d", "e"])),
+                &plain,
+            ),
+            "stop.before",
+        ),
+        (
+            shards(&nothing, &with("before", json!(["a\nb"])), &plain),
+            "stop.before[0]",
+        ),
+        (
+            shards(&nothing, &with("before", json!([" "])), &plain),
+            "stop.before[0]",
+        ),
+        (
+            shards(&nothing, &with("wait_secs", json!(60)), &plain),
+            "stop.wait_secs",
+        ),
+    ];
+    for (definition, at) in bad {
+        let errors = validate_definition(&definition).unwrap_err();
+        assert!(
+            errors.issues.iter().any(|i| i.location == at),
+            "{at}: {errors}"
+        );
+    }
+    for steps in [json!(["other"]), json!(["caves", "caves"])] {
+        let quiesce = json!({ "quiesce": { "before": ["s"], "steps": steps } });
+        assert!(validate_definition(&shards(&nothing, &plain, &quiesce)).is_err());
+    }
+    let rcon = json!({ "quiesce": { "before": ["s"], "via": "rcon", "steps": ["caves"] } });
+    assert!(validate_definition(&shards(&nothing, &plain, &rcon)).is_err());
+
+    // The primary step has the stop of the server.
+    let mut primary = good.clone();
+    primary.launch[0].primary = Some(true);
+    let errors = validate_definition(&primary).unwrap_err();
+    assert_eq!(errors.issues[0].location, "launch[0].stop");
+}
+
+#[test]
+fn a_layer_replaces_the_stop_of_a_step_and_needs_an_admin() {
+    let base = shards(&Value::Null, &json!({}), &json!({}));
+    let overlay = |patch: Value| {
+        let document = json!({ "schema_version": 2, "launch": [patch] });
+        ProfileOverlay::from_json(&document.to_string()).unwrap()
+    };
+    let stop = json!({ "method": "stdin", "command": "c_shutdown()" });
+    let own = overlay(json!({ "step": "caves", "stop": stop }));
+    let checked = gw_gamedef::validate_overlay(&own).unwrap();
+    assert!(checked.requires_admin());
+    assert_eq!(own.required_version(), 2);
+    let resolved = resolve(&base, None, &own);
+    let command = resolved.launch[0]
+        .step
+        .stop
+        .as_ref()
+        .unwrap()
+        .command
+        .clone();
+    assert_eq!(command.as_deref(), Some("c_shutdown()"));
+    assert_eq!(
+        resolved.launch[0].stop_provenance,
+        gw_gamedef::Layer::ServerOverride
+    );
+
+    // The default stop takes it away again.
+    let back = overlay(json!({ "step": "caves", "stop": {} }));
+    let resolved = resolve(&base, Some(&own), &back);
+    assert_eq!(resolved.launch[0].step.stop, None);
+
+    let more = json!({ "schema_version": 2, "stop": { "before": ["save"] } });
+    let more = ProfileOverlay::from_json(&more.to_string()).unwrap();
+    assert!(
+        gw_gamedef::validate_overlay(&more).is_err(),
+        "it needs its method"
+    );
+}

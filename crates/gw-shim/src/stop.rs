@@ -5,6 +5,8 @@
 //! the graceful timeout passes. A kill request kills at once. The first request decides the
 //! recorded reason.
 
+use std::time::Duration;
+
 use crate::protocol::{ExitReason, StopMode};
 use crate::spec::{StopMethod, StopSpec};
 use crate::stdio::StdinSender;
@@ -82,7 +84,19 @@ impl StopState {
     }
 }
 
-/// Runs the stop spec against the game.
+/// Writes the lines that come before the stop command. Returns how long to wait for the game to
+/// take them; `None` when there is nothing to wait for.
+pub fn run_before(spec: &StopSpec, stdin: &StdinSender) -> Option<Duration> {
+    for line in &spec.before {
+        if let Err(error) = stdin.send(line) {
+            tracing::warn!(%error, "cannot send a command before the stop command");
+        }
+    }
+    let waits = !spec.before.is_empty() && spec.wait_secs > 0;
+    waits.then(|| Duration::from_secs(u64::from(spec.wait_secs)))
+}
+
+/// Asks the game to stop, after [`run_before`].
 pub fn run_stop_spec(spec: &StopSpec, game_pid: Option<u32>, stdin: &StdinSender) {
     match spec.method {
         StopMethod::Stdin => {

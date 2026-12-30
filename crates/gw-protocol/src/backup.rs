@@ -19,6 +19,8 @@ pub const MAX_BACKUP_EXCLUDES: usize = 64;
 pub const MAX_BACKUP_GLOB_BYTES: usize = 256;
 /// Most console commands on each side of a quiesce.
 pub const MAX_QUIESCE_COMMANDS: usize = 16;
+/// Most launch steps that get them.
+pub const MAX_QUIESCE_STEPS: usize = 4;
 /// Longest wait after the `before` commands, in seconds.
 pub const MAX_QUIESCE_WAIT_SECS: u32 = 300;
 /// Largest raw chunk a `backup_read` returns; its base64 form stays below
@@ -58,6 +60,10 @@ pub struct Quiesce {
     /// Where the commands go.
     #[serde(default, skip_serializing_if = "QuiesceVia::is_console")]
     pub via: QuiesceVia,
+    /// Launch steps of the host's system whose consoles get the commands; the primary step alone
+    /// when empty. An older Woven ignores it, so the server does not send it one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
 }
 
 /// How quiesce commands reach the game.
@@ -154,6 +160,10 @@ impl crate::limits::Validate for BackupPlan {
         if let Some(quiesce) = &self.quiesce {
             console_commands("plan.quiesce.before", &quiesce.before)?;
             console_commands("plan.quiesce.after", &quiesce.after)?;
+            limits::count("plan.quiesce.steps", quiesce.steps.len(), MAX_QUIESCE_STEPS)?;
+            for step in &quiesce.steps {
+                limits::name("plan.quiesce.steps", step)?;
+            }
             if quiesce.wait_secs > MAX_QUIESCE_WAIT_SECS {
                 return Err(ValidationError::new("plan.quiesce.wait_secs", "too long"));
             }
@@ -204,6 +214,7 @@ mod tests {
             after: vec!["save-on".into()],
             wait_secs: 5,
             via: QuiesceVia::Rcon,
+            steps: Vec::new(),
         });
         assert!(p.validate().is_ok());
         p.quiesce = Some(Quiesce {
