@@ -350,6 +350,10 @@ fn filesystem_access_goes_through_confined_paths_except_where_listed() {
                 "pinned SteamCMD bootstrap into the Woven-owned SteamCMD tree",
             ),
             (
+                "src/steamcmd/client.rs",
+                "opens the published library to Woven: modes only, by the SteamCMD account in its own folder",
+            ),
+            (
                 "src/steamcmd/relay.rs",
                 "Woven-owned runscript and socket files",
             ),
