@@ -355,15 +355,21 @@ async fn accept(
     }
     .filter(|entry| entry.digest() == body.digest)
     .ok_or_else(changed)?;
+    let applier = Applier::new(db, state.settings.as_deref(), &state.auth)?;
     let cause = if manager.is_linked() {
         Cause::Update
     } else {
+        let (untouched, _) = applier
+            .untouched(&game, entry)
+            .await
+            .map_err(ApiError::internal)?;
         Cause::Link {
             owner: None,
             unasked: true,
+            edited: !untouched,
         }
     };
-    let attempt = Applier::new(db, state.settings.as_deref(), &state.auth)?
+    let attempt = applier
         .attempt(&game, &entry.link_target(), cause, None, true)
         .await?;
     if let Attempt::Held(held) = attempt {

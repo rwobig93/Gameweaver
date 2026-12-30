@@ -121,6 +121,9 @@ pub enum Cause {
         owner: Option<String>,
         /// Nobody asked for it, so a game that somebody unlinked stays as it is.
         unasked: bool,
+        /// Somebody may have changed the game. What the entry replaces in one that nobody changed
+        /// came with an earlier release or from Steam and is no loss.
+        edited: bool,
     },
     /// The entry changed; the game already follows it.
     Update,
@@ -326,7 +329,10 @@ impl Plan {
             }
             Cause::Link { .. } => overlay_between(next, &names.renamed(old.clone())),
         };
-        outcome.not_moved = kept.lost;
+        let edited = !matches!(cause, Cause::Link { edited: false, .. });
+        if edited {
+            outcome.not_moved = kept.lost;
+        }
         let beneath = (kept.overlay != ProfileOverlay::default()).then_some(kept.overlay);
 
         // Every profile above the old default was written for it, so the differences go below
@@ -491,6 +497,7 @@ impl Plan {
                 .values()
                 .any(|name| host_os(name) == Some(os))
         };
+        let mut lost = Vec::new();
         let followed = before.followed.after(
             target,
             matches!(cause, Cause::Update),
@@ -499,8 +506,11 @@ impl Plan {
                 linux: runs(Os::Linux),
             },
             &at,
-            &mut outcome.not_moved,
+            &mut lost,
         );
+        if edited {
+            outcome.not_moved.append(&mut lost);
+        }
 
         let expected = before.default.as_ref().map(|row| row.version);
         let default = match before.default {
@@ -700,6 +710,7 @@ impl Links {
         let cause = Cause::Link {
             owner: None,
             unasked: true,
+            edited: true,
         };
         self.replace_in(tx, game, target, &cause, false, Box::new(|_| Ok(())))
             .await

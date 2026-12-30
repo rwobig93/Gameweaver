@@ -6,8 +6,8 @@ use crate::authz::{Case, Relation, Who, World, authz_cases, case};
 use crate::catalog_source::{MINECRAFT, Publish, Source, built_in, document};
 use crate::harness::with_each_backend;
 use crate::profile_layers_api::{
-    ENTRY, GAME, LINK, admin, default_of, finish, insert_profile, insert_server, motd, profile_row,
-    send, setup, until,
+    ENTRY, GAME, LINK, PREVIEW, admin, default_of, finish, insert_profile, insert_server, motd,
+    profile_row, send, setup, until,
 };
 use crate::woven_session::{FakeWoven, Identity, hello, serve, stop};
 
@@ -211,6 +211,49 @@ async fn a_take_over_lists_what_could_not_be_moved() {
         // Told once: the next run has nothing to do.
         source.run().await;
         assert_eq!(source.notices().await, [lost]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_lost_of_a_game_that_nobody_edited() {
+    with_each_backend(|db, _| async move {
+        let source = source(&db, &released()).await;
+        // Exactly what the release added, while the entry has another check and other systems.
+        let was = document(RELEASED)["version_check"].clone();
+        let row = gw_db::repo::game_files::VersionCheckRow {
+            game_id: GAME.to_owned(),
+            enabled: true,
+            auto_fetch: true,
+            config_json: was["config"].to_string(),
+            allowed_download_hosts: was["allowed_download_hosts"].to_string(),
+            configured_by: None,
+            updated_at: "2026-01-01T00:00:00.000Z".into(),
+            last_checked_at: None,
+            last_error: String::new(),
+        };
+        let files = SqlGameFileRepo::new(db.clone());
+        db.tx(move |tx| Box::pin(async move { files.put_check_in(tx, &row).await }))
+            .await
+            .unwrap();
+        source.publish(
+            "github",
+            &changed(1, |e| {
+                e["version_check"]["config"]["version_selector"] = json!("$.latest.snapshot");
+            }),
+        );
+        // A preview does not know who asks, and still finds what an earlier release added.
+        let (status, seen) = admin(&source.world)(Method::GET, PREVIEW, None).await;
+        assert_eq!(status, StatusCode::OK, "{seen}");
+        assert_eq!(seen["not_moved"], json!([]), "{seen}");
+        let report = source.run().await;
+        assert_eq!(report.applied.linked, 1, "{report}");
+        assert_eq!(source.notices().await, Vec::<String>::new());
+        let events = source.world.app.audit.events();
+        let mut links = events.iter().filter(|e| e.action == "game.catalog_link");
+        let event = links.next().unwrap();
+        assert!(!event.summary.contains("lost"), "{}", event.summary);
+        assert_eq!(event.changes, None);
     })
     .await;
 }
@@ -557,6 +600,7 @@ async fn a_game_unlinked_during_a_run_is_not_linked_by_it() {
             let cause = Cause::Link {
                 owner: None,
                 unasked,
+                edited: true,
             };
             applier.attempt(&game, &entry, cause, None, false).await
         };

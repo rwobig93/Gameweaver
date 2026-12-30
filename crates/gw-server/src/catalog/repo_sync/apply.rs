@@ -469,12 +469,17 @@ impl Applier {
         let cause = Cause::Link {
             owner: None,
             unasked: true,
+            edited: !untouched,
         };
         self.step(game, entry, cause, Some(version), applied).await
     }
 
     /// Whether nobody edited `game`, and the version of its default profile that says so.
-    async fn untouched(&self, game: &GameRow, entry: &CatalogGame) -> anyhow::Result<(bool, i64)> {
+    pub async fn untouched(
+        &self,
+        game: &GameRow,
+        entry: &CatalogGame,
+    ) -> anyhow::Result<(bool, i64)> {
         let default = SqlProfileRepo::new(self.db.clone())
             .default_for_game(&game.id)
             .await?;
@@ -684,14 +689,17 @@ impl Applier {
     }
 }
 
-struct Released {
-    systems: Systems,
+/// An entry as earlier releases added it.
+pub struct Released {
+    /// Its systems.
+    pub systems: Systems,
     definition: Definition,
-    check: Option<EntryCheck>,
+    /// Its version check.
+    pub check: Option<EntryCheck>,
 }
 
 /// `id` as earlier releases added it.
-fn released(id: &str) -> Option<Released> {
+pub fn released(id: &str) -> Option<Released> {
     #[derive(Deserialize)]
     struct Document {
         definition: serde_json::Value,

@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use super::checks::CheckedGame;
 use super::link::LinkTarget;
 use super::manual::version_check::{CheckSetup, VersionCheckConfig};
+use super::repo_sync::apply::released;
+use super::source::GameSource;
 use super::systems::Systems;
 
 /// The descriptive fields of an entry as a game has them, kept to tell later what somebody
@@ -110,7 +112,12 @@ impl Followed {
         let had = Systems::of(&game);
         game.supports_windows = info.supports_windows || used.windows;
         game.supports_linux = info.supports_linux || used.linux;
-        if !update && had.any() && Systems::of(&game) != had {
+        // Those of a Steam game come from Steam and those of a release from its catalog, so nobody
+        // chose them.
+        let chosen = game.source_kind == GameSource::Manual.as_str();
+        let released = released(&target.entry.id);
+        let chosen = chosen && !released.as_ref().is_some_and(|r| r.systems == had);
+        if !update && chosen && had.any() && Systems::of(&game) != had {
             lost.push(Difference {
                 location: "game.systems".to_owned(),
                 message: "the systems of the entry apply".to_owned(),
@@ -126,7 +133,11 @@ impl Followed {
         let check = match (&entry.version_check, &self.check) {
             (Some(setup), None) => Some(setup.to_row(&game.id, None, at)),
             (Some(setup), Some(row)) => {
-                if !update && !same_check(row, &setup.allowed_download_hosts, &setup.config) {
+                let released = released.as_ref().and_then(|r| r.check.as_ref());
+                let known = same_check(row, &setup.allowed_download_hosts, &setup.config)
+                    || released
+                        .is_some_and(|c| same_check(row, &c.allowed_download_hosts, &c.config));
+                if !update && !known {
                     lost.push(Difference {
                         location: "game.version_check".to_owned(),
                         message: "the version check of the entry applies".to_owned(),

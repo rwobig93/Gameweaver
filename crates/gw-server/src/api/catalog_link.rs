@@ -225,6 +225,7 @@ async fn preview(
             Cause::Link {
                 owner: None,
                 unasked: false,
+                edited: true,
             },
             true,
             Box::new(|_| Ok(())),
@@ -287,6 +288,7 @@ async fn link(
             Cause::Link {
                 owner: authz.account_id().map(str::to_owned),
                 unasked: false,
+                edited: true,
             },
             false,
             Box::new(move |outcome| {
