@@ -429,6 +429,14 @@ pub trait GameServerRepo: Send + Sync {
         reason: Option<&str>,
         at: &str,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
+    /// Record the build a host installed; a server that had no files yet, or was being installed
+    /// or updated, is then stopped. Any other state stays. Returns whether something changed.
+    fn set_installed(
+        &self,
+        id: &str,
+        build_version: &str,
+        at: &str,
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
     /// Record the launch steps Woven reported as down, in start order; empty when every step
     /// runs. [`DbError::NotFound`] when unknown.
     fn set_degraded_steps(
@@ -608,6 +616,11 @@ mod sql {
         "UPDATE game_servers SET desired_state = $2, updated_at = $3 WHERE id = $1";
     pub const SET_ACTUAL: &str = "UPDATE game_servers SET actual_state = $2, state_reason = $3, \
         state_changed_at = $4 WHERE id = $1";
+    pub const SET_BUILD: &str = "UPDATE game_servers SET build_version = $2 \
+        WHERE id = $1 AND build_version <> $2";
+    pub const SET_PLACED: &str = "UPDATE game_servers SET actual_state = 'stopped', \
+        state_reason = NULL, state_changed_at = $2 \
+        WHERE id = $1 AND actual_state IN ('not_installed', 'installing', 'updating')";
     pub const SET_DEGRADED: &str = "UPDATE game_servers SET degraded_steps = $2 WHERE id = $1";
     pub const GET_DEGRADED: &str = "SELECT degraded_steps FROM game_servers WHERE id = $1";
     pub const SET_OWNER: &str = "UPDATE game_servers SET owner_id = $2, updated_at = $3, \
@@ -928,6 +941,34 @@ impl GameServerRepo for SqlGameServerRepo {
             .execute(pool)
             .await?
             .rows_affected()))
+    }
+
+    async fn set_installed(
+        &self,
+        id: &str,
+        build_version: &str,
+        at: &str,
+    ) -> Result<bool, DbError> {
+        let (id, build, at) = (id.to_owned(), build_version.to_owned(), at.to_owned());
+        self.db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    let version = in_tx!(tx, |c| sqlx::query(sql::SET_BUILD)
+                        .bind(&id)
+                        .bind(&build)
+                        .execute(c)
+                        .await?
+                        .rows_affected());
+                    let state = in_tx!(tx, |c| sqlx::query(sql::SET_PLACED)
+                        .bind(&id)
+                        .bind(&at)
+                        .execute(c)
+                        .await?
+                        .rows_affected());
+                    Ok(version + state > 0)
+                })
+            })
+            .await
     }
 
     async fn of_game_in(&self, tx: &mut Tx, game_id: &str) -> Result<Vec<GameServerRow>, DbError> {

@@ -8,6 +8,10 @@
 //! - A change into `crashed` or `failed` announces a `server_crashed`
 //!   event to the server's owner, to the accounts watching it that can still view it and to
 //!   the owner's personal channels, at most once per [`NOTICE_INTERVAL`] per server.
+//! - When an install or update succeeds, the installed build is stored and a server that had
+//!   no files yet is stopped, which makes it startable: Woven reports states only when it
+//!   starts or stops a server. The inventory of a host, sent on every connection, repeats the
+//!   installed builds, so a result missed here is caught up with.
 //! - When the uninstall a deletion waits for succeeds, the server is removed; when it fails,
 //!   the deletion is given up and the server stays.
 
@@ -20,7 +24,7 @@ use gw_db::repo::commands::{self as states, CommandRepo};
 use gw_db::repo::game_servers::{ACTUAL_STATES, GameServerRepo, GameServerRow};
 use gw_protocol::browser::{EventPayload, NotificationLevel};
 use gw_protocol::envelope::Body;
-use gw_protocol::event::Event;
+use gw_protocol::event::{Event, ResultData};
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -94,6 +98,10 @@ pub fn start(service: Arc<ServerService>, shutdown: CancellationToken) -> JoinHa
         .woven
         .hub()
         .subscribe_inbound(InboundKind::ServerState);
+    let mut inventories = service
+        .woven
+        .hub()
+        .subscribe_inbound(InboundKind::Inventory);
     let mut finished = service.commands().subscribe_finished();
     tokio::spawn(async move {
         sweep(&service).await;
@@ -106,6 +114,10 @@ pub fn start(service: Arc<ServerService>, shutdown: CancellationToken) -> JoinHa
                         frame.withhold();
                         tracing::warn!(%error, host = %frame.host_id, "cannot store a server state");
                     }
+                }
+                frame = inventories.recv() => {
+                    let Some(frame) = frame else { break };
+                    on_inventory(&service, &frame).await;
                 }
                 done = finished.recv() => match done {
                     Ok(done) => on_finished(&service, &done).await,
@@ -223,8 +235,75 @@ async fn notify_failure(service: &ServerService, row: &GameServerRow, exit_code:
     service.announce(row, &event).await;
 }
 
-/// A command finished: settle the deletion that waited for it, if any.
+/// Store the builds a host lists for its own servers.
+async fn on_inventory(service: &ServerService, inbound: &Inbound) {
+    let Body::Event(Event::Inventory(inventory)) = &inbound.envelope.body else {
+        return;
+    };
+    for installed in &inventory.servers {
+        if let Some(build) = installed.version.as_deref() {
+            let id = installed.server_id.to_string();
+            note_installed(service, &id, &inbound.host_id, build).await;
+        }
+    }
+}
+
+/// The host `host_id` holds `build` of server `id`: store it, make a server that had no files
+/// startable and publish the change.
+async fn note_installed(service: &ServerService, id: &str, host_id: &str, build: &str) {
+    match service.repo.get(id).await {
+        Ok(row) if row.host_id == host_id => {}
+        Ok(_) | Err(DbError::NotFound) => return,
+        Err(error) => {
+            tracing::warn!(%error, server = %id, "cannot read an installed server");
+            return;
+        }
+    }
+    match service
+        .repo
+        .set_installed(id, build, &timestamp(now()))
+        .await
+    {
+        Ok(false) => {}
+        Ok(true) => {
+            if let Ok(row) = service.repo.get(id).await {
+                publish(&service.events, &row);
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, server = %id, "cannot record an installed server");
+        }
+    }
+}
+
+/// Store the build a finished install or update left on the host.
+async fn settle_install(service: &ServerService, done: &Finished) {
+    let Some(
+        ResultData::ManualInstalled { build_version, .. }
+        | ResultData::SteamInstalled { build_version, .. },
+    ) = &done.data
+    else {
+        return;
+    };
+    match service.commands().repo().get(&done.command_id).await {
+        Ok(Some(row)) => {
+            if let Some(server) = &row.server_id {
+                note_installed(service, server, &row.host_id, build_version).await;
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(%error, command = %done.command_id, "cannot read a finished install");
+        }
+    }
+}
+
+/// A command finished: record what it installed and settle the deletion that waited for it, if
+/// any.
 async fn on_finished(service: &ServerService, done: &Finished) {
+    if done.state == states::SUCCEEDED {
+        settle_install(service, done).await;
+    }
     match service.repo.profiles_in_transit().await {
         Ok(open) if open.contains(&done.command_id) => {
             settle_profile(service, &done.command_id).await;

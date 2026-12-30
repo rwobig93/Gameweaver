@@ -1618,6 +1618,20 @@ async fn a_command_with_a_manual_plan_reaches_the_manual_installer() {
     let result = rig.result(rollback.command_id).await;
     assert_eq!(result.outcome, Outcome::Succeeded, "{result:?}");
     assert!(!jar.exists());
+    // The result names no version, so the inventory goes out before it.
+    let listed = rig
+        .link
+        .outbox_frames
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(_, _, body)| match body {
+            Body::Event(gw_protocol::event::Event::Inventory(inventory)) => {
+                inventory.servers.iter().any(|s| s.server_id == server)
+            }
+            _ => false,
+        });
+    assert!(listed, "the rollback reports what the host now holds");
     let again = command(CommandKind::ServerRollback { server_id: server });
     rig.send(&again).await;
     assert_eq!(

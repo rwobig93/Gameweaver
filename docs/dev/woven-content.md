@@ -40,7 +40,7 @@ Discovery (`DiscoverySpec`: `enabled`, `delay_secs` 1 to 600, default 20, `stop_
 
 Plan: the server sends the plan in the `manual` field of `server_install` and `server_update` ([protocol](protocol.md#manual-install-plan)). `CommandPlans` validates it again, parses its definition and turns it into a `ManualPlan` (`invalid_plan` otherwise); an update takes the game id from the local `servers` row. `ManualInstaller::install` writes that row (game id, build version and definition) before anything is downloaded, which is what the runtime launches from. `install_manual::register_for_host` builds the installer from the enrollment (server URL, client identity loaded per request), the isolation config, `<state_dir>/staging` and the configured Java; without an enrollment it registers nothing.
 
-Rollback: `server_rollback` calls `ManualInstaller::rollback`, which refuses a running server and answers `no_previous` when no previous files are kept. It is not cancelable once started, since a half-restored directory is worse than either version.
+Rollback: `server_rollback` calls `ManualInstaller::rollback`, which refuses a running server and answers `no_previous` when no previous files are kept. It is not cancelable once started, since a half-restored directory is worse than either version. Its result names no version, so the handler queues an inventory before it, which tells the server the build that is back.
 
 `exec/tests.rs` sends real commands through the executor: an invalid plan fails with `invalid_plan` before any file is written, a valid one installs and stores the definition, a command without a plan reaches the handler registered before, and a rollback restores the previous files once.
 

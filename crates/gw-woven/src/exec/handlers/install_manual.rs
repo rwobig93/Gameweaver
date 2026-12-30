@@ -23,6 +23,7 @@ use crate::install::{
     InstallError, IsolatedEnv, ManualInstalled, ManualInstaller, ManualPlan, NetSources,
     ProgressSink,
 };
+use crate::inventory::{self, InventoryCollector};
 use crate::keystore::Keystore;
 
 /// How often a long install tells the watchdog it is alive.
@@ -286,6 +287,12 @@ impl Handler for RollbackManual {
                     done = &mut rollback => break done?,
                     () = tokio::time::sleep(TOUCH_INTERVAL) => ctx.touch(),
                 }
+            }
+            // The result carries no version: the inventory tells the server which one is back.
+            if let Err(error) =
+                inventory::report(&InventoryCollector::default(), ctx.state(), ctx.outbox()).await
+            {
+                tracing::warn!(%error, "cannot report the version after a rollback");
             }
             Ok(None)
         })

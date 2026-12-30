@@ -244,6 +244,50 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
         Err(DbError::NotFound)
     ));
 
+    // An installed build is recorded without touching the state of a server that has files; one
+    // without files, or in the middle of an install, is stopped by it.
+    assert!(
+        repo.set_installed(&alpha.id, "1.0", T1)
+            .await
+            .expect("installed")
+    );
+    let now = repo.get(&alpha.id).await.expect("get");
+    assert_eq!(
+        (now.build_version.as_str(), now.actual_state.as_str()),
+        ("1.0", "running")
+    );
+    assert!(
+        !repo
+            .set_installed(&alpha.id, "1.0", T1)
+            .await
+            .expect("same build")
+    );
+    for state in ["not_installed", "installing", "updating"] {
+        repo.set_actual(&alpha.id, state, Some("user"), T1)
+            .await
+            .expect("state");
+        assert!(
+            repo.set_installed(&alpha.id, "1.0", T1)
+                .await
+                .expect("placed"),
+            "{state}"
+        );
+        let now = repo.get(&alpha.id).await.expect("get");
+        assert_eq!(now.actual_state, "stopped", "{state}");
+        assert_eq!(now.state_reason, None, "{state}");
+    }
+    assert!(
+        !repo
+            .set_installed(&new_id(), "1.0", T1)
+            .await
+            .expect("unknown server")
+    );
+    repo.set_actual(&alpha.id, "running", None, T1)
+        .await
+        .expect("running again");
+    let now = repo.get(&alpha.id).await.expect("get");
+    assert_eq!(now.version, 2);
+
     // Degraded steps are stored apart from the row, replaced as a whole and empty by default.
     assert_eq!(
         repo.degraded_steps(&alpha.id).await.expect("steps"),

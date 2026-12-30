@@ -19,8 +19,9 @@ use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_protocol::command::{Command, CommandKind};
 use gw_protocol::envelope::Body;
-use gw_protocol::event::{Event, Outcome, ServerRunState};
+use gw_protocol::event::{CommandResult, Event, Outcome, ResultData};
 use gw_protocol::install::{ArtifactSource, HashKind, Layout};
+use gw_protocol::inventory::{InstalledServer, Inventory};
 use gw_protocol::limits::Validate;
 use harness::with_each_backend;
 use serde_json::{Value, json};
@@ -200,6 +201,49 @@ async fn finish(woven: &mut FakeWoven, command: Uuid) {
     woven.result(command, Outcome::Succeeded).await;
 }
 
+/// Answers an install or update the way the manual installer does.
+async fn finish_installed(woven: &mut FakeWoven, command: Uuid, version: &str) {
+    woven.ack(command).await;
+    woven
+        .send(Body::Result(CommandResult {
+            command_id: command,
+            outcome: Outcome::Succeeded,
+            data: Some(ResultData::ManualInstalled {
+                build_version: version.to_owned(),
+                artifact_sha256: "0".repeat(64),
+                previous_kept: true,
+                discovered_files: Vec::new(),
+            }),
+        }))
+        .await;
+}
+
+fn inventory(server_id: Uuid, version: &str) -> Body {
+    Body::Event(Event::Inventory(Inventory {
+        servers: vec![InstalledServer {
+            server_id,
+            game_id: GAME.into(),
+            version: Some(version.to_owned()),
+            size_bytes: 0,
+            launch_values_hash: None,
+        }],
+        ..Inventory::default()
+    }))
+}
+
+/// Waits until the server at `path` is stopped with `version` installed.
+async fn holds(world: &World, path: &str, version: &str) {
+    let mut last = Value::Null;
+    for _ in 0..200 {
+        last = send(world, Method::GET, path, None).await.1;
+        if last["actual_state"] == "stopped" && last["build_version"] == version {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    panic!("not stopped with version {version}: {last}");
+}
+
 /// The next command that is not desired state or launch values.
 async fn next(woven: &mut FakeWoven) -> Command {
     loop {
@@ -284,26 +328,13 @@ async fn manual_installs_carry_their_plan_and_need_the_license_accepted() {
         assert_eq!(acceptance.by, world.admin.0.id);
         assert_ne!(acceptance.at, "", "the acceptance has a time");
         assert_eq!(plan.definition["launch"][0]["executable"], "server.jar");
-        finish(&mut woven, install.command_id).await;
-        woven
-            .send(Body::Event(Event::ServerState {
-                server_id: *server_id,
-                state: ServerRunState::Stopped,
-                detail: None,
-                exit_code: None,
-                config_hash: None,
-                console_tail: Vec::new(),
-                degraded_steps: Vec::new(),
-            }))
-            .await;
         let path = format!("{SERVERS}/{id}");
-        for _ in 0..100 {
-            let (_, read) = send(&world, Method::GET, &path, None).await;
-            if read["actual_state"] == "stopped" {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(30)).await;
-        }
+        let (_, before) = send(&world, Method::GET, &path, None).await;
+        assert_eq!(before["actual_state"], "not_installed");
+
+        // The result alone makes the server startable: Woven sends no state after an install.
+        finish_installed(&mut woven, install.command_id, &file.version).await;
+        holds(&world, &path, &file.version).await;
 
         // An update carries the plan as well.
         let (status, body) = send(&world, Method::POST, &format!("{path}/update"), None).await;
@@ -317,7 +348,8 @@ async fn manual_installs_carry_their_plan_and_need_the_license_accepted() {
         };
         plan.validate().unwrap();
         assert_eq!(plan.artifact.hash, file.sha256);
-        finish(&mut woven, update.command_id).await;
+        finish_installed(&mut woven, update.command_id, "2.0").await;
+        holds(&world, &path, "2.0").await;
 
         // A rollback reaches the host and is audited.
         let (status, body) = send(&world, Method::POST, &format!("{path}/rollback"), None).await;
@@ -330,7 +362,10 @@ async fn manual_installs_carry_their_plan_and_need_the_license_accepted() {
                 server_id: *server_id
             }
         );
+        // The inventory that follows names the version that is back.
+        woven.send(inventory(*server_id, "1.9")).await;
         finish(&mut woven, rollback.command_id).await;
+        holds(&world, &path, "1.9").await;
         assert!(
             world
                 .app
@@ -358,6 +393,22 @@ async fn manual_installs_carry_their_plan_and_need_the_license_accepted() {
             send(&world, Method::POST, &format!("{SERVERS}/{steam}/rollback"), None).await;
         assert_eq!(status, StatusCode::CONFLICT, "{refused}");
         assert_eq!(refused["code"], "rollback_unsupported");
+
+        // What the host lists on a connection stands in for a result that never arrived; another
+        // host's list changes nothing.
+        let missed = insert_server(&db, STEAM_GAME, &host, &owner).await;
+        let repo = SqlGameServerRepo::new(db.clone());
+        repo.set_actual(&missed, "not_installed", None, OLD).await.unwrap();
+        let missed_id = Uuid::parse_str(&missed).unwrap();
+        let stranger = Identity::enroll(&world, 45).await;
+        let mut other = FakeWoven::connect(port, &stranger, hello("0.1.0")).await;
+        other.send(inventory(missed_id, "666")).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let row = repo.get(&missed).await.unwrap();
+        assert_eq!((row.actual_state.as_str(), row.build_version.as_str()), ("not_installed", ""));
+        woven.send(inventory(missed_id, "77")).await;
+        holds(&world, &format!("{SERVERS}/{missed}"), "77").await;
+        other.close().await;
 
         woven.close().await;
         stop(&world, handle).await;
