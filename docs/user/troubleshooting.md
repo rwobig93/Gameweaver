@@ -147,6 +147,21 @@ A server that cannot write its files, or a file operation that fails with `owner
 
 Steam installs report a code such as `steam_login_failed`, `disk_full` or `steamcmd_missing_libraries`. The table of codes with the fix for each is in [when an install fails](steam.md#when-an-install-fails). Manual game installs fail with the codes in [manual games](manual-games.md#install-update-and-roll-back-on-a-host).
 
+### Every install fails on a Linux host
+
+With `isolation_failed` or `unsupported_command`, the service file of Woven 0.2.0 or older blocks the install. Update Woven first. The `.deb` and `.rpm` packages replace the service file. An update from the web UI does not replace it for a tarball install, so run the installer of the new version on the host once. You can also allow the blocked calls by hand:
+
+1. Run `sudo systemctl edit gameweaver-woven` and add:
+
+   ```ini
+   [Service]
+   RestrictSUIDSGID=no
+   SystemCallFilter=@chown
+   ```
+
+2. Run `sudo systemctl restart gameweaver-woven`. Game servers keep running
+3. Install the game again
+
 ## Roll back an update
 
 - To put the previous Gameweaver server version back, use **Rollback** on the Updates page. See [roll back an update](updates.md#roll-back-an-update); a failed update rolls back by itself

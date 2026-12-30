@@ -57,6 +57,9 @@ Deliberately left out:
 - `PrivateUsers=`: it breaks the system D-Bus credentials Woven uses to manage `gw-game@` units
 - `ConfigurationDirectory=`: on systemd 255 it chowns `/etc/gameweaver-woven` to the service user and mounts it writable inside `ProtectSystem=strict`, so Woven could rewrite its own server URL and CA pin. The package creates the directory instead (root, 0755; `woven.toml` root:gameweaver-woven, 0640)
 - `SystemCallFilter=~@resources`: backups lower their own CPU and IO priority
+- `RestrictSUIDSGID=`: it refuses the set-group-id server directories (mode 2770), so no game server could be installed
+
+`SystemCallFilter=@chown` follows `~@privileged`, which would take it away: Woven gives its runtime directory and the server files to the group `gameweaver-game`. Without `CAP_CHOWN` it can only choose among its own groups.
 
 For game processes the unit adds `SupplementaryGroups=gameweaver-game` (shared server files and the IPC socket group) and `RuntimeDirectory=gameweaver-woven` with mode 0750 and `RuntimeDirectoryPreserve=yes`, so running shims keep their socket while Woven restarts. Woven starts game units through polkit, not through any directive here; see [Game process isolation](woven-runtime.md#game-process-isolation).
 

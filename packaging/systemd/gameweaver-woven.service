@@ -44,8 +44,9 @@ RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
 
 # Hardening. Not used: ProtectProc=invisible and ProcSubset=pid, which hide the game processes
-# and the host /proc files Woven reports on, and PrivateUsers=, which breaks the system D-Bus
-# credentials Woven uses to manage gw-game@ units.
+# and the host /proc files Woven reports on, PrivateUsers=, which breaks the system D-Bus
+# credentials Woven uses to manage gw-game@ units, and RestrictSUIDSGID=, which refuses the
+# set-group-id server directories (2770) that keep game files in the shared group.
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
@@ -62,13 +63,15 @@ ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictNamespaces=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RemoveIPC=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged
+# Woven gives its runtime directory and the server files to the group gameweaver-game; without
+# CAP_CHOWN it can only choose among its own groups. The group is part of @privileged.
+SystemCallFilter=@chown
 SystemCallErrorNumber=EPERM
 
 [Install]

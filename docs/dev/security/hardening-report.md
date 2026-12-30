@@ -24,7 +24,7 @@ docker run --rm -v "$PWD/packaging/systemd:/u:ro" ubuntu:24.04 bash -c '
 | Unit | Before | After | Level after |
 | --- | --- | --- | --- |
 | `gameweaver-server.service` | 1.5 | 1.5 | OK |
-| `gameweaver-woven.service` | 1.6 | 1.6 | OK |
+| `gameweaver-woven.service` | 1.6 | 1.9 | OK |
 | `gw-game@.service` | 3.1 | 2.0 | OK |
 | `gw-steam@.service` | 3.1 | 2.0 | OK |
 | `gameweaver-update@.service` | 8.9 EXPOSED | 4.9 | OK |
@@ -45,6 +45,8 @@ docker run --rm -v "$PWD/packaging/systemd:/u:ro" ubuntu:24.04 bash -c '
 | Server, Woven | `ProtectProc=`, `ProcSubset=` | The server's self-update pre-checks and diagnostics read `/proc`; Woven reports host `/proc` files and the game processes it does not own |
 | Server, Woven | `PrivateUsers=` | Breaks the system D-Bus credentials used for `systemctl start gameweaver-update@...` (server) and for managing `gw-game@` units (Woven) |
 | Server, Woven | `SystemCallFilter=~@resources` | `@system-service` includes it; backups lower their own CPU and IO priority (`ioprio_set`) |
+| Woven | `RestrictSUIDSGID=` | It refuses the set-group-id server directories (mode 2770) that keep game files in the group `gameweaver-game`; with it no game server can be installed |
+| Woven | `SystemCallFilter=~@chown` (part of `~@privileged`) | Woven gives its runtime directory and the server files to the group `gameweaver-game`; without `CAP_CHOWN` it can only choose among its own groups |
 | All network units | `RestrictAddressFamilies=~AF_(INET\|INET6)`, `PrivateNetwork=`, `IPAddressDeny=` (beyond the metadata address), `PrivateUsers=`, `RootDirectory=` | The services and game servers listen and connect; no root image is shipped |
 | Woven | `SupplementaryGroups=` | The shared group `gameweaver-game` for server files and the IPC socket (ADR 0002) |
 | Game, SteamCMD | `RemoveIPC=`, `MemoryDenyWriteExecute=`, `SystemCallArchitectures=`, `LockPersonality=` (game), the wider syscall filter | JIT runtimes, 32-bit servers and SteamCMD, Wine-based servers, and servers sharing one account (ADR 0002) |
@@ -53,7 +55,7 @@ docker run --rm -v "$PWD/packaging/systemd:/u:ro" ubuntu:24.04 bash -c '
 
 ## Automated tests
 
-- `gw-woven/tests/it/lifecycle_security_packaging.rs` `the_game_and_steam_units_bound_resources_and_never_dump_core` (`MemoryMax`, `TasksMax`, `LimitNOFILE`, `LimitCORE=0`, `OOMPolicy`, `CPUQuota`, `UMask`), `the_service_units_hold_no_capability_and_dump_no_core` (empty capability bounding set, `NoNewPrivileges`, `LimitCORE=0`, `UMask=0077` of the server and Woven), `the_game_and_steam_syscall_filters_deny_only_capability_gated_groups`, and the existing account, path and polkit rule tests
+- `gw-woven/tests/it/lifecycle_security_packaging.rs` `the_game_and_steam_units_bound_resources_and_never_dump_core` (`MemoryMax`, `TasksMax`, `LimitNOFILE`, `LimitCORE=0`, `OOMPolicy`, `CPUQuota`, `UMask`), `the_woven_unit_allows_the_calls_that_share_files_with_the_game_account` (`@chown` allowed, no `RestrictSUIDSGID=`), `the_service_units_hold_no_capability_and_dump_no_core` (empty capability bounding set, `NoNewPrivileges`, `LimitCORE=0`, `UMask=0077` of the server and Woven), `the_game_and_steam_syscall_filters_deny_only_capability_gated_groups`, and the existing account, path and polkit rule tests
 - `gw-update-helper/tests/it/packaging.rs` `the_unit_is_confined_to_what_the_helper_and_package_scripts_need` (bounding set, no network, kernel protections) and the polkit rule tests
 - `gw-woven/tests/it/static_guards.rs` limits process creation in Woven, the shim, `gw-server` and `gw-update-helper` to listed launchers and keeps `gw-verify` out of the server and the helper
 - `scripts/ci/test-nfpm-packages.sh` (pipeline jobs `test:nfpm-*`) installs, upgrades, removes and purges the packages as root, and checks the modes of the binaries, configs and directories (not writable by the service accounts)
@@ -80,6 +82,7 @@ Linux (Ubuntu 24.04 and Rocky 10 or Fedora, installed from the deb or rpm packag
 - Scores on the installed host: `systemd-analyze security gameweaver-server.service gameweaver-woven.service gameweaver-update@server.service` and, with a server running, `gw-game@<uuid>.service`; expect scores at or below the table above
 - A real update and rollback through the helper: the helper must stop and start the component, run `dpkg` or `rpm`, and create accounts. Repeat it after a change to the helper unit
 - The rpm package manager test on Rocky 10: build the 1.2.0, 1.3.0 and helper packages from `crates/gw-update-helper/tests/fixtures/rpm/gameweaver-server.spec` (commands in its header), then run `sudo GW_REAL_PKG_KIND=rpm GW_REAL_PKG_OLD=<old> GW_REAL_PKG_NEW=<new> GW_REAL_PKG_HELPER=<helper> cargo test -p gw-update-helper --lib real_package_manager -- --ignored`
+- A game server on the installed Woven: the log shows no "no game server runtime" at start, and a server installs, starts and stops
 - polkit denial: as `gameweaver-woven`, `systemctl start gw-game@<uuid>.service` works, `systemctl start ssh.service`, `systemctl restart gw-game@<uuid>.service` and `systemd-run --unit=x true` are refused; `gameweaver` starts only `gameweaver-update@server.service`, `gameweaver-woven` only `gameweaver-update@woven.service` ([ADR 0004](../adr/0004-privileged-update-helper.md), [ADR 0003](../adr/0003-persistent-game-processes.md))
 - Game user: cannot read the Woven identity, the server data directory, `backups_root`, the SteamCMD directories or runscripts, cannot reach `169.254.169.254`, is stopped at its `MemoryMax` and `TasksMax`, cannot write outside `servers_root`; writing another server's directory is expected (per-host trust boundary)
 - `sysctl fs.protected_hardlinks fs.protected_symlinks` is 1 on each supported distro, and Woven shows its host warning when set to 0

@@ -251,6 +251,24 @@ fn the_service_units_hold_no_capability_and_dump_no_core() {
     }
 }
 
+/// Woven gives `/run/gameweaver-woven` to the group of the game account and creates server
+/// directories with the set-group-id bit; a unit that refuses either can run no game server.
+#[test]
+fn the_woven_unit_allows_the_calls_that_share_files_with_the_game_account() {
+    let unit = settings(&packaging("systemd/gameweaver-woven.service"));
+    assert_eq!(words(&unit, "SupplementaryGroups"), ["gameweaver-game"]);
+    // Later filters win over earlier ones, and `@privileged` contains `@chown`.
+    assert_eq!(
+        values(&unit, "SystemCallFilter"),
+        ["@system-service", "~@privileged", "@chown"]
+    );
+    assert_eq!(
+        values(&unit, "RestrictSUIDSGID"),
+        Vec::<&str>::new(),
+        "it refuses mode 2770"
+    );
+}
+
 /// Call groups that need a capability the game and `SteamCMD` units lack anyway are filtered;
 /// groups that games and Wine use (privileged, resources, debug, CPU emulation) stay open.
 #[test]
