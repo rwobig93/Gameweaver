@@ -704,6 +704,49 @@ async fn the_step_before_the_first_start_runs_once_and_only_for_a_person() {
 }
 
 #[tokio::test]
+async fn another_save_makes_the_step_before_the_first_start_unnecessary() {
+    let rig = Rig::new().await;
+    let server = rig
+        .server(serde_json::json!([
+            {"key": "game", "executable": "bin/game", "args": ["--load-latest"]},
+            {"key": "create", "executable": "bin/game", "args": ["--create", "saves/world.zip"],
+             "priority": 9, "first_start": {
+                "creates": "saves/world.zip", "unless": "saves/*.zip", "timeout_secs": 1}},
+        ]))
+        .await;
+    let cancel = CancellationToken::new();
+    let saves = Path::new(&server.install_dir).join("saves");
+    std::fs::create_dir_all(saves.join("folder.zip")).unwrap();
+    std::fs::write(saves.join("notes.txt"), "no save").unwrap();
+    let refused = rig.runtime.start(&server).await.unwrap_err();
+    assert!(
+        matches!(&refused, RuntimeError::FirstStartNeeded(why) if why.contains("saves/*.zip")),
+        "{refused}"
+    );
+    assert!(rig.runtime.check_first_start(&server, None).is_err());
+
+    // Next to the save of a user lies what a run left that Woven did not see the end of.
+    let state = Path::new(&server.install_dir).join(".gameweaver");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("first-start"), "saves/world.zip").unwrap();
+    std::fs::write(world(&server), "half").unwrap();
+    assert!(rig.runtime.check_first_start(&server, None).is_err());
+    std::fs::write(saves.join("mine.zip"), "mine").unwrap();
+    rig.runtime.check_first_start(&server, None).unwrap();
+    rig.runtime.first_start(&server, &cancel).await.unwrap();
+    rig.runtime.start(&server).await.unwrap();
+    assert_eq!(rig.launched(), ["game"]);
+    // The game loads the newest save, which must not be the half one.
+    assert!(!world(&server).exists());
+    assert_eq!(
+        std::fs::read(saves.join("world.zip.unfinished")).unwrap(),
+        b"half"
+    );
+    assert!(!state.join("first-start").exists());
+    assert_eq!(std::fs::read(saves.join("mine.zip")).unwrap(), b"mine");
+}
+
+#[tokio::test]
 async fn a_failed_step_before_the_first_start_stops_the_start_and_leaves_no_half_world() {
     let rig = Rig::new().await;
     let server = server_with_world(&rig).await;

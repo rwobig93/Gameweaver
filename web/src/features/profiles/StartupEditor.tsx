@@ -151,7 +151,10 @@ export function StartupEditor({ steps, onChange, readOnly = false }: StartupEdit
 									</Text>{" "}
 									<Badge>{step.os ?? "any OS"}</Badge>
 									{step.first_start ? (
-										<Text tone="muted">Runs before the first start, while {step.first_start.creates} is missing</Text>
+										<Text tone="muted">
+											Runs before the first start, while {step.first_start.creates} is missing
+											{step.first_start.unless ? ` and there is no file like ${step.first_start.unless}` : null}
+										</Text>
 									) : null}
 								</>
 							),

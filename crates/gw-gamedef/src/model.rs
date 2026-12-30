@@ -539,6 +539,12 @@ pub struct FirstStart {
     /// Relative path inside the install dir of the file the step makes. A start runs the step
     /// while the file is missing, and the game only starts once it is there.
     pub creates: String,
+    /// Files that make the step unnecessary, such as `saves/*.zip` for a game that loads its
+    /// newest save: a relative folder inside the install dir and a pattern for the names in it,
+    /// where `*` is any text and `?` one character. Links and folders do not count, and neither
+    /// does a file that the step left unfinished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unless: Option<String>,
     /// Seconds the step may take, up to [`FirstStart::MAX_TIMEOUT_SECS`].
     #[serde(default = "FirstStart::default_timeout_secs")]
     pub timeout_secs: u32,
@@ -550,6 +556,12 @@ impl FirstStart {
 
     const fn default_timeout_secs() -> u32 {
         300
+    }
+
+    /// The folder and the pattern of `unless`. Without a folder, the folder is empty.
+    pub fn unless_parts(&self) -> Option<(&str, &str)> {
+        let unless = self.unless.as_deref()?;
+        Some(unless.rsplit_once('/').unwrap_or(("", unless)))
     }
 }
 

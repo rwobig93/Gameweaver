@@ -162,15 +162,23 @@ A single-step server is unchanged: same unit, job, records, spec (no `step` fiel
 
 ### Step before the first start
 
-A step with [`first_start`](game-definitions.md#step-before-the-first-start) runs from `Runtime::first_start`, which the handlers of `server_start` and `server_restart` call before `Runtime::start` when the command says `first_start`. Without it, and in the reconciler, only `start` is called, which answers `first_start_needed` while the file is missing. `Runtime::check_first_start` asks the same before anything stops a running server that has to start again on its own: a restart without the flag, an install, an update and a mod change. It looks at the definition that the command brings, else at the one the host holds.
+A step with [`first_start`](game-definitions.md#step-before-the-first-start) runs from `Runtime::first_start`, which the handlers of `server_start` and `server_restart` call before `Runtime::start` when the command says `first_start`. Without it, and in the reconciler, only `start` is called, which answers `first_start_needed` while the file is missing and no file matches `unless`. `Runtime::check_first_start` asks the same before anything stops a running server that has to start again on its own: a restart without the flag, an install, an update and a mod change. It looks at the definition that the command brings, else at the one the host holds.
 
-1. Nothing happens when a launch of the server is on record or the file is there. A folder or link at its path is refused
+1. Nothing happens when a launch of the server is on record, the file is there or a file matches `unless`. A folder or link at the path of the file is refused. `CreatedFile::missing` decides this for every caller. It reads at most 10,000 entries of the folder of `unless`, follows no link, and fails when it cannot tell
 2. `runtime/first_start.rs` makes the folder of the file and the marker `.gameweaver/first-start`, which names the file
 3. The step starts as instance `<id>-s3`, an index no other step can have, and Woven waits up to `timeout_secs`, then kills it. A kill of the server ends it too. Its log is `<key>:console`
 4. Exit code 0 and a file with content remove the marker. Anything else fails the start with `first_start_failed` and renames what is there to `<file>.unfinished`, or `<file>.unfinished-2` and so on: an existing file is never replaced
 5. A cancel of the command kills the step in the same way, and the game does not start
 
-The marker also covers a run whose end Woven did not see: the attach at boot stops the step, and the next start with the flag sets its file aside and runs the step again. A marker counts only for the file it names. An upload, a rename and a restore that put the file there remove it, so a world somebody brought is never set aside.
+The marker also covers a run whose end Woven did not see: the attach at boot stops the step, and the next start with the flag sets its file aside and runs the step again. A marker counts only for the file it names. An upload, a rename and a restore that put the file there remove the marker, so a world somebody brought under that name is never set aside.
+
+What a run left is no match for `unless`:
+
+- The file that the marker names, also when the definition has another `creates` since
+- Every name with the ending `.unfinished`, with or without a number
+- While there is a marker, what the program writes on the way to its file. Factorio writes `world.tmp.zip` before `world.zip`, so every `world.*` counts as part of the run. A save that a user brings under such a name after Woven or the host went down during the step is set aside with the rest
+
+Any other match is the save of a user and counts. `start` then sets the leftovers of the run aside before it launches the game, which could load them as its newest save.
 
 The lock of the server lasts until the work of a command has ended, also when the command was canceled and answered before that: the task takes a `Hold` along (`CommandContext::hold`).
 

@@ -106,6 +106,16 @@ describe("ProfileDetail", () => {
 		expect(await screen.findByText("Runs before the first start, while saves/world.zip is missing")).toBeInTheDocument();
 	});
 
+	it("names the files that make the step before the first start unnecessary", async () => {
+		const first = { creates: "saves/world.zip", unless: "saves/*.zip" };
+		const create = { key: "create", executable: "game.sh", args: [], priority: 2, first_start: first };
+		const definition = { ...DEFINITION, launch: [...DEFINITION.launch, create] };
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile({ definition: definition as never }));
+		await renderDetail("startup");
+		const text = "Runs before the first start, while saves/world.zip is missing and there is no file like saves/*.zip";
+		expect(await screen.findByText(text)).toBeInTheDocument();
+	});
+
 	it("saves the launch order chosen with the Move buttons", async () => {
 		vi.spyOn(profilesApi, "get").mockResolvedValue(profile());
 		const save = vi.spyOn(profilesApi, "save").mockResolvedValue(profile({ version: 4 }));

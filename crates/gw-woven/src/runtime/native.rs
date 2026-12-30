@@ -659,8 +659,8 @@ impl Inner {
         Ok(())
     }
 
-    /// Whether the file of a step before the first start of `definition` is missing, with the
-    /// reason.
+    /// Whether the file of a step before the first start of `definition` is missing, and any that
+    /// does instead of it, with the reason.
     fn first_file_missing(
         &self,
         server: &ServerRecord,
@@ -854,6 +854,11 @@ impl Inner {
         let definition = launch::definition(server).map_err(failed)?;
         if let Some(why) = self.first_file_missing(server, &definition)? {
             return Err(RuntimeError::FirstStartNeeded(why));
+        }
+        if let Some((_, first)) = first_start_of(&definition, config.os) {
+            // With the save of a user next to it, the game could still load the half one.
+            let file = created_file(server, first)?;
+            file.set_aside().map_err(RuntimeError::Failed)?;
         }
         let values = self
             .parts
@@ -1598,8 +1603,11 @@ fn first_start_of(definition: &Definition, os: Os) -> Option<(&LaunchStep, &Firs
     Some((step, step.first_start.as_ref()?))
 }
 
-fn created_file(server: &ServerRecord, first: &FirstStart) -> Result<CreatedFile, RuntimeError> {
-    CreatedFile::open(server.install_dir.as_ref(), &first.creates).map_err(RuntimeError::Failed)
+fn created_file<'a>(
+    server: &ServerRecord,
+    first: &'a FirstStart,
+) -> Result<CreatedFile<'a>, RuntimeError> {
+    CreatedFile::open(server.install_dir.as_ref(), first).map_err(RuntimeError::Failed)
 }
 
 /// The keys of `server`'s launch steps for `os` in start order and the primary's position,

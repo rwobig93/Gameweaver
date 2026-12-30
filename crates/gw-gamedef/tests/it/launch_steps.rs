@@ -108,6 +108,64 @@ fn a_step_before_the_first_start_is_no_part_of_the_server() {
 }
 
 #[test]
+fn unless_names_files_of_one_folder() {
+    let with = |unless: &Value| {
+        definition(json!([{ "key": "create", "executable": "bin/game",
+            "first_start": { "creates": "saves/world.zip", "unless": unless } }]))
+    };
+    let good = [
+        "saves/*.zip",
+        "saves/*",
+        "saves/a b/world-?.zip",
+        "Saves/one.zip",
+        "saves/world.*",
+    ];
+    for unless in good {
+        let def = with(&json!(unless));
+        assert!(codes(&def).is_empty(), "{unless}");
+        let first = def.launch[0].first_start.as_ref().unwrap();
+        assert_eq!(
+            serde_json::to_value(first).unwrap()["unless"].as_str(),
+            Some(unless)
+        );
+    }
+    for unless in [
+        "",
+        "*.zip",
+        "/*.zip",
+        "saves/",
+        "saves\\*.zip",
+        "saves/a\\*.zip",
+        "/srv/*.zip",
+        "C:/saves/*.zip",
+        "../*.zip",
+        "saves/../*.zip",
+        "saves//*.zip",
+        "sa*/*.zip",
+        "*/world.zip",
+        "**/*.zip",
+        "saves/**",
+        "saves/[a].zip\n",
+        ".gameweaver/*.zip",
+        ".GameWeaver/kept/*",
+    ] {
+        let def = with(&json!(unless));
+        let errors = validate_definition(&def).unwrap_err();
+        assert!(
+            errors
+                .issues
+                .iter()
+                .all(|i| i.location == "launch[0].first_start.unless"),
+            "{unless:?}: {errors}"
+        );
+    }
+    // A definition without it looks as before, and so does its hash.
+    let plain = with(&Value::Null);
+    let written = serde_json::to_value(&plain).unwrap();
+    assert!(written["launch"][0]["first_start"].get("unless").is_none());
+}
+
+#[test]
 fn only_an_admin_changes_the_step_before_the_first_start() {
     let with = |creates: &str| {
         let json = serde_json::json!({

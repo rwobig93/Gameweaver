@@ -1068,6 +1068,23 @@ fn is_woven_folder(path: &str) -> bool {
     first.eq_ignore_ascii_case(".gameweaver")
 }
 
+/// `folder` is a plain one, and `pattern` is for names in it only.
+fn check_unless(c: &mut Collector, at: String, folder: &str, pattern: &str) {
+    let problem = if folder.is_empty() || pattern.is_empty() {
+        "name a folder and the files in it, for example `saves/*.zip`"
+    } else if pattern.contains("**") {
+        "`**` does not reach into folders here; use `*`"
+    } else {
+        let example = format!("{folder}/{}", pattern.replace(['*', '?'], "x"));
+        match c.path(&at, &example) {
+            Some(path) if path != example => "use `/` between the parts",
+            Some(path) if is_woven_folder(&path) => "that folder belongs to Woven",
+            _ => return,
+        }
+    };
+    c.push(at, IssueCode::InvalidPath, problem);
+}
+
 fn check_first_start(c: &mut Collector, loc: &str, step: &LaunchStep, first: &FirstStart) {
     let at = format!("{loc}.first_start");
     if let Some(path) = c.path(&format!("{at}.creates"), &first.creates) {
@@ -1084,6 +1101,9 @@ fn check_first_start(c: &mut Collector, loc: &str, step: &LaunchStep, first: &Fi
                 "that folder belongs to Woven",
             );
         }
+    }
+    if let Some((folder, pattern)) = first.unless_parts() {
+        check_unless(c, format!("{at}.unless"), folder, pattern);
     }
     if !(1..=FirstStart::MAX_TIMEOUT_SECS).contains(&first.timeout_secs) {
         c.push(

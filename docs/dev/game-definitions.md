@@ -285,15 +285,17 @@ Some games need a file that a separate command makes, such as the save of Factor
 ```json
 "launch": [
   { "key": "create", "executable": "bin/x64/factorio", "args": ["--create", "saves/world.zip"],
-    "first_start": { "creates": "saves/world.zip", "timeout_secs": 300 } },
-  { "key": "game", "executable": "bin/x64/factorio", "args": ["--start-server", "saves/world.zip"] }
+    "first_start": { "creates": "saves/world.zip", "unless": "saves/*.zip", "timeout_secs": 300 } },
+  { "key": "game", "executable": "bin/x64/factorio", "args": ["--start-server-load-latest"] }
 ]
 ```
 
 - It is no part of the running server: `launch_order`, the primary step, backups and the single-binary install do not see it (`first_start_step`, `build_first_start`). It counts among the 4 steps of a system, of which at most one may have `first_start`
 - It runs while `creates` is missing, with a start or restart that a signed-in person asks for (`first_start` in the command), as the game account under its own shim, with the values, environment and folders of the other steps. The game starts when the step ended with exit code 0 and the file is there and not empty. See [Woven: Step before the first start](woven-runtime.md#step-before-the-first-start)
+- `unless` is optional, for a game that finds its save by itself: while any file matches, the step is not needed, also when `creates` is missing. Otherwise a new world could win against an uploaded save with another name. It is a folder and a pattern for the names in it, `saves/*.zip`: `*` is any text and `?` one character, on Windows without regard to case. Only regular files directly in the folder count, no links or folders, and nothing that an unfinished run of the step left. A folder that does not exist has no match
+- When Woven cannot tell, the step does not run and the start is refused with the reason: the folder or a part of its path is a link or a file, or none of its first 10,000 entries matches and there are more
 - Nothing else runs it: no schedule, update, mod change, restore, restart after a crash or of the host, and no request with an API token. It fails with `first_start_needed`, so a lost world is not replaced by a new one unless somebody asks for a start. What would stop a running server first is refused before the stop
-- Refused: `creates` outside the install dir or in `.gameweaver`, `timeout_secs` outside 1 to 1800 (300 without one), and `primary: true` or `stop` on the step
+- Refused: `creates` outside the install dir or in `.gameweaver`, the same for the folder of `unless`, `unless` without a folder, with `*` or `?` in it or with `**`, `timeout_secs` outside 1 to 1800 (300 without one), and `primary: true` or `stop` on the step
 - It starts a program, so the admin rules for steps hold in full: a shared profile or a server adds, changes or removes such a step only through `define` or `remove`. Everybody who may start the server runs it
 - It counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0. An entry that adds `first_start` or names another file raises `paths_revision`, and the catalog update waits until somebody accepts it: a server whose world has another name would get a new world next to it
 

@@ -120,7 +120,8 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: "0.3.0",
     },
-    // A step that makes a file before the first start. An older host refuses the definition.
+    // A step that makes a file before the first start, with or without files that make it
+    // unnecessary. An older host refuses the definition.
     Feature {
         used: Used::Definition(|definition| {
             let mut steps = definition.launch.iter();

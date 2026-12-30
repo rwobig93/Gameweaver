@@ -912,6 +912,25 @@ mod tests {
     }
 
     #[test]
+    fn every_part_of_the_step_before_the_first_start_counts() {
+        let hash = |first: Value| {
+            let mut game = json!(default());
+            game["launch"][0]["first_start"] = first;
+            let game = Definition::from_json(&game.to_string()).expect("definition");
+            definition_hash(&resolve(&game, None, &ProfileOverlay::default()))
+        };
+        let hashes = [
+            hash(Value::Null),
+            hash(json!({ "creates": "a/b.zip" })),
+            hash(json!({ "creates": "a/c.zip" })),
+            hash(json!({ "creates": "a/b.zip", "timeout_secs": 5 })),
+            hash(json!({ "creates": "a/b.zip", "unless": "a/*.zip" })),
+            hash(json!({ "creates": "a/b.zip", "unless": "a/*" })),
+        ];
+        assert_eq!(hashes.iter().collect::<BTreeSet<_>>().len(), hashes.len());
+    }
+
+    #[test]
     fn the_user_profile_of_the_game_counts_once_there_is_one() {
         let hash = |folder: Option<&str>| {
             let mut game = json!(default());
