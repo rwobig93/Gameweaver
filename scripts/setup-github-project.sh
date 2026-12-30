@@ -63,6 +63,7 @@ readonly LABELS=(
     "bug|d73a4a|Something is broken"
     "enhancement|a2eeef|New feature or improvement"
     "game request|5319e7|Support for another game server"
+    "game test|0e8a16|How a game from the catalog worked on a real server"
     "documentation|0075ca|A documentation page is wrong or missing"
 )
 REPO_JSON=""

@@ -1,0 +1,67 @@
+name: Game test report
+description: Say how a game from the catalog worked on your server, or report a mistake in its settings
+labels: ["game test"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports of games that worked help as much as reports of mistakes. This page is public, so remove passwords, tokens, keys and addresses from anything you paste.
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      description: The name shown in the catalog.
+    validations:
+      required: true
+  - type: input
+    id: game-version
+    attributes:
+      label: Version of the game server
+    validations:
+      required: true
+  - type: input
+    id: gameweaver-version
+    attributes:
+      label: Version of Gameweaver
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system of the host
+      placeholder: Debian 13, Windows Server 2025
+    validations:
+      required: true
+  - type: input
+    id: date
+    attributes:
+      label: Date of the test
+      placeholder: YYYY-MM-DD
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Everything I tried worked
+        - Some things did not work
+        - The server did not start
+        - I only found a mistake in the settings
+    validations:
+      required: true
+  - type: checkboxes
+    id: tried
+    attributes:
+      label: What worked
+      options:
+        - label: The server installed and started, and Gameweaver showed it as ready
+        - label: I could connect with the game
+        - label: A changed setting applied after a restart
+        - label: The world was still there after a stop and a start
+        - label: A backup could be restored
+  - type: textarea
+    id: details
+    attributes:
+      label: What did not work
+      description: What you expected and what happened instead. For a mistake in a setting, name it and say where the right value is documented.
