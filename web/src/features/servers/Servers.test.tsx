@@ -84,6 +84,7 @@ function server(over: Partial<Server> = {}): Server {
 		missing_values: [],
 		value_help: [],
 		degraded_steps: [],
+		license: null,
 		favorite: false,
 		version: 3,
 		created_at: "2026-12-01T00:00:00Z",
@@ -393,6 +394,24 @@ describe("ServerDetailPage", () => {
 		expect(generate).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("button", { name: "Generate and save" }));
 		expect(generate).toHaveBeenCalledWith("s1", "admin_password");
+	});
+
+	it("asks for the license of the game and accepts it only when told to", async () => {
+		const user = userEvent.setup();
+		const license = { url: "https://example.test/eula" };
+		stub(server({ license, eula_accepted_at: "2026-12-01T00:00:00Z" }));
+		const { unmount } = await renderWithApp(page("config"));
+		expect(await screen.findByLabelText("Admin password")).toBeInTheDocument();
+		expect(screen.queryByText(/Nobody accepted the license/)).not.toBeInTheDocument();
+		unmount();
+		stub(server({ license }));
+		const patch = vi.spyOn(serversApi, "patch").mockResolvedValue(server({ license }));
+		await renderWithApp(page("config"));
+		expect(await screen.findByText(/Nobody accepted the license agreement of Minecraft/)).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: /Read the license agreement/ })).toHaveAttribute("href", "https://example.test/eula");
+		expect(patch).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "I accept the license agreement" }));
+		expect(patch).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }), { eula_accepted: true });
 	});
 
 	it("opens the tab named in the URL and reports tab changes", async () => {

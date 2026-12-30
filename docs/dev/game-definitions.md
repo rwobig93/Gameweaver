@@ -154,6 +154,16 @@ A template with an unset password renders with empty text. For some games that i
 - Woven checks again: `build_launch` fails with `LaunchError::ValueRequired`. It knows the values of config items too, because it gets every value with the start
 - The required values and the defaults count for `definition_hash`, help texts and addresses do not. A Woven before 0.3.0 refuses the definition, so an entry with them needs Woven 0.3.0
 
+### License
+
+A game has a license question when its catalog entry has an `eula` or when its definition uses `eula_accepted`, for Steam and manual games alike (`crates/gw-server/src/servers/license.rs`). No file has to ask for it, so an entry needs no marker file for that.
+
+- The address is stored per game in `game_licenses`. Linking a game and every update from its entry write it; the catalog sync adds it to games that got the entry from an earlier release. It stays when the game is unlinked, and an exported bundle carries it as `eula_url` (left out when there is none, so an older server can read every other bundle)
+- `POST /api/v1/servers` without `eula_accepted: true`, and install, update, start and restart of a server without a recorded acceptance, answer 409 `acceptance_required`, before anything is stopped or queued. Schedules take the same path
+- Only the create request and `PATCH /api/v1/servers/{id}` record an acceptance (who and when). Nothing sets it by itself
+- A server that runs keeps running, and Woven still restarts it after a crash or a reboot: the host is not asked. Its next start, restart or update by a person or a schedule needs the acceptance
+- `license` of a server and `acceptances` of the create options tell the web client what to ask
+
 ### Tokens of the game's company
 
 Some games start or show up in the server list only with a token that the user gets from the company behind the game. `{{gw.game_token}}` holds it, in arguments and in files:
@@ -587,7 +597,7 @@ An entry is the same document as a built-in game. Unknown fields are refused.
 | `id` | Slug; equals `game.slug` and the folder name |
 | `game` | `slug`, `name`, `description`, `supports_windows`, `supports_linux`, `store_url`, `developers`, `publishers`, `genres`, optional `cover_image_url` and `header_image_url` |
 | `steam_app_id`, `steam_server_app_id` | Optional. With a server app id the entry is a Steam game, else a manual one |
-| `eula` | Optional `url` and `placeholder` (`eula_accepted`) |
+| `eula` | Optional `url` and `placeholder` (`eula_accepted`). The game then needs an acceptance for each server, whether or not the definition uses the placeholder ([License](#license)) |
 | `version_check` | Optional, manual games only: `allowed_download_hosts`, `auto_fetch` (default false) and `config` |
 | `tested` | List of `{game_version, os, date}` (`os` is `windows` or `linux`, `date` is `YYYY-MM-DD`). Empty means untested |
 | `paths_revision` | Number, default 0; raised when save or backup paths, `archive_folder`, `profile_folder`, the `working_dir` of a step or `steam_branch` change |

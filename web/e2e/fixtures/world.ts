@@ -143,6 +143,7 @@ export class World {
 			created_at: NOW,
 			generated_passwords: [],
 			missing_values: [],
+			license: null,
 			value_help: [],
 			degraded_steps: [],
 			deleting: false,

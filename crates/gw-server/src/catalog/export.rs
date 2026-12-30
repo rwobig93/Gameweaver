@@ -18,6 +18,7 @@ use gw_db::repo::game_images::{GameImageRepo, KIND_COVER, KIND_HEADER, SqlGameIm
 use gw_db::repo::games::{
     GameManager, GameQuery, GameRepo, GameRow, GameSort, MANAGED_UPSTREAM, SqlGameRepo,
 };
+use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::profiles::{
     KIND_DEFAULT, ProfileQuery, ProfileRepo, ProfileRow, ProfileSort, SqlProfileRepo,
 };
@@ -26,7 +27,7 @@ use serde_json::Value;
 use utoipa::ToSchema;
 
 use super::checks::{CheckedGame, GameDraft};
-use super::games::{ImagePolicy, Slug, is_steam_default, list_from_json};
+use super::games::{ImagePolicy, Slug, is_steam_default, list_from_json, store_url};
 use super::link::Links;
 use super::profiles::{DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_SETTING, ProfileRules};
 use super::source::GameSource;
@@ -117,6 +118,9 @@ pub struct BundleGame {
     #[serde(default)]
     #[schema(value_type = Option<Object>, required = true)]
     pub default_profile: Option<Value>,
+    /// Where the license agreement of the game is published, which a user accepts for each server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eula_url: Option<String>,
     /// When the game last changed on the producing instance; informational on import.
     #[serde(default)]
     pub updated_at: String,
@@ -339,6 +343,8 @@ impl Exporter {
     async fn bundle(&self, mut rows: Vec<GameRow>) -> Result<Bundle, ApiError> {
         rows.sort_by(|a, b| a.slug.cmp(&b.slug));
         let profiles = SqlProfileRepo::new(self.db.clone());
+        let licenses = SqlGameLicenseRepo::new(self.db.clone()).all().await;
+        let licenses = licenses.map_err(ApiError::internal)?;
         let mut games = Vec::with_capacity(rows.len());
         for row in rows {
             let default = profiles
@@ -365,6 +371,7 @@ impl Exporter {
                     genres: list_from_json(&row.genres),
                 },
                 default_profile,
+                eula_url: licenses.get(&row.id).cloned(),
                 updated_at: row.updated_at,
             });
         }
@@ -713,7 +720,7 @@ impl Importer {
                             continue;
                         }
                     }
-                    plans.push((game.slug, plan));
+                    plans.push((game.slug, plan, game.eula_url));
                 }
                 Err(reasons) => report.rejected.push(ImportRejection {
                     slug: hint,
@@ -731,17 +738,19 @@ impl Importer {
         Ok(report)
     }
 
-    /// Write `plans`, each with the name of the game in the document.
-    async fn apply(&self, plans: Vec<(String, Plan)>) -> Result<(), ApiError> {
-        let (games, profiles) = (
+    /// Write `plans`, each with the name and the license of the game in the document. A document
+    /// without a license takes none away.
+    async fn apply(&self, plans: Vec<(String, Plan, Option<String>)>) -> Result<(), ApiError> {
+        let (games, profiles, licenses) = (
             SqlGameRepo::new(self.db.clone()),
             SqlProfileRepo::new(self.db.clone()),
+            SqlGameLicenseRepo::new(self.db.clone()),
         );
         let upstream = self.upstream;
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
-                    for (entry, plan) in &plans {
+                    for (entry, plan, license) in &plans {
                         let row = plan_game(plan);
                         let follows = if matches!(plan, Plan::New(..)) {
                             games.create_in(tx, row).await?;
@@ -761,6 +770,9 @@ impl Importer {
                             }
                             follows
                         };
+                        if license.is_some() {
+                            licenses.set_in(tx, &row.id, license.as_deref()).await?;
+                        }
                         if upstream && !follows {
                             let manager = GameManager::linked(MANAGED_UPSTREAM, entry);
                             games
@@ -875,6 +887,10 @@ impl Importer {
                 m.managed_by == MANAGED_UPSTREAM && m.catalog_entry_id.as_ref() == Some(&game.slug)
             });
         problems.extend(foreign.map(str::to_owned));
+        let license = game.eula_url.as_deref();
+        if license.is_some_and(|url| url.is_empty() || store_url(url).is_err()) {
+            problems.push("eula_url: must be an https URL without credentials or port".to_owned());
+        }
         if taken {
             problems.push("slug: another game here follows this entry".to_owned());
         }
@@ -1041,6 +1057,14 @@ impl Importer {
                 (row, false)
             }
         };
+
+        if let (false, Some(url)) = (is_new, license) {
+            let known = SqlGameLicenseRepo::new(self.db.clone()).url(&row.id).await;
+            let known = known.map_err(|e| vec![format!("the catalog cannot be read: {e}")])?;
+            if known.as_deref() != Some(url) {
+                changed.push("eula_url".to_owned());
+            }
+        }
 
         let profile = match (checked, current) {
             (Some(checked), None) => {

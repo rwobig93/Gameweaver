@@ -33,6 +33,20 @@ A stop sends the game its stop command and waits before it forces the game to cl
 
 ![Page of a running game server with its details and ports](../images/screenshots/overview-server.png)
 
+### Accept the license of a game
+
+Some games have a license agreement, Steam games too. The create wizard asks for it, and Gameweaver never accepts it for you
+
+A server from before the question existed shows a warning at the top of its page:
+
+1. Open the link and read the license
+2. Choose **I accept the license agreement**. You need the permission to change the server. Gameweaver records who accepted and when
+
+Until then:
+
+- A running server keeps running, and its host still starts it again after a crash or a reboot
+- **Start**, **Restart**, **Update** and an install are refused, also from a schedule. A refused restart does not stop the server
+
 ## Share the address
 
 The header shows the address players connect to, with a copy button. Steam games also have a Steam connect link

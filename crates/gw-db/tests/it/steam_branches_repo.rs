@@ -10,7 +10,7 @@ use harness::with_each_backend;
 
 const T0: &str = "2026-01-01T00:00:00.000Z";
 
-async fn add_game(db: &Db) -> String {
+pub async fn add_game(db: &Db) -> String {
     let id = new_id();
     let row = GameRow {
         id: id.clone(),

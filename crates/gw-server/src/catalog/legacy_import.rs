@@ -420,6 +420,7 @@ impl LegacyConverter {
                     ..BundleMetadata::default()
                 },
                 default_profile,
+                eula_url: None,
                 updated_at: String::new(),
             },
             notes,

@@ -10,6 +10,7 @@ use axum::http::{Method, StatusCode, header};
 use gw_db::repo::commands::CommandRepo;
 use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
 use gw_db::repo::hosts::{HostHello, HostTelemetryRepo, SqlHostRepo};
+use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use harness::with_each_backend;
 use serde_json::{Value, json};
@@ -417,7 +418,7 @@ async fn a_config_item_that_only_the_host_could_fill_is_refused_and_never_lost_s
         let world = setup(db).await;
         let server = create(&world, "Alpha", None).await;
         let path = format!("{SERVERS}/{}", server["id"].as_str().unwrap());
-        let patch = json!({ "schema_version": 1, "resources": [{ "key": "folder", "items": [
+        let overlay = json!({ "schema_version": 1, "resources": [{ "key": "folder", "items": [
             { "category": "S", "key": "Home", "value": "{{gw.install_dir}}" }
         ] }] });
         let mut definition = default_definition();
@@ -428,12 +429,12 @@ async fn a_config_item_that_only_the_host_could_fill_is_refused_and_never_lost_s
         }));
         set_definition(&world, &definition).await;
 
-        let body = json!({ "expected_version": server["version"], "override": patch });
+        let body = json!({ "expected_version": server["version"], "override": overlay });
         let (status, refused) = send(&world, Who::Admin, Method::PATCH, &path, Some(body)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
         assert!(refused.to_string().contains("known only to the host"));
         for (kind, document) in [
-            ("shared", patch),
+            ("shared", overlay),
             ("default", {
                 let mut whole = definition.clone();
                 let items =
@@ -476,6 +477,96 @@ async fn a_config_item_that_only_the_host_could_fill_is_refused_and_never_lost_s
                 .to_string()
                 .contains("known only to the host")
         );
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_with_a_license_waits_for_somebody_to_accept_it() {
+    with_each_backend(|db, _| async move {
+        const URL: &str = "https://example.com/license";
+        let world = setup(db).await;
+        connected(&world, "[]").await;
+        let server = create(&world, "Before", None).await;
+        let id = server["id"].as_str().unwrap().to_owned();
+        assert_eq!(server["license"], Value::Null);
+        let licenses = SqlGameLicenseRepo::new(world.db().clone());
+        let (rows, running) = (
+            SqlGameServerRepo::new(world.db().clone()),
+            SqlGameServerRepo::new(world.db().clone()),
+        );
+        let run = id.clone();
+        world
+            .db()
+            .tx(move |tx| {
+                Box::pin(async move {
+                    licenses.set_in(tx, GAME, Some(URL)).await?;
+                    let at = "2020-01-02T00:00:00.000Z";
+                    running.set_desired_in(tx, &run, "running", at).await
+                })
+            })
+            .await
+            .unwrap();
+
+        // Nobody is asked for a server that runs, and nothing stops it.
+        let commands = world.app.state.woven.as_ref().unwrap().commands();
+        let before = rows.get(&id).await.unwrap();
+        for action in ["install", "update", "start", "restart"] {
+            let (status, refused) = act(&world, &id, action).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{action}: {refused}");
+            assert_eq!(refused["code"], "acceptance_required");
+            assert!(refused.to_string().contains(URL), "{refused}");
+            let kind = format!("server_{action}");
+            let open = commands.repo().open_of_kind(&before.host_id, &kind).await;
+            let open = open.unwrap();
+            assert!(
+                action == "install" || open.is_empty(),
+                "{action} was queued"
+            );
+        }
+        assert_eq!(rows.get(&id).await.unwrap().desired_state, "running");
+        let path = format!("{SERVERS}/{id}");
+        let (_, read) = send(&world, Who::Owner, Method::GET, &path, None).await;
+        assert_eq!(read["license"], json!({ "url": URL }));
+        assert_eq!(read["eula_accepted_at"], Value::Null);
+        let (status, body) = act(&world, &id, "stop").await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+        // A new server is refused without an answer, and the wizard is told what to ask.
+        let mut body = json!({
+            "name": "New", "host_id": world.entities.host_own, "game_id": GAME,
+        });
+        for answer in [None, Some(false)] {
+            if let Some(answer) = answer {
+                body["eula_accepted"] = json!(answer);
+            }
+            let sent = Some(body.clone());
+            let (status, refused) = send(&world, Who::Owner, Method::POST, SERVERS, sent).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+            assert_eq!(refused["code"], "acceptance_required");
+        }
+        let options = format!(
+            "{SERVERS}/create-options?game_id={GAME}&host_id={}",
+            world.entities.host_own
+        );
+        let (_, options) = send(&world, Who::Owner, Method::GET, &options, None).await;
+        assert_eq!(
+            options["acceptances"],
+            json!([{ "kind": "eula", "required": true, "url": URL }])
+        );
+        body["eula_accepted"] = json!(true);
+        let (status, made) = send(&world, Who::Owner, Method::POST, SERVERS, Some(body)).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{made}");
+
+        // The one that was there before starts once somebody accepted.
+        let version = rows.get(&id).await.unwrap().version;
+        let accept = json!({ "expected_version": version, "eula_accepted": true });
+        let (status, body) = send(&world, Who::Owner, Method::PATCH, &path, Some(accept)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body["eula_accepted_at"].is_string());
+        let (status, body) = act(&world, &id, "start").await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
         world.app.state.shutdown.cancel();
     })
     .await;

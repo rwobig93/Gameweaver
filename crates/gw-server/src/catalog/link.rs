@@ -21,6 +21,7 @@ use gw_db::repo::game_servers::{
 };
 use gw_db::repo::games::{GameManager, GameRepo, GameRow, MANAGED_CATALOG, SqlGameRepo};
 use gw_db::repo::grants::SqlGrantRepo;
+use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::profiles::{
     KIND_DEFAULT, KIND_SHARED, ORIGIN_NATIVE, ProfileRepo, ProfileRow, SqlProfileRepo,
 };
@@ -639,6 +640,7 @@ pub struct Links {
     grants: SqlGrantRepo,
     files: SqlGameFileRepo,
     records: SqlCatalogRepo,
+    licenses: SqlGameLicenseRepo,
 }
 
 /// Decides whether to go ahead, with everything known about the change.
@@ -656,6 +658,7 @@ impl Links {
             grants: SqlGrantRepo::new(db.clone()),
             files: SqlGameFileRepo::new(db.clone()),
             records: SqlCatalogRepo::new(db.clone()),
+            licenses: SqlGameLicenseRepo::new(db.clone()),
         }
     }
 
@@ -855,6 +858,8 @@ impl Links {
         if let Some(record) = &plan.followed.record {
             self.records.put_game_in(tx, record).await?;
         }
+        let license = target.entry.eula.as_ref().map(|eula| &*eula.url);
+        self.licenses.set_in(tx, game_id, license).await?;
         for (row, version) in &plan.changed {
             self.profiles.update_in(tx, row, *version).await?;
         }

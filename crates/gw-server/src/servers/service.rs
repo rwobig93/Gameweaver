@@ -44,6 +44,7 @@ use super::desired_state::{DesiredStateSource, SourceFuture};
 use super::events;
 use super::host_profile::{StartWith, archive_folder_on, definition_hash, paths_on};
 use super::install_plan;
+use super::license::License;
 use super::limits::{ServerLimits, host_memory_bytes};
 use super::required_values::needs;
 use crate::app::AppState;
@@ -867,6 +868,9 @@ impl ServerService {
             let effective = layers.effective(&stored_overlay(&override_profile)?);
             let definition = effective.resolved.to_definition();
             self.check_woven(&game.id, &definition, &host).await?;
+            if let Some(license) = License::of(&self.db, &game.id, Some(&definition)).await? {
+                license.check(&row)?;
+            }
             request.limits.require(&definition)?;
             if row.game_token_secret_id.is_some() {
                 check_takes_token(&definition)?;
@@ -1308,6 +1312,7 @@ impl ServerService {
                 "the server is being deleted",
             ));
         }
+        self.check_license(row, action).await?;
         self.check_required_values(row, action).await?;
         let server_id = server_uuid(&row.id)?;
         let mut bundle = None;

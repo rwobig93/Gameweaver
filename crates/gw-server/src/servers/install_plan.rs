@@ -4,9 +4,9 @@
 //! at the path the launch step runs, or an archive extracted into the server directory), the
 //! resolved definition Woven stores with the server, and the recorded license acceptance.
 //!
-//! A game whose definition renders `{{gw.eula_accepted}}` has a license the user must accept
-//! (the Minecraft EULA). Such a server is never installed without an acceptance recorded on it
-//! (who and when): queueing refuses with `acceptance_required`, and Woven checks again.
+//! A server of a game with a license ([`super::license`]) is never installed without an acceptance
+//! recorded on it (who and when): queueing refuses with `acceptance_required`, and Woven checks the
+//! plan again.
 //!
 //! Vendor URLs are not planned: the version check's auto-fetch downloads vendor files into the
 //! file store under the game's `allowed_download_hosts` and verifies them there, so hosts
@@ -17,7 +17,6 @@ use gw_db::Db;
 use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo};
 use gw_db::repo::game_servers::GameServerRow;
 use gw_db::repo::games::GameRow;
-use gw_gamedef::placeholders::Placeholder;
 use gw_gamedef::{Definition, Os};
 use gw_protocol::install::{
     Acceptance, Artifact, ArtifactSource, HashKind, Layout, ManualInstallPlan,
@@ -25,14 +24,13 @@ use gw_protocol::install::{
 use gw_protocol::limits::Validate;
 use uuid::Uuid;
 
+use super::license::License;
 use crate::catalog::discovery::os_name;
 use crate::catalog::manual::files::current_for;
 use crate::catalog::profiles::EffectiveConfig;
 use crate::catalog::source::GameSource;
 use crate::error::ApiError;
 
-/// Error code: the game's license was not accepted for the server.
-pub const ACCEPTANCE_REQUIRED: &str = "acceptance_required";
 /// Error code: the manual game has no current file to install.
 pub const NO_GAME_FILE: &str = "no_game_file";
 /// Error code: the definition does not say where a single-file artifact goes.
@@ -53,11 +51,6 @@ fn coded(code: &'static str, message: impl Into<String>) -> ApiError {
 /// Whether `game` installs through a manual plan.
 pub fn is_manual(game: &GameRow) -> bool {
     GameSource::parse(&game.source_kind) == Some(GameSource::Manual)
-}
-
-/// Whether the game has a license the user must accept: its definition renders the acceptance.
-pub fn requires_acceptance(definition: &Definition) -> bool {
-    definition.uses(Placeholder::EulaAccepted)
 }
 
 /// The acceptance recorded on `row`, if any.
@@ -132,14 +125,11 @@ pub async fn manual_plan(
         ));
     }
     let definition = effective.resolved.to_definition();
-    let requires = requires_acceptance(&definition);
-    let acceptance = acceptance_of(row);
-    if requires && acceptance.is_none() {
-        return Err(coded(
-            ACCEPTANCE_REQUIRED,
-            "the game has a license that must be accepted for this server first (eula_accepted)",
-        ));
+    let license = License::of(db, &game.id, Some(&definition)).await?;
+    if let Some(license) = &license {
+        license.check(row)?;
     }
+    let requires = license.is_some();
     let files = SqlGameFileRepo::new(db.clone())
         .list(&game.id)
         .await
@@ -176,7 +166,7 @@ pub async fn manual_plan(
         },
         layout,
         requires_acceptance: requires,
-        acceptance: if requires { acceptance } else { None },
+        acceptance: acceptance_of(row).filter(|_| requires),
         discovery: None,
         stop_first: true,
         definition: serde_json::to_value(&definition).map_err(ApiError::internal)?,
@@ -227,24 +217,6 @@ mod tests {
         let error = pick(&files, Os::Windows).err().map(|e| e.to_string());
         assert!(error.is_some_and(|e| e.contains("no current file for windows hosts")));
         assert!(pick(&[], Os::Linux).is_err());
-    }
-
-    #[test]
-    fn acceptance_follows_the_eula_placeholder() {
-        let plain = definition(serde_json::json!({
-            "schema_version": 1,
-            "launch": [{ "key": "s", "executable": "server.jar", "interpreter": "java" }]
-        }));
-        assert!(!requires_acceptance(&plain));
-        let eula = definition(serde_json::json!({
-            "schema_version": 1,
-            "resources": [{
-                "key": "eula", "kind": "config_file", "content": "raw",
-                "path_linux": "eula.txt", "path_windows": "eula.txt",
-                "items": [{ "path": "content", "value": "eula={{gw.eula_accepted}}" }]
-            }]
-        }));
-        assert!(requires_acceptance(&eula));
     }
 
     #[test]

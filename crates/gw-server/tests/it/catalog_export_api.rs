@@ -21,7 +21,7 @@ use gw_db::Db;
 use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_server::auth::{now, timestamp};
-use gw_server::catalog::export::{Importer, RawBundle};
+use gw_server::catalog::export::{Exporter, Importer, RawBundle};
 use gw_server::catalog::upstream_job::{MinisignKey, UpstreamError, UpstreamSync};
 use gw_server::notifications::Notifier;
 use gw_server::settings::Settings;
@@ -778,6 +778,41 @@ async fn two_servers_of_one_game_stay_two_games() {
                 .contains("at least one"),
             "{report}"
         );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_game_keeps_its_license_question() {
+    with_each_backend(|db, _| async move {
+        const URL: &str = "https://example.com/license";
+        let import = async |url: Option<&str>| {
+            let mut game = manual("licensed", "Licensed", None);
+            if let Some(url) = url {
+                game["eula_url"] = json!(url);
+            }
+            let raw = RawBundle::parse(bundle(&[game]).to_string().as_bytes(), 1 << 20).unwrap();
+            let importer = Importer::from_settings(db.clone(), None, false);
+            serde_json::to_value(importer.import(raw, false).await.unwrap()).unwrap()
+        };
+        let exported = async || {
+            let bundle = Exporter::new(db.clone()).export(None).await.unwrap();
+            serde_json::to_value(bundle).unwrap()["games"][0].clone()
+        };
+        import(None).await;
+        assert!(exported().await.get("eula_url").is_none());
+        let report = import(Some(URL)).await;
+        assert_eq!(report["updated"][0]["changed"], json!(["eula_url"]));
+        assert_eq!(exported().await["eula_url"], URL);
+        // A document of an earlier release does not know, and that takes nothing away.
+        let report = import(None).await;
+        assert_eq!(report["unchanged"].as_array().unwrap().len(), 1);
+        assert_eq!(exported().await["eula_url"], URL);
+        for bad in ["", "http://example.com/license"] {
+            let report = import(Some(bad)).await;
+            let reasons = report["rejected"][0]["reasons"].to_string();
+            assert!(reasons.contains("eula_url"), "{report}");
+        }
     })
     .await;
 }

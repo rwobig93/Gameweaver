@@ -63,6 +63,12 @@ const FEATURES: &[Feature] = &[
         server: "0.3.0",
         woven: BASE_WOVEN_VERSION,
     },
+    // A license that no file of the game asks for; only the server enforces it.
+    Feature {
+        used: Used::Entry(|entry| entry.eula.is_some()),
+        server: "0.3.0",
+        woven: BASE_WOVEN_VERSION,
+    },
     // XML elements picked by an attribute.
     Feature {
         used: Used::Definition(|definition| {
@@ -239,13 +245,15 @@ pub struct GameInfo {
     pub header_image_url: String,
 }
 
-/// A license agreement a user must accept explicitly; it is never accepted automatically.
+/// A license agreement a user must accept explicitly for each server, before it is installed or
+/// started; it is never accepted automatically.
 #[derive(Debug, Clone, Deserialize, Serialize, ToSchema, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Eula {
     /// Where the agreement is published.
     pub url: String,
-    /// The definition placeholder that renders the acceptance (`true` or `false`).
+    /// The definition placeholder that renders the acceptance (`true` or `false`), for a game that
+    /// reads it from a file. The definition does not have to use it.
     pub placeholder: String,
 }
 

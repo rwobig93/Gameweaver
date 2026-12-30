@@ -18,7 +18,7 @@ const OPTIONS = {
 		},
 	],
 	ports: { state: "ports", ports: [{ role: "game", port: 25565, transports: ["tcp"] }] },
-	acceptances: [{ kind: "eula", required: true }],
+	acceptances: [{ kind: "eula", required: true, url: "https://example.test/eula" }],
 	passwords: [],
 	currency: null,
 	settings: [{ name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, game_default: null, required: true, advanced: false }],

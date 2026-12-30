@@ -108,7 +108,7 @@ Each migration file adds the tables of one feature; `crates/gw-db/migrations/sql
 | Platform | `audit_events`, `job_runs`, `job_settings`, `job_locks`, `notifications`, `notification_channels`, `notification_deliveries`, `notification_subscriptions`, `server_watches`, `host_watches`, `settings`, `email_outbox`, `email_status`, `ip_rules` |
 | Self-update | `update_db_restores`, `update_carried_audit`, `woven_restore_notices`, `woven_auto_rollouts`, `woven_auto_rollout_hosts` |
 | Hosts and Woven | `hosts`, `enroll_tokens`, `enroll_token_downloads`, `woven_ca`, `woven_certs`, `commands`, `command_secrets`, `host_metrics_1m` |
-| Catalog | `games`, `game_metadata`, `game_versions`, `game_images`, `game_image_uploads`, `game_files`, `game_version_checks`, `game_steam_branches`, `profiles`, `steam_import_failures`, `discovery_reports`, `catalog_trust`, `catalog_sync`, `game_catalog` |
+| Catalog | `games`, `game_metadata`, `game_versions`, `game_images`, `game_image_uploads`, `game_files`, `game_version_checks`, `game_steam_branches`, `game_licenses`, `profiles`, `steam_import_failures`, `discovery_reports`, `catalog_trust`, `catalog_sync`, `game_catalog` |
 | Currency | `currency_balances`, `currency_transactions`; the column `games.currency_cost` |
 | Servers | `game_servers`, `favorites`, `port_allocations`, `steam_accounts`, `server_steam_accounts`, `backups`, `backup_schedules`, `server_metrics_1m`, `mods`, `server_mods`, `server_schedules`, `server_schedule_runs`, `idempotency_keys` |
 

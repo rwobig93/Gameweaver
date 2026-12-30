@@ -16,7 +16,7 @@ You need a [host](hosts.md) that is online, the `game.manage` permission to add 
 4. Open **Servers**, choose **New server** and follow [create your first game server](first-game-server.md)
 5. Open the server's **Console** tab and wait until the server is ready
 
-A game with a license shows a link to it. You accept it when you create a server, and Gameweaver never accepts it for you. Java games need Java on the host, see [install Java](manual-games.md#install-java)
+A game with a license shows a link to it. You accept it for each server, and Gameweaver never accepts it for you, see [accept the license](game-servers.md#accept-the-license-of-a-game). Java games need Java on the host, see [install Java](manual-games.md#install-java)
 
 ### A game that is not in the catalog
 

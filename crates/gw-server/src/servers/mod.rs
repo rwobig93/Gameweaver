@@ -14,6 +14,7 @@ pub mod idempotency;
 pub mod install_plan;
 pub mod launch_drift;
 pub mod launch_values;
+pub mod license;
 pub mod limits;
 pub mod logs;
 pub mod metrics;

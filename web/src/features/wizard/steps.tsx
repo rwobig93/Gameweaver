@@ -290,7 +290,7 @@ export interface ReviewStepProps extends StepProps {
 }
 
 export function ReviewStep({ values, errors, change, options, game, profileName, hostName, edit }: ReviewStepProps) {
-	const eulaRequired = options?.acceptances.some((a) => a.kind === "eula" && a.required) ?? false;
+	const eula = options?.acceptances.find((a) => a.kind === "eula" && a.required);
 	const settings = options?.settings ?? [];
 	const unset = (kind: PasswordName) => (options?.passwords.some((password) => password.kind === kind && password.generated) ? "Generated" : "None");
 	const row = (label: string, value: ReactNode, step: StepId) => ({
@@ -304,7 +304,7 @@ export function ReviewStep({ values, errors, change, options, game, profileName,
 			</span>
 		),
 	});
-	const storeUrl = game?.store_url.startsWith("https://") ? game.store_url : "";
+	const licenseUrl = eula?.url?.startsWith("https://") ? eula.url : "";
 	return (
 		<Stack>
 			<KeyValueList
@@ -342,19 +342,19 @@ export function ReviewStep({ values, errors, change, options, game, profileName,
 					),
 				]}
 			/>
-			{eulaRequired ? (
+			{eula ? (
 				<Stack gap="sm">
+					{licenseUrl ? (
+						<a href={licenseUrl} target="_blank" rel="noopener noreferrer">
+							Read the license agreement of {game?.name ?? "this game"} (opens in a new tab)
+						</a>
+					) : null}
 					<Checkbox
 						label={`I accept the end user license agreement of ${game?.name ?? "this game"}`}
 						checked={values.eulaAccepted}
 						error={errors.eulaAccepted}
 						onCheckedChange={(eulaAccepted) => change({ eulaAccepted })}
 					/>
-					{storeUrl ? (
-						<a href={storeUrl} target="_blank" rel="noopener noreferrer">
-							Read about the game (opens in a new tab)
-						</a>
-					) : null}
 				</Stack>
 			) : null}
 		</Stack>

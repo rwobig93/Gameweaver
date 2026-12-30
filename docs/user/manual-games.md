@@ -107,7 +107,7 @@ Check with `java -version`. Woven must also know where Java is: `[runtime.interp
 
 ### License
 
-Read the [Minecraft EULA](https://www.minecraft.net/en-us/eula). You accept it per server. Until then `eula.txt` says `eula=false` and Minecraft exits at start
+Read the [Minecraft EULA](https://www.minecraft.net/en-us/eula). You accept it per server. Until then Gameweaver does not install or start the server, see [accept the license](game-servers.md#accept-the-license-of-a-game)
 
 ## Install, update and roll back on a host
 

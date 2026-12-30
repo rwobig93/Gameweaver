@@ -16,6 +16,7 @@ use gw_db::Db;
 use gw_db::repo::catalog::{CatalogRepo, GameCatalogRow, SqlCatalogRepo};
 use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_db::repo::games::{GameManager, GameRepo, GameRow, MANAGED_CATALOG, SqlGameRepo};
+use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_gamedef::{Definition, Difference};
 use serde::{Deserialize, Serialize};
@@ -396,6 +397,7 @@ impl Applier {
             .collect();
         let unlinked: BTreeSet<String> = self.games.unlinked().await?.into_iter().collect();
         let games = every_game(&self.games).await?;
+        let licenses = SqlGameLicenseRepo::new(self.db.clone()).all().await?;
         for game in &games {
             let done = match managers.get(&game.id) {
                 Some(manager) if manager.managed_by == MANAGED_CATALOG => {
@@ -412,7 +414,15 @@ impl Applier {
                             self.step(game, entry, Cause::Update, None, &mut applied)
                                 .await
                         }
-                        _ => Ok(()),
+                        Some(entry) => {
+                            let url = entry.eula().map(|eula| eula.url.clone());
+                            if licenses.get(&game.id) == url.as_ref() {
+                                Ok(())
+                            } else {
+                                self.set_license(&game.id, url).await
+                            }
+                        }
+                        None => Ok(()),
                     }
                 }
                 Some(_) => Ok(()),
@@ -450,6 +460,15 @@ impl Applier {
             }
         }
         Ok(applied)
+    }
+
+    /// Records the license of an entry that a game got before licenses were recorded.
+    async fn set_license(&self, game: &str, url: Option<String>) -> anyhow::Result<()> {
+        let (licenses, game) = (SqlGameLicenseRepo::new(self.db.clone()), game.to_owned());
+        self.db
+            .tx(move |tx| Box::pin(async move { licenses.set_in(tx, &game, url.as_deref()).await }))
+            .await?;
+        Ok(())
     }
 
     /// Link `game` to `entry` unless somebody edited or unlinked it.

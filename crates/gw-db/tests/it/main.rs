@@ -31,6 +31,7 @@ mod identity_links_repo;
 mod invitations_repo;
 mod ip_rules_repo;
 mod job_runs_repo;
+mod licenses_repo;
 mod mfa_repo;
 mod mods_repo;
 mod notifications_repo;

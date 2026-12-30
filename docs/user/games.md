@@ -41,7 +41,7 @@ A manual game gets its files on its page. See [manual games](manual-games.md)
 2. Search, or filter by operating system
 3. Choose **Add**. **Already added** marks the games you have
 
-The game follows its catalog entry. **Untested** means [nobody has recorded a test of it](catalog.md#what-untested-means). A game with a license shows a link to it; you accept it when you create a server
+The game follows its catalog entry. **Untested** means [nobody has recorded a test of it](catalog.md#what-untested-means). A game with a license shows a link to it; you [accept it for each server](game-servers.md#accept-the-license-of-a-game)
 
 ## Import a game
 

@@ -19079,7 +19079,7 @@
 			"AcceptanceOption": {
 				"type": "object",
 				"description": "Something the creator must accept before the server is installed.",
-				"required": ["kind", "required"],
+				"required": ["kind", "required", "url"],
 				"properties": {
 					"kind": {
 						"type": "string",
@@ -19088,6 +19088,10 @@
 					"required": {
 						"type": "boolean",
 						"description": "Whether the create is refused without it."
+					},
+					"url": {
+						"type": ["string", "null"],
+						"description": "Where it is published, when the game says so."
 					}
 				}
 			},
@@ -19653,6 +19657,10 @@
 					"default_profile": {
 						"type": ["object", "null"],
 						"description": "The game's default profile, a game definition (`schema_version` 1); null when the\ngame has none."
+					},
+					"eula_url": {
+						"type": ["string", "null"],
+						"description": "Where the license agreement of the game is published, which a user accepts for each server."
 					},
 					"metadata": {
 						"$ref": "#/components/schemas/BundleMetadata",
@@ -21228,7 +21236,7 @@
 						"items": {
 							"$ref": "#/components/schemas/IssueView"
 						},
-						"description": "Config items that stand in each other's way, so the next config apply may refuse one of\nthem. Unlike an issue they stop nothing."
+						"description": "Config items that stand in each other's way, so the next config apply may refuse one of\nthem, or that are never written. Unlike an issue they stop nothing."
 					}
 				}
 			},
@@ -22944,6 +22952,17 @@
 				"description": "A share level on one entity, standing for a set of verbs on it.",
 				"enum": ["admin", "edit", "configure", "start", "stop", "view", "permission"]
 			},
+			"LicenseView": {
+				"type": "object",
+				"description": "The license agreement of a game.",
+				"required": ["url"],
+				"properties": {
+					"url": {
+						"type": ["string", "null"],
+						"description": "Where it is published, when the game says so."
+					}
+				}
+			},
 			"LineView": {
 				"type": "object",
 				"description": "One console line. The text is untrusted game output with control characters removed\nexcept color sequences; render it as text.",
@@ -23590,6 +23609,7 @@
 								"missing_values",
 								"value_help",
 								"degraded_steps",
+								"license",
 								"is_private",
 								"eula_accepted_at",
 								"eula_accepted_by",
@@ -23681,6 +23701,17 @@
 								"is_private": {
 									"type": "boolean",
 									"description": "Hidden from lists of users without a grant on it."
+								},
+								"license": {
+									"oneOf": [
+										{
+											"$ref": "#/components/schemas/LicenseView",
+											"description": "The license agreement of the game. While `eula_accepted_at` is null the server is neither\ninstalled, updated nor started. Null when the game has none and in lists; filled in by the\nanswers about one server."
+										},
+										{
+											"type": "null"
+										}
+									]
 								},
 								"max_players": {
 									"type": ["integer", "null"],
@@ -27275,6 +27306,7 @@
 					"missing_values",
 					"value_help",
 					"degraded_steps",
+					"license",
 					"is_private",
 					"eula_accepted_at",
 					"eula_accepted_by",
@@ -27366,6 +27398,17 @@
 					"is_private": {
 						"type": "boolean",
 						"description": "Hidden from lists of users without a grant on it."
+					},
+					"license": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/LicenseView",
+								"description": "The license agreement of the game. While `eula_accepted_at` is null the server is neither\ninstalled, updated nor started. Null when the game has none and in lists; filled in by the\nanswers about one server."
+							},
+							{
+								"type": "null"
+							}
+						]
 					},
 					"max_players": {
 						"type": ["integer", "null"],

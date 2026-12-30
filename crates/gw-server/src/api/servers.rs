@@ -235,6 +235,11 @@ pub struct ServerView {
     /// Launch steps that are down while the primary step runs, in start order. Filled in by
     /// the answers about one server; empty in lists.
     degraded_steps: Vec<String>,
+    /// The license agreement of the game. While `eula_accepted_at` is null the server is neither
+    /// installed, updated nor started. Null when the game has none and in lists; filled in by the
+    /// answers about one server.
+    #[schema(required = true)]
+    license: Option<LicenseView>,
     /// Hidden from lists of users without a grant on it.
     is_private: bool,
     /// When the game's EULA was accepted.
@@ -262,6 +267,14 @@ pub struct ServerView {
     created_at: String,
     /// Last change of its settings or desired state.
     updated_at: String,
+}
+
+/// The license agreement of a game.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct LicenseView {
+    /// Where it is published, when the game says so.
+    #[schema(required = true)]
+    url: Option<String>,
 }
 
 /// What the game says about one value of a server.
@@ -313,6 +326,7 @@ impl ServerView {
             missing_values: Vec::new(),
             value_help: Vec::new(),
             degraded_steps: Vec::new(),
+            license: None,
             favorite,
             id: row.id,
             name: row.name,
@@ -365,9 +379,11 @@ pub(super) async fn with_etag(
     let needs = servers.value_needs(&row).await?;
     let generated = servers.generated_passwords(&row).await?;
     let available = servers.available_version(&row).await?;
+    let license = servers.license(&row).await?;
     let mut view = ServerView::new(row, favorite);
     view.available_version = available;
     view.degraded_steps = degraded;
+    view.license = license.map(|license| LicenseView { url: license.url });
     view.missing_values = needs.missing.into_iter().map(field_of).collect();
     view.value_help = needs.told.into_iter().map(ValueHelp::new).collect();
     view.generated_passwords = generated.into_iter().map(PasswordKind::as_str).collect();

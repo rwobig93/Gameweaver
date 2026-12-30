@@ -24,7 +24,7 @@ const OPTIONS: CreateOptions = {
 		{ id: "h2", name: "Beta", os: "linux", status: "offline", eligible: false, reason: "offline", cost: 0, affordable: true },
 	],
 	ports: { state: "ports", ports: [{ role: "game", port: 25565, transports: ["tcp"] }] },
-	acceptances: [{ kind: "eula", required: true }],
+	acceptances: [{ kind: "eula", required: true, url: "https://example.test/eula" }],
 	passwords: [],
 	currency: null,
 	settings: [{ name: "max_players", label: "Max players", unit: null, min: 1, max: 100, default: 20, game_default: null, required: true, advanced: false }],
@@ -171,6 +171,7 @@ describe("CreateWizard", () => {
 		await next();
 		await user.click(await screen.findByRole("button", { name: "Create" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Accept the end user license agreement");
+		expect(screen.getByRole("link", { name: /Read the license agreement/ })).toHaveAttribute("href", "https://example.test/eula");
 		expect(create).not.toHaveBeenCalled();
 	});
 

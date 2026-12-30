@@ -20,6 +20,7 @@ use gw_db::repo::commands::{
 use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
 use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SqlGameServerRepo};
 use gw_db::repo::games::{GameManager, GameRepo, MANAGED_CATALOG, MANAGED_UPSTREAM, SqlGameRepo};
+use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::port_allocations::{PortAllocation, PortAllocationRepo, SqlPortAllocationRepo};
 use gw_protocol::command::{CommandKind, DesiredServer, StartProfile};
 use gw_protocol::envelope::{Body, capability};
@@ -134,9 +135,22 @@ async fn a_game_of_an_earlier_release_is_linked_and_its_servers_keep_every_setti
         assert!(game.description.contains("Mojang"));
         let check = SqlGameFileRepo::new(db.clone()).check(GAME).await.unwrap();
         assert!(check.is_some_and(|c| c.auto_fetch));
-        // A second run has nothing to do.
+        // The license comes with the entry, also for a game linked before licenses were recorded.
+        let licenses = SqlGameLicenseRepo::new(db.clone());
+        let license = licenses.url(GAME).await.unwrap();
+        assert!(
+            license
+                .as_ref()
+                .is_some_and(|url| url.starts_with("https://"))
+        );
+        let repo = licenses.clone();
+        db.tx(move |tx| Box::pin(async move { repo.set_in(tx, GAME, None).await }))
+            .await
+            .unwrap();
+        // A second run has nothing else to do.
         let report = source.run().await;
         assert_eq!(report.applied.changed(), 0, "{report}");
+        assert_eq!(licenses.url(GAME).await.unwrap(), license);
         assert_eq!(source.notices().await, Vec::<String>::new());
     })
     .await;

@@ -3975,6 +3975,8 @@ export interface components {
 			kind: string;
 			/** @description Whether the create is refused without it. */
 			required: boolean;
+			/** @description Where it is published, when the game says so. */
+			url: string | null;
 		};
 		/** @description The answer to a request that may or may not send an email. */
 		Accepted: {
@@ -4263,6 +4265,8 @@ export interface components {
 			 *     game has none.
 			 */
 			default_profile: Record<string, never> | null;
+			/** @description Where the license agreement of the game is published, which a user accepts for each server. */
+			eula_url?: string | null;
 			/** @description Descriptive data. */
 			metadata?: components["schemas"]["BundleMetadata"];
 			/** @description Name shown in the UI. */
@@ -5034,7 +5038,7 @@ export interface components {
 			update_needed: boolean;
 			/**
 			 * @description Config items that stand in each other's way, so the next config apply may refuse one of
-			 *     them. Unlike an issue they stop nothing.
+			 *     them, or that are never written. Unlike an issue they stop nothing.
 			 */
 			warnings: components["schemas"]["IssueView"][];
 		};
@@ -5888,6 +5892,11 @@ export interface components {
 		 * @enum {string}
 		 */
 		Level: "admin" | "edit" | "configure" | "start" | "stop" | "view" | "permission";
+		/** @description The license agreement of a game. */
+		LicenseView: {
+			/** @description Where it is published, when the game says so. */
+			url: string | null;
+		};
 		/**
 		 * @description One console line. The text is untrusted game output with control characters removed
 		 *     except color sequences; render it as text.
@@ -6274,6 +6283,7 @@ export interface components {
 				id: string;
 				/** @description Hidden from lists of users without a grant on it. */
 				is_private: boolean;
+				license: components["schemas"]["LicenseView"] | null;
 				/**
 				 * Format: int64
 				 * @description Player limit; null while not set.
@@ -8181,6 +8191,7 @@ export interface components {
 			id: string;
 			/** @description Hidden from lists of users without a grant on it. */
 			is_private: boolean;
+			license: components["schemas"]["LicenseView"] | null;
 			/**
 			 * Format: int64
 			 * @description Player limit; null while not set.

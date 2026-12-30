@@ -25,7 +25,7 @@ use crate::error::ApiError;
 use crate::hosts::availability::{Free, Need, Reason, Standing, open_to};
 use crate::rbac::{Authz, Policy, Routes, Scope, Verb};
 use crate::servers::ServerService;
-use crate::servers::install_plan::requires_acceptance;
+use crate::servers::license::License;
 use crate::servers::ports::preview::{Preview, default_definition, preview};
 use crate::servers::required_values::told;
 
@@ -113,6 +113,9 @@ struct AcceptanceOption {
     kind: &'static str,
     /// Whether the create is refused without it.
     required: bool,
+    /// Where it is published, when the game says so.
+    #[schema(required = true)]
+    url: Option<String>,
 }
 
 /// A value the game's definition needs from the creator.
@@ -416,20 +419,16 @@ async fn options(
         _ => None,
     };
     let passwords = definition.as_ref().map_or_default(passwords_of);
-    let (acceptances, settings) = match &definition {
-        Some(definition) => (
-            if requires_acceptance(definition) {
-                vec![AcceptanceOption {
-                    kind: "eula",
-                    required: true,
-                }]
-            } else {
-                Vec::new()
-            },
-            settings_of(definition),
-        ),
-        None => (Vec::new(), Vec::new()),
-    };
+    let license = License::of(&db, &game.id, definition.as_ref()).await?;
+    let acceptances = license
+        .into_iter()
+        .map(|license| AcceptanceOption {
+            kind: "eula",
+            required: true,
+            url: license.url,
+        })
+        .collect();
+    let settings = definition.as_ref().map_or_default(settings_of);
     Ok(Json(CreateOptions {
         hosts,
         ports,

@@ -30,6 +30,7 @@ pub mod identity_providers;
 pub mod invitations;
 pub mod ip_rules;
 pub mod job_runs;
+pub mod licenses;
 pub mod mfa;
 pub mod mods;
 pub mod notification_channels;

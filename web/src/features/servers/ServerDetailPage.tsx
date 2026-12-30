@@ -14,6 +14,7 @@ import { queryKeys } from "@/lib/api/keys";
 import { serversApi } from "./api";
 import { DeleteServerDialog } from "./DeleteServerDialog";
 import { EditGuard } from "./EditGuard";
+import { LicenseQuestion } from "./LicenseQuestion";
 import { consoleSteps } from "./launchSteps";
 import { MissingProgramOffer } from "./MissingProgramOffer";
 import { useFailureToast } from "./notify";
@@ -233,6 +234,9 @@ export function ServerDetailPage({ serverId, tab, onTabChange, viewer, onGone }:
 			/>
 			{hostOffline ? (
 				<Alert tone="warning">The host is {hostData.status}. Commands wait until it reconnects, and the state shown may be out of date.</Alert>
+			) : null}
+			{server.license && server.eula_accepted_at === null ? (
+				<LicenseQuestion server={server} url={server.license.url} game={gameData?.name ?? "this game"} canAccept={access.can(VERBS.edit)} />
 			) : null}
 			{server.missing_values.length > 0 ? (
 				<Alert tone="warning" role="note">
