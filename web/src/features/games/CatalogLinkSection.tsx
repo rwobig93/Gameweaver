@@ -49,7 +49,7 @@ function LinkChanges({ preview }: { preview: CatalogLink }) {
 			) : null}
 			{preview.paths_changed.length > 0 ? (
 				<Alert tone="warning" role="note">
-					Files are looked for in another place and are not moved on the host:
+					Servers may no longer find or read the files they have. Gameweaver does not move files on the host:
 					<ul aria-label="Changed paths">
 						{preview.paths_changed.map((path) => (
 							<li key={path}>{path}</li>

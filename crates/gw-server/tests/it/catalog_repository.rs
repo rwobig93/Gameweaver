@@ -725,11 +725,117 @@ fn compare_keeps_what_servers_depend_on() {
     );
     assert_eq!(compare(&Catalog::new(), &profile(1)), Vec::<String>::new());
     assert_finding(&compare(&moved(2), &moved(1)), ENTRY, "must not go down");
+    let started_in = |folder: Option<&str>, revision: u32| {
+        Catalog::with(|e| {
+            e["definition"]["launch"][0]["working_dir"] = json!(folder);
+            e["paths_revision"] = json!(revision);
+        })
+    };
+    let on_branch = |branch: Option<&str>, revision: u32| {
+        Catalog::with(|e| {
+            e["steam_server_app_id"] = json!(412_680);
+            e.as_object_mut().unwrap().remove("version_check");
+            e["definition"]["steam_branch"] = json!({"windows": branch});
+            e["paths_revision"] = json!(revision);
+        })
+    };
+    for (old, silent, said) in [
+        (
+            started_in(None, 0),
+            started_in(Some("bin"), 0),
+            started_in(Some("bin"), 1),
+        ),
+        (
+            started_in(Some("bin"), 1),
+            started_in(None, 1),
+            started_in(None, 2),
+        ),
+        (
+            on_branch(None, 0),
+            on_branch(Some("evrima"), 0),
+            on_branch(Some("evrima"), 1),
+        ),
+        (
+            on_branch(Some("evrima"), 1),
+            on_branch(Some("other"), 1),
+            on_branch(Some("other"), 2),
+        ),
+    ] {
+        assert_finding(&compare(&old, &silent), ENTRY, "raise paths_revision");
+        assert_eq!(compare(&old, &said), Vec::<String>::new());
+    }
+    // The name of the default branch says nothing new.
+    let named = on_branch(Some("public"), 0);
+    assert_eq!(compare(&on_branch(None, 0), &named), Vec::<String>::new());
+    // A helper that comes later moves nothing.
+    let helper = Catalog::with(|e| {
+        let mut step = e["definition"]["launch"][0].clone();
+        step["key"] = json!("helper");
+        step["working_dir"] = json!("bin");
+        e["definition"]["launch"][0]["primary"] = json!(true);
+        e["definition"]["launch"].as_array_mut().unwrap().push(step);
+    });
+    assert_eq!(compare(&Catalog::new(), &helper), Vec::<String>::new());
 
     let empty = Catalog::new();
     std::fs::remove_dir_all(empty.path().join("games")).unwrap();
     assert_finding(&compare(&Catalog::new(), &empty), ENTRY, "never removed");
     assert_eq!(compare(&empty, &Catalog::new()), Vec::<String>::new());
+}
+
+/// The files on the hosts keep the old format, and a start could not change them.
+#[test]
+fn compare_refuses_another_format_of_a_file_that_exists() {
+    let compare = |old: &Catalog, new: &Catalog| lines(&new.open().compare(&old.open()).unwrap());
+    let config = |key: &str, content: &str, path: &str, merges: bool| {
+        let path_item = match content {
+            "json" => "/port",
+            "xml" => "a/port",
+            _ => "",
+        };
+        let mut item = json!({"path": path_item, "value": "{{gw.game_port}}"});
+        if content == "ini" {
+            item["key"] = json!("port");
+        }
+        let resource = json!({
+            "key": key, "kind": "config_file", "content": content, "load_existing": merges,
+            "path_linux": path, "items": [item],
+        });
+        let removed = if key == "settings" {
+            "second"
+        } else {
+            "settings"
+        };
+        Catalog::with(|e| {
+            let resources = e["definition"]["resources"].as_array_mut().unwrap();
+            resources.push(resource);
+            let mut gone = vec![json!({"type": "resource", "key": removed})];
+            if key == "settings" && content != "ini" {
+                let item = json!({"key": "port"});
+                gone.push(json!({"type": "item", "resource": key, "item": item}));
+            }
+            e["changes"] = json!({"removed": gone});
+            e["paths_revision"] = json!(1);
+        })
+    };
+    let ini = config("settings", "ini", "settings.cfg", true);
+    for refused in [
+        config("settings", "json", "settings.cfg", true),
+        config("settings", "xml", "Settings.cfg", true),
+        // Another resource, but the same file.
+        config("second", "json", "settings.cfg", true),
+    ] {
+        let found = compare(&ini, &refused);
+        assert_finding(&found, ENTRY, "settings.cfg` on Linux is ini and becomes");
+    }
+    for accepted in [
+        config("settings", "ini", "settings.cfg", true),
+        config("settings", "json", "settings.json", true),
+        // Written anew at every start, whatever is there.
+        config("settings", "json", "settings.cfg", false),
+    ] {
+        assert_eq!(compare(&ini, &accepted), Vec::<String>::new());
+    }
 }
 
 /// Inputs both the importer and the command judge: a field of the game, its value and whether

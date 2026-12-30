@@ -134,8 +134,8 @@ impl Held {
                  the next sync tries again"
             }
             HeldReason::PathsChanged => {
-                "it changes where the game keeps its files. Move the files if needed and accept \
-                 the update"
+                "it changes where the game looks for its files, or the Steam branch it comes from. \
+                 Back up the servers, move the files if needed and accept the update"
             }
             HeldReason::Refused => "this server does not accept it",
         };

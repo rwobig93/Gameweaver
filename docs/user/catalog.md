@@ -58,7 +58,7 @@ An update is not applied when it would leave a server worse off. The game keeps 
 | --- | --- |
 | A server would get configuration problems | Change the profile that causes them. The next check tries again |
 | A server needs a new port and its host has none free | Assign one or widen the port range. The next check tries again |
-| Files such as saves would be looked for in another place | Move the files on the host, then choose **Accept the update of** that game. Gameweaver does not move them |
+| Files such as saves would be looked for in another place, or the game would come from another Steam branch | Take a [backup](backups.md) of the servers and move the files on the host if the reason names another folder. Then choose **Accept the update of** that game. Gameweaver does not move files, and a game may not read the saves of another branch |
 | This Gameweaver refuses the new version | Read the reason shown. It may need a newer Gameweaver |
 
 ### Status of the catalog

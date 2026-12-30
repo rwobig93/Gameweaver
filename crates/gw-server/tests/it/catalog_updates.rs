@@ -407,6 +407,85 @@ async fn an_update_that_moves_files_waits_until_somebody_accepts_it() {
     .await;
 }
 
+/// A game may look for its saves from another folder, or not read the ones it has.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_working_folder_or_steam_branch_waits_until_somebody_accepts_it() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let world = &source.world;
+        let host = world.entities.host_own.clone();
+        insert_server(&db, &host, &plain(), None).await;
+        let steam = source.catalog().await.get("valheim").unwrap().link_target();
+        let steam = Links::new(&db, ProfileRules::with_limit(1024 * 1024))
+            .add(&steam, None)
+            .await
+            .unwrap();
+        let server = insert_server(&db, &host, &plain(), None).await;
+        for (sqlite, postgres) in [
+            (
+                "UPDATE profiles SET game_id = ?1 WHERE id = (SELECT override_profile_id FROM \
+                 game_servers WHERE id = ?2)",
+                "UPDATE profiles SET game_id = $1 WHERE id = (SELECT override_profile_id FROM \
+                 game_servers WHERE id = $2)",
+            ),
+            (
+                "UPDATE game_servers SET game_id = ?1 WHERE id = ?2",
+                "UPDATE game_servers SET game_id = $1 WHERE id = $2",
+            ),
+        ] {
+            crate::woven_support::exec(&db, sqlite, postgres, &steam.id, &server).await;
+        }
+
+        let publish = |sequence, folder: Value, branch: Value| {
+            changed(sequence, |e| {
+                e["definition"]["launch"][0]["working_dir"] = folder;
+            })
+            .edit("valheim", |e| e["definition"]["steam_branch"] = branch)
+        };
+        let evrima = json!({ "linux": "evrima" });
+        source.publish("github", &publish(2, json!("run"), evrima.clone()));
+        let report = source.run().await;
+        assert_eq!(report.applied.held.len(), 2, "{report}");
+        for (game, said) in [
+            (
+                GAME,
+                "`server` starts in on Linux: the server folder is now run",
+            ),
+            (
+                steam.id.as_str(),
+                "Steam branch on Linux: public is now evrima",
+            ),
+        ] {
+            let held = report.applied.held.iter().find(|h| h.game_id == game);
+            let held = held.expect("the update waits");
+            assert_eq!(held.reason, HeldReason::PathsChanged);
+            let problems = &held.details[0].problems;
+            assert!(problems.iter().any(|p| p.contains(said)), "{problems:?}");
+            let accept = json!({ "digest": held.digest });
+            let path = format!("/api/v1/games/{game}/catalog-update");
+            let (status, body) = admin(world)(Method::POST, &path, Some(accept)).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        }
+
+        // The way back asks as well, and an entry that leaves both alone does not.
+        source.publish(
+            "github",
+            &publish(3, json!("run"), evrima).edit(ENTRY, |e| {
+                e["definition"]["stop"]["command"] = json!("end");
+            }),
+        );
+        let report = source.run().await;
+        assert_eq!(
+            (report.applied.updated, report.applied.held.len()),
+            (1, 0),
+            "{report}"
+        );
+        source.publish("github", &publish(4, json!(null), json!(null)));
+        assert_eq!(source.run().await.applied.held.len(), 2);
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn servers_get_the_ports_an_update_adds_or_it_waits() {
     with_each_backend(|db, _| async move {

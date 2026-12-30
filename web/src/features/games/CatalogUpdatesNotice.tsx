@@ -11,7 +11,8 @@ import { type CatalogUpdate, catalogApi } from "./catalogApi";
 const REASONS: Record<CatalogUpdate["reason"], string> = {
 	new_issues: "Some servers would get configuration problems. Change the profile that causes them; the next sync tries again",
 	missing_ports: "Some servers need a new port and their host has none free. Assign one or widen the port range; the next sync tries again",
-	paths_changed: "Files such as saves or configuration would be looked for in another place. Gameweaver does not move them on the host",
+	paths_changed:
+		"Files such as saves would be looked for in another place, or the game would come from another Steam branch and may not read its saves. Gameweaver does not move files on the host. Back up the servers first",
 	refused: "This Gameweaver refuses the new version",
 };
 

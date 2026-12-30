@@ -26,7 +26,10 @@ use gw_db::repo::profiles::{
 };
 use gw_db::{Db, DbError, Tx, new_id};
 use gw_gamedef::backup::BackupSpec;
-use gw_gamedef::{Definition, Difference, Issue, Kept, Os, ProfileOverlay, overlay_between};
+use gw_gamedef::{
+    Definition, Difference, Issue, Kept, LaunchStep, Os, ProfileOverlay, overlay_between,
+    primary_step,
+};
 
 use super::collection::{Catalog, CatalogGame};
 use super::entry::{CheckedEntry, Entry};
@@ -34,6 +37,7 @@ use super::follow::Followed;
 use super::profiles::{ProfileLayers, ProfileRules, game_linked, stored_overlay};
 use super::rename::Names;
 use super::source::GameSource;
+use super::steam::client::DEFAULT_BRANCH;
 use super::systems::Systems;
 use crate::auth::{now, timestamp};
 use crate::error::ApiError;
@@ -281,6 +285,52 @@ fn changed_folders(
     changed
 }
 
+/// What differs between two definitions, the older one with the present names, so that servers may
+/// no longer find or read the files they have: the folder a launch step starts in, and the Steam
+/// branch. A step that only one of them has moves nothing, unless it is the game itself.
+pub(super) fn changed_ground(old: &Definition, next: &Definition) -> Vec<String> {
+    let mut changed = Vec::new();
+    for (name, os) in [("Windows", Os::Windows), ("Linux", Os::Linux)] {
+        let own = |d: &Definition| -> Vec<_> {
+            let steps = d.launch.iter();
+            let steps = steps.filter(|s| s.os.is_none_or(|own| own == os));
+            steps.cloned().collect()
+        };
+        let mut pairs: Vec<_> = own(old)
+            .into_iter()
+            .filter_map(|was| {
+                let is = next.launch.iter().find(|is| is.key == was.key)?;
+                is.os.is_none_or(|own| own == os).then(|| (was, is.clone()))
+            })
+            .collect();
+        if let (Some(was), Some(is)) = (primary_step(old, os), primary_step(next, os))
+            && was.key != is.key
+        {
+            pairs.push((was.clone(), is.clone()));
+        }
+        for (was, is) in pairs {
+            let shown = |step: &LaunchStep| match &step.working_dir {
+                Some(folder) => folder.clone(),
+                None => "the server folder".to_owned(),
+            };
+            let (from, to) = (shown(&was), shown(&is));
+            if from != to {
+                let key = &is.key;
+                changed.push(format!(
+                    "folder that `{key}` starts in on {name}: {from} is now {to}"
+                ));
+            }
+        }
+    }
+    changed.extend(changed_folders(
+        "Steam branch",
+        DEFAULT_BRANCH,
+        [old, next],
+        |d, os| d.steam_branch.as_ref()?.for_os(os),
+    ));
+    changed
+}
+
 fn document(overlay: &ProfileOverlay) -> Result<String, ApiError> {
     serde_json::to_string(overlay).map_err(ApiError::internal)
 }
@@ -307,7 +357,9 @@ impl Plan {
         };
         let names = Names::new(&target.entry.changes, &old, next);
         let known = before.followed.record.as_ref();
-        outcome.paths_changed = changed_paths(&names.renamed(old.clone()), next);
+        let renamed = names.renamed(old.clone());
+        outcome.paths_changed = changed_paths(&renamed, next);
+        outcome.paths_changed.extend(changed_ground(&renamed, next));
         if game.source_kind == GameSource::Manual.as_str() {
             outcome.paths_changed.extend(changed_folders(
                 "server files",

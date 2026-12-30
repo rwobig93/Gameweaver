@@ -13,12 +13,14 @@ use gw_common::fs_meta::EntryKind;
 use gw_common::hash::{HashAlgorithm, Hasher};
 use gw_common::paths::{Confined, FsError, validate_relative};
 use gw_common::text::{is_format_char, is_unicode_line_break};
-use gw_gamedef::{Definition, Os, ResourceType};
+use gw_gamedef::{ContentType, Definition, Os, Resource, ResourceType};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::entry::{Element, Entry};
+use super::link::changed_ground;
 use super::profiles::ProfileRules;
+use super::rename::Names;
 use super::steam::servers::ServerList;
 
 /// `format` of `catalog.json`.
@@ -556,6 +558,10 @@ impl Repository {
     }
 }
 
+fn content_name(content: ContentType) -> String {
+    format!("{content:?}").to_lowercase()
+}
+
 /// Two versions of one entry.
 struct Comparison<'a> {
     before: &'a Entry,
@@ -602,6 +608,39 @@ impl Comparison<'_> {
         paths
     }
 
+    /// The configuration files that a start would have to turn into another format: it reads the
+    /// file that is there, and the host refuses the whole profile. The file counts, whatever
+    /// resource names it.
+    fn changed_formats(old: &Definition, new: &Definition) -> Vec<String> {
+        let files = |definition: &Definition, os: Os| -> Vec<(String, Resource)> {
+            let resources = definition.resources.iter();
+            let edited = resources.filter(|r| r.content.accepts_items() && !r.items.is_empty());
+            edited
+                .filter_map(|r| Some((r.path_for(os)?.to_owned(), r.clone())))
+                .collect()
+        };
+        let mut changed = Vec::new();
+        for os in [Os::Windows, Os::Linux] {
+            let present = files(new, os);
+            for (path, was) in files(old, os) {
+                let same = |p: &str| p.to_lowercase() == path.to_lowercase();
+                let next = present
+                    .iter()
+                    .find(|(p, is)| same(p) && is.load_existing && is.content != was.content);
+                if let Some((_, is)) = next {
+                    changed.push(format!(
+                        "resources.{}: `{path}` on {os:?} is {} and becomes {}; the files of \
+                         servers keep their format, so their next start would fail",
+                        is.key,
+                        content_name(was.content),
+                        content_name(is.content),
+                    ));
+                }
+            }
+        }
+        changed
+    }
+
     fn problems(&self) -> Vec<String> {
         let (before, after) = (self.before, self.after);
         let (old, new) = match (Self::definition(before), Self::definition(after)) {
@@ -637,15 +676,20 @@ impl Comparison<'_> {
         if !kept_renames || !kept_removals {
             problems.push("changes: earlier records must stay".to_owned());
         }
+        let renamed = Names::new(&after.changes, &old, &new).renamed(old.clone());
         if after.paths_revision < before.paths_revision {
             problems.push("paths_revision: must not go down".to_owned());
         } else if after.paths_revision == before.paths_revision
-            && Self::saved_paths(&old) != Self::saved_paths(&new)
+            && (Self::saved_paths(&old) != Self::saved_paths(&new)
+                || !changed_ground(&renamed, &new).is_empty())
         {
             problems.push(
-                "the save or backup paths change; raise paths_revision to confirm".to_owned(),
+                "the save or backup paths, the folder a step starts in or the Steam branch \
+                 change; raise paths_revision to confirm"
+                    .to_owned(),
             );
         }
+        problems.extend(Self::changed_formats(&old, &new));
         problems
     }
 }

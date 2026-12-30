@@ -237,7 +237,7 @@ A launch step has a `key`, an optional `os`, an `executable` (a relative path in
 - It follows the path rules, and `.gameweaver` is refused. `executable` stays relative to the install dir; an interpreter gets the path of the file as seen from the folder (`../server.jar`)
 - Before each launch Woven checks every part of the path. A missing folder, a file or a link fails the start with the reason. Woven does not create the folder
 - It belongs to the program: a layer that sets `program` replaces it too, which needs an admin
-- Relative paths in `args` and in the settings of the game start at this folder. Resources stay relative to the install dir. When a change moves saves, change the paths of the resources with it and raise `paths_revision`
+- Relative paths in `args` and in the settings of the game start at this folder. Resources stay relative to the install dir. When a change moves saves, change the paths of the resources with it. An entry that changes the folder raises `paths_revision`, and the catalog update waits until somebody accepts it
 - It counts for `definition_hash`, and a Woven before 0.3.0 refuses the definition, so an entry with it needs Woven 0.3.0
 
 ### .NET rules
@@ -302,7 +302,7 @@ Woven checks before an install that the configured `dotnet` exists (`dotnet_miss
 - The server names the branch of the host's system with each install and update (`SteamSource.branch`) and leaves it out of the definition a host gets. So it works with every Woven, does not count for `definition_hash` and changes nothing at a start
 - `steam.version_check` reads the builds of the branches in use into `game_steam_branches`. `available_version` of a server is the build of the branch its host gets; `latest_version` of the game stays that of the default branch. A branch that Steam does not list, or that has a password, fails the check of the game (`steam_branch_unavailable`)
 - SteamCMD keeps a server on its branch until it is told another one. When an entry takes `steam_branch` away, the server therefore names the default branch, `public`, for every system that had one
-- Installed servers move to another branch with their next update. The game may not read the saves of a newer branch, so say in `changes` that the branch is another one
+- Installed servers move to another branch with their next update. The game may not read the saves of another branch, so an entry that changes `steam_branch` raises `paths_revision`, and the catalog update waits until somebody accepts it
 
 ## Stop and readiness
 
@@ -512,7 +512,7 @@ An entry sets the definition, the systems, the Steam ids and the version check. 
 | --- | --- | --- |
 | `new_issues` | A server would get an issue it does not have | Change the profile that causes it |
 | `missing_ports` | The host has no free port for a new role, or another server holds the port of a role for a protocol the role speaks from now on | Assign one, or widen the port range |
-| `paths_changed` | Files the server already has would be looked for elsewhere | Move the files, then accept the update |
+| `paths_changed` | Files the server already has would be looked for elsewhere (another path of a backed up resource, `archive_folder`, `profile_folder` or `working_dir` of a step), or `steam_branch` changes | Move the files if needed, then accept the update |
 | `refused` | A rule refuses the entry | See the details |
 
 `GET /api/v1/catalog/updates` (`game.manage`) lists them. `POST /api/v1/games/{id}/catalog-update` with the `digest` accepts `paths_changed` only; anything else answers 409 `catalog_update_held`. Admins get one notice per version and reason.
@@ -584,7 +584,7 @@ An entry is the same document as a built-in game. Unknown fields are refused.
 | `eula` | Optional `url` and `placeholder` (`eula_accepted`) |
 | `version_check` | Optional, manual games only: `allowed_download_hosts`, `auto_fetch` (default false) and `config` |
 | `tested` | List of `{game_version, os, date}` (`os` is `windows` or `linux`, `date` is `YYYY-MM-DD`). Empty means untested |
-| `paths_revision` | Number, default 0; raised when save or backup paths or `archive_folder` change |
+| `paths_revision` | Number, default 0; raised when save or backup paths, `archive_folder`, `profile_folder`, the `working_dir` of a step or `steam_branch` change |
 | `changes` | `renamed` and `removed` records, see [Changes to an entry](#changes-to-an-entry) |
 | `definition` | The [definition](#schema) of the default profile |
 
@@ -696,7 +696,14 @@ An item is named by `path`, `category` and `key`; absent parts are empty. `resou
 
 A finding is printed as `file: message` without control or format characters. The exit code is 0 without findings, 1 with findings or when a command fails, and 2 for wrong arguments. `--format json` prints `{"ok": false, "entries": 1, "problems": [{"file": "...", "message": "..."}]}`.
 
-`compare` fails when an entry is gone (matched by server app id, then slug), its server app id changes, an element is gone without a record, an earlier record is dropped, or the save or backup paths (`save_data`, `save_path_root`, `backup_path` and included resources, plus `exclude_globs`) or `archive_folder` change without a higher `paths_revision`.
+`compare` fails when an entry is gone (matched by server app id, then slug), its server app id changes, an element is gone without a record, an earlier record is dropped, or one of these changes without a higher `paths_revision`:
+
+- The save or backup paths: `save_data`, `save_path_root`, `backup_path` and included resources, plus `exclude_globs`
+- `archive_folder` or `profile_folder`
+- The `working_dir` of a step that both versions have, or of the primary step. A new helper step with a folder of its own is no change
+- `steam_branch`. Leaving it out and naming `public` is the same
+
+It also refuses another `content` for a configuration file that both versions have at the same path, whatever resource names it, such as INI that becomes JSON. A start edits the file that is on the host and keeps its other settings, so it could not read the old format: the start would fail with `profile_not_applied` and the server would stay on its previous profile. No `paths_revision` allows that. Use another path, or `"load_existing": false`, which writes the whole file at every start and drops everything else in it.
 
 The index lists every file except itself and its signature with size and SHA-256, ordered by path, and each entry's lowest versions. The sequence, time and commit come from the arguments, so the same input gives the same bytes. The command does not sign: the pipeline does.
 
