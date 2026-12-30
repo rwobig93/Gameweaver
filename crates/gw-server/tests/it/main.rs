@@ -101,6 +101,7 @@ mod steam_accounts_api;
 mod steam_api;
 mod steam_catalog;
 mod tls;
+mod unusable_servers;
 mod update_security;
 mod update_sources;
 mod updates;

@@ -760,22 +760,27 @@ impl CatalogSync {
     }
 
     async fn tell_admins(&self, title: &str, body: &str) {
-        let admins = match Recipients::new(self.db.clone()).admins().await {
-            Ok(admins) => admins,
-            Err(error) => {
-                tracing::warn!(%error, "cannot list the admins to tell about the game catalog");
-                return;
-            }
-        };
-        let notifier = Notifier::new(self.db.clone(), Arc::clone(&self.events));
-        let body: String = body.chars().take(2000).collect();
-        for id in admins {
-            let note = NewNotification::new(id, NotificationLevel::Warning, title)
-                .body(body.as_str())
-                .link("/games");
-            if let Err(error) = notifier.notify(note).await {
-                tracing::warn!(%error, "cannot tell an admin about the game catalog");
-            }
+        tell_admins(&self.db, &self.events, title, body, "/games").await;
+    }
+}
+
+/// Warn every admin. Best effort: a failure is logged.
+pub async fn tell_admins(db: &Db, events: &Arc<EventBus>, title: &str, body: &str, link: &str) {
+    let admins = match Recipients::new(db.clone()).admins().await {
+        Ok(admins) => admins,
+        Err(error) => {
+            tracing::warn!(%error, title, "cannot list the admins to tell");
+            return;
+        }
+    };
+    let notifier = Notifier::new(db.clone(), Arc::clone(events));
+    let body: String = body.chars().take(2000).collect();
+    for id in admins {
+        let note = NewNotification::new(id, NotificationLevel::Warning, title)
+            .body(body.as_str())
+            .link(link);
+        if let Err(error) = notifier.notify(note).await {
+            tracing::warn!(%error, title, "cannot tell an admin");
         }
     }
 }

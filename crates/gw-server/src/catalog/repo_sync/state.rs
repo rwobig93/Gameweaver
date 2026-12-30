@@ -12,6 +12,7 @@ use utoipa::ToSchema;
 use super::fetch::Site;
 use crate::auth::{now, timestamp};
 use crate::catalog::collection::Edition;
+use crate::servers::unusable;
 
 /// How the last run ended.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -112,7 +113,8 @@ impl SyncState {
             self.last_success_at = None;
             self.used = None;
             scope.clone_into(&mut self.scope);
-            self.told.retain(|subject, _| subject.starts_with("game:"));
+            self.told
+                .retain(|subject, _| subject.starts_with("game:") || subject == unusable::SUBJECT);
         }
         self
     }

@@ -194,6 +194,7 @@ async fn run(
             ));
         }
     };
+    gw_server::servers::unusable::report(&state).await;
     let (state, scheduler) = match gw_server::jobs::start(state).await {
         Ok(started) => started,
         Err(e) => {

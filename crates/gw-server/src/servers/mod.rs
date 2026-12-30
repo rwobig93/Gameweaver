@@ -22,5 +22,6 @@ pub mod required_values;
 pub mod schedules;
 pub mod service;
 pub mod steam_accounts;
+pub mod unusable;
 
 pub use service::{ServerService, start};

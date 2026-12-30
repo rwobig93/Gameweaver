@@ -21,6 +21,15 @@ To move to a newer version:
 
 Update normally from every later version.
 
+## Version 0.3.0 refuses some environment variables
+
+A game definition can no longer set variables that choose another .NET or load code into the game: `DOTNET_ROOT` and names that start with it, `DOTNET_STARTUP_HOOKS`, `DOTNET_ADDITIONAL_DEPS`, `DOTNET_SHARED_STORE`, `DOTNET_SERVICING`, `DOTNET_GCName`, `DOTNET_GCPath` (also with `COMPlus_`), and names that start with `CORECLR_` or `COR_`. The games of the built-in catalog do not use them.
+
+A server that uses one keeps running after the update, but it does not start again. Admins get the notification **Game servers cannot start** with the servers and the variable. To correct a server:
+
+1. Remove the variable from the profile that sets it: the default profile of the game, the shared profile or the server's own changes
+2. If the game needs another .NET, set `dotnet` under `[runtime.interpreters]` in the `woven.toml` of the host, see [install Woven](install-woven.md)
+
 ## Update the server from the web UI
 
 You need the `system.update` permission. Admins have it.
