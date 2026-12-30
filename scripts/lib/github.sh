@@ -313,6 +313,7 @@ github_listed_oid() { # ls-remote-output ref
 # failed check pushes nothing. A branch on which GitHub is ahead with commits GitLab has (a newer
 # run mirrored first) is skipped. The refs are pushed one by one in the given order; name main first,
 # because the first branch pushed to an empty repository can become its default branch.
+# A branch that moves on GitHub during the push is judged again (see github_push_ref).
 # Safe to rerun: refs that are already there are skipped.
 github_push_refs() {
     [[ $# -gt 0 ]] || die "github_push_refs: no ref"
@@ -335,7 +336,7 @@ github_push_refs() {
     github_git -C "$GITHUB_WORK/refs.git" fetch --quiet --no-tags "$GITHUB_CHECKOUT" "${refspecs[@]}" ||
         die "could not read the refs of $GITHUB_CHECKOUT"
 
-    local listed="" theirs ahead pending=() oids=() known=()
+    local listed="" theirs ahead pending=() oids=() seen=() known=()
     if [[ "$GITHUB_DRY_RUN" != 1 ]]; then listed="$(github_list_refs "${refs[@]}")" || exit 1; fi
     for ref in "${refs[@]}"; do
         oid="$(github_git -C "$GITHUB_WORK/refs.git" rev-parse --verify "$ref")"
@@ -357,6 +358,7 @@ github_push_refs() {
         fi
         pending+=("$ref")
         oids+=("$oid")
+        seen+=("$theirs")
     done
     [[ ${#pending[@]} -gt 0 ]] || return 0
     local i
@@ -364,7 +366,7 @@ github_push_refs() {
         github_refuse_workflows "${pending[$i]}" "${oids[$i]}" ${known[@]+"${known[@]}"}
     done
     for i in "${!pending[@]}"; do
-        github_push_ref "${pending[$i]}" "${oids[$i]}"
+        github_push_ref "${pending[$i]}" "${oids[$i]}" "${seen[$i]}"
     done
 }
 
@@ -420,21 +422,36 @@ github_refuse_workflows() { # ref oid [^known-oid...]
         die "commit ${hit:0:12} in the history of $ref changes .github/workflows; GitHub refuses it (docs/dev/ci.md#github-mirror)"
 }
 
-github_push_ref() { # ref oid
-    local ref="$1" oid="$2" listed
+# Pushes one ref. When the push of a branch fails because another run moved it on GitHub, the new
+# state is judged like the first one: ahead of us is fine, still behind is pushed once more and a
+# diverged branch fails. A tag only passes when GitHub has the same object.
+github_push_ref() { # ref oid [their-oid-before]
+    local ref="$1" oid="$2" before="${3:-}" listed theirs retried=0
     if [[ "$GITHUB_DRY_RUN" == 1 ]]; then
         printf '[dry-run] git push %s %s:%s\n' "$GITHUB_GIT_URL" "$oid" "$ref" >&2
         return 0
     fi
-    if github_git -C "$GITHUB_WORK/refs.git" push --quiet --no-verify "$GITHUB_GIT_URL" "$oid:$ref"; then
-        log_ok "pushed $ref at ${oid:0:12}"
-        return 0
-    fi
-    listed="$(github_list_refs "$ref")" || exit 1
-    if [[ "$(github_listed_oid "$listed" "$ref")" == "$oid" ]]; then
-        log_ok "$ref is at ${oid:0:12} (pushed concurrently)"
-        return 0
-    fi
-    die "GitHub refused $ref at ${oid:0:12}: check that WT_GITHUB_MIRROR_TOKEN is valid and may push, and the rules of the repository (docs/dev/ci.md#github-mirror)"
+    while ! github_git -C "$GITHUB_WORK/refs.git" push --quiet --no-verify "$GITHUB_GIT_URL" "$oid:$ref"; do
+        listed="$(github_list_refs "$ref")" || exit 1
+        theirs="$(github_listed_oid "$listed" "$ref")"
+        if [[ "$theirs" == "$oid" ]]; then
+            log_ok "$ref is at ${oid:0:12} (pushed concurrently)"
+            return 0
+        fi
+        if [[ "$ref" == refs/heads/* && -n "$theirs" && "$theirs" != "$before" ]]; then
+            if ! github_check_update "$ref" "$theirs" "$oid"; then
+                log_skip "$ref moved ahead of ${oid:0:12} on GitHub during the push, to ${theirs:0:12}, which GitLab has"
+                return 0
+            fi
+            if [[ "$retried" == 0 ]]; then
+                log_warn "$ref moved on GitHub during the push, to ${theirs:0:12}, still behind ${oid:0:12}; pushing once more"
+                retried=1
+                before="$theirs"
+                continue
+            fi
+        fi
+        die "GitHub refused $ref at ${oid:0:12}: check that WT_GITHUB_MIRROR_TOKEN is valid and may push, and the rules of the repository (docs/dev/ci.md#github-mirror)"
+    done
+    log_ok "pushed $ref at ${oid:0:12}"
 }
 #endregion

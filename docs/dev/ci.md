@@ -477,6 +477,7 @@ https://github.com/rwobig93/Gameweaver is a public, read-only mirror. GitLab sta
 | Runs | Pushes to `main` and `develop`, and schedules on those branches. It starts at once, and no job needs it: a failure turns the pipeline red but does not hold back a GitLab release |
 | Pushes | `main`, `develop` and every `v*` tag, as they are on GitLab when the job starts. Other branches and tags are never pushed, tags are never created by the job and nothing is deleted on GitHub |
 | Ahead | When a newer run mirrored a branch first, GitHub is ahead of this job. The job fetches the branch from GitLab again and skips it when GitHub's commit is in it and descends from the job's commit |
+| Moved during the push | A push of a branch that fails because another run moved it is judged again: ahead as above succeeds, still behind is pushed once more, diverged fails. Tags get no second try |
 | Refuses | A branch that is not a fast-forward, a tag that differs, a `.github/workflows` file in a tree or in the new history, a shallow checkout and a token that expired or may not push. Everything is checked before the first push, and nothing is ever forced |
 
 - `develop` gets no branch pipeline while it has an open merge request, so its mirror waits for the next push or schedule. A release tag is made after `mirror:github` ran in the same pipeline; `release:github` pushes it

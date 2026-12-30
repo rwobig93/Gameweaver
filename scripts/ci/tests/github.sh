@@ -11,7 +11,7 @@
 # Cases: a dry run; the first push to an empty repository; a rerun; an update with a new tag;
 # refused pushes (diverged and rewritten branches, a moved tag, workflow files, a shallow checkout,
 # other refs, a refusing server, a wrong token); a branch on which GitHub is already ahead, for the
-# mirror and a release; a checkout with hostile git settings; the
+# mirror and a release; a branch that moves on GitHub during the push (ahead, behind, diverged); a checkout with hostile git settings; the
 # credential helper answering for one host only; the request helpers; refused settings.
 # Releases: the dry run; draft, upload and publish; a rerun; every kind of failed upload and lost answer
 # and the rerun after it; a published file that differs; older versions and pre-releases never the
@@ -218,6 +218,58 @@ git -C "$CHECKOUT" config remote.origin.uploadpack 'test -z "$WT_GITHUB_MIRROR_T
 check "a branch GitHub is ahead on, with commits of GitLab, is left as it is" main_kept mirror
 git -C "$CHECKOUT" config remote.origin.url "file://$T/ahead/none"
 check "a failed fetch from GitLab is reported as such" refused "could not fetch refs/heads/main from GitLab again"
+
+# Another run moves main on GitHub between the comparison and the push: a one-time hook of the
+# GitHub repository moves the branch while the push is received, so git refuses the push.
+# move_during_push <commit> <repository holding it>
+move_during_push() {
+    local target
+    target="$(git -C "$2" rev-parse "$1")"
+    # The objects have to be on GitHub; the mirror never looks at this branch.
+    git -C "$2" push -q "$GITHUB" "$target:refs/heads/elsewhere"
+    git -C "$GITHUB" update-ref -d refs/heads/elsewhere
+    printf '%s\n' '#!/bin/sh' \
+        "rm -- '$GITHUB/hooks/pre-receive'" \
+        'unset GIT_QUARANTINE_PATH' \
+        "git --git-dir='$GITHUB' update-ref refs/heads/main $target" >"$GITHUB/hooks/pre-receive"
+    chmod +x "$GITHUB/hooks/pre-receive"
+}
+github_main() { git -C "$GITHUB" rev-parse refs/heads/main; }
+gitlab_commit() { git -C "$GITLAB" rev-parse "$1"; }
+
+# The job under test fetched the first of two new commits only.
+world race-ahead
+run mirror || fail "the first push of the race-ahead case"
+git -C "$GITLAB" checkout -q main
+commit "$GITLAB" "fix: ours"
+runner_fetch
+commit "$GITLAB" "fix: newer"
+move_during_push main "$GITLAB"
+check "a branch that moves ahead during the push is left as it is" run mirror
+check "it is reported as ahead" grep -q "refs/heads/main moved ahead" "$T/out.log"
+check "GitHub keeps the newer commit" test "$(github_main)" = "$(gitlab_commit main)"
+
+world race-behind
+run mirror || fail "the first push of the race-behind case"
+git -C "$GITLAB" checkout -q main
+commit "$GITLAB" "fix: older"
+commit "$GITLAB" "fix: ours"
+runner_fetch
+move_during_push main~1 "$GITLAB"
+check "a branch that moves during the push but stays behind is pushed again" run mirror
+check "it is reported as moved" grep -q "refs/heads/main moved on GitHub" "$T/out.log"
+check "GitHub has our commit" test "$(github_main)" = "$(gitlab_commit main)"
+
+world race-diverged
+run mirror || fail "the first push of the race-diverged case"
+git clone -q "$GITHUB" "$T/race-diverged/foreign" -b main
+commit "$T/race-diverged/foreign" "docs: edited on GitHub"
+git -C "$GITLAB" checkout -q main
+commit "$GITLAB" "fix: ours"
+runner_fetch
+move_during_push HEAD "$T/race-diverged/foreign"
+check "a branch that diverges during the push is refused" fails_with "refs/heads/main has diverged" mirror
+check "GitHub keeps the foreign commit" test "$(github_main)" = "$(git -C "$T/race-diverged/foreign" rev-parse HEAD)"
 
 world foreign
 run mirror || fail "the first push of the foreign case"
