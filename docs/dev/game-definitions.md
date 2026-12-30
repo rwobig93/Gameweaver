@@ -204,7 +204,7 @@ Some games start or show up in the server list only with a token that the user g
 - A JSON array element needs an earlier item that sets the whole array. In an array that stays from one apply to the next, the same index would take out another element each time
 - The value must hold a password, `game_token`, `max_players`, `memory_min` or `memory_max`. Everything else is always there
 - A limit that is only used in such places may stay unset when a server is created
-- Profiles cannot set the mark. An item whose value a profile changes keeps it
+- Profiles cannot set the mark. An item whose value a profile changes keeps it while the new value holds such a value too. A fixed value is always written
 - The server marks such items with `remove` in `config_apply`, only for a Woven that announces `config_remove`. Other hosts get 409 `woven_too_old` while a value is empty. An entry with the mark needs Woven 0.3.0
 
 ## Launch rules

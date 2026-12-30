@@ -199,3 +199,29 @@ fn a_profile_that_changes_the_value_keeps_the_mark() {
     assert_eq!(item.value.as_str(), "x{{gw.password}}");
     assert!(item.omit_when_empty);
 }
+
+#[test]
+fn a_fixed_value_of_a_profile_is_always_written() {
+    let game = definition(
+        "json",
+        &json!([{ "path": "/join", "value": "\"{{gw.password}}\"", "omit_when_empty": true }]),
+        &option(),
+    );
+    let overlay = |value: &str| {
+        let overlay = json!({
+            "schema_version": 1,
+            "resources": [{ "key": "settings", "items": [{ "path": "/join", "value": value }] }],
+        });
+        ProfileOverlay::from_json(&overlay.to_string()).unwrap()
+    };
+    let (fixed, own) = (overlay("\"open\""), overlay("\"{{gw.password}}!\""));
+    let marked = |shared: Option<&ProfileOverlay>, server: &ProfileOverlay| {
+        let resolved = resolve(&game, shared, server).to_definition();
+        validate_definition(&resolved).expect("a definition Woven accepts");
+        resolved.resources[0].items[0].omit_when_empty
+    };
+    assert!(!marked(None, &fixed));
+    assert!(!marked(Some(&own), &fixed));
+    // A later layer that goes back to the password can leave it empty again.
+    assert!(marked(Some(&fixed), &own));
+}

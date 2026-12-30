@@ -40,6 +40,10 @@ pub struct ResolvedItem {
     pub item: ConfigItem,
     /// Layer that set it.
     pub provenance: Layer,
+    /// The game leaves the item out while a value of the user in it is empty. A fixed value has
+    /// none, so `item` carries the mark only while its value does.
+    #[serde(skip)]
+    marked: bool,
 }
 
 /// A resource with provenance for itself and each item.
@@ -86,6 +90,7 @@ impl ResolvedResource {
                 .items
                 .iter()
                 .map(|item| ResolvedItem {
+                    marked: item.omit_when_empty,
                     item: item.clone(),
                     provenance: layer,
                 })
@@ -671,10 +676,7 @@ fn apply_items(
             continue;
         }
         let inherited_name = first.and_then(|i| res.items[i].item.friendly_name.clone());
-        let omit_when_empty = res
-            .items
-            .iter()
-            .any(|i| i.item.omit_when_empty && i.item.id() == id);
+        let marked = res.items.iter().any(|i| i.marked && i.item.id() == id);
         let mut replacement = Vec::with_capacity(members.len());
         for patch in members {
             let Some(value) = &patch.value else {
@@ -696,9 +698,10 @@ fn apply_items(
                         .friendly_name
                         .clone()
                         .or_else(|| inherited_name.clone()),
-                    omit_when_empty,
+                    omit_when_empty: marked && value.has_user_value(),
                 },
                 provenance: layer,
+                marked,
             });
         }
         if replacement.is_empty() {
