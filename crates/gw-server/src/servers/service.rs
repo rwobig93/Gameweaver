@@ -879,6 +879,9 @@ impl ServerService {
             self.check_woven(&game.id, &definition, &host).await?;
             if let Some(license) = License::of(&self.db, &game.id, Some(&definition)).await? {
                 license.check(&row)?;
+            } else {
+                // Nobody has seen a text, so a license the game gets later is not accepted.
+                (row.eula_accepted_by, row.eula_accepted_at) = (None, None);
             }
             request.limits.require(&definition)?;
             if row.game_token_secret_id.is_some() {
@@ -1708,7 +1711,10 @@ impl ServerService {
         if let Some(private) = patch.is_private {
             next.is_private = private;
         }
-        if patch.eula_accepted == Some(true) && row.eula_accepted_at.is_none() {
+        if patch.eula_accepted == Some(true)
+            && row.eula_accepted_at.is_none()
+            && self.license(&next).await?.is_some()
+        {
             next.eula_accepted_by = authz.account_id().map(str::to_owned);
             next.eula_accepted_at = Some(at.clone());
         }

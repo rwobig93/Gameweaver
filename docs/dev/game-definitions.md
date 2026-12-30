@@ -181,7 +181,7 @@ A game has a license question when its catalog entry has an `eula` or when its d
 - The address is stored per game in `game_licenses`. Linking a game and every update from its entry write it; the catalog sync adds it to games that got the entry from an earlier release. It stays when the game is unlinked, and an exported bundle carries it as `eula_url` (left out when there is none, so an older server can read every other bundle)
 - `POST /api/v1/servers` without `eula_accepted: true`, and install, update, start and restart of a server without a recorded acceptance, answer 409 `acceptance_required`, before anything is stopped or queued. Schedules take the same path
 - An update of the catalog that waits, because it would break a server, brings its license URL at once; one that drops the license does so when it is applied
-- Only the create request and `PATCH /api/v1/servers/{id}` record an acceptance (who and when). Nothing sets it by itself.
+- Only the create request and `PATCH /api/v1/servers/{id}` record an acceptance (who and when). Nothing sets it by itself. `eula_accepted: true` for a game without a license is ignored: a license the game gets later has to be accepted
 - A server that runs keeps running, and Woven still restarts it after a crash or a reboot: the host is not asked. Its next start, restart or update by a person or a schedule needs the acceptance
 - `license` of a server and `acceptances` of the create options tell the web client what to ask
 

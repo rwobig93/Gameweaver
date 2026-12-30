@@ -22,6 +22,7 @@ use gw_db::repo::game_servers::{
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::grants::{GrantPrincipal, GrantRepo, SqlGrantRepo};
 use gw_db::repo::hosts::{HostHello, HostTelemetryRepo, SqlHostRepo};
+use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_protocol::browser::EventPayload;
 use gw_protocol::command::CommandKind;
@@ -457,6 +458,54 @@ async fn creating_queues_an_install_and_makes_the_creator_owner() {
         assert_eq!(headers[header::ETAG], "\"1\"");
         assert!(!read.to_string().contains(&join));
 
+        world.app.state.shutdown.cancel();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_acceptance_counts_only_for_a_game_with_a_license() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db).await;
+        let mut body = create_body("Free", &world.entities.host_own);
+        body["eula_accepted"] = json!(true);
+        let (status, created) =
+            send(&world, Who::Operator, Method::POST, SERVERS, Some(body)).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+        let path = server_path(created["server"]["id"].as_str().unwrap());
+        let nobody = |server: &Value| {
+            assert_eq!(server["eula_accepted_at"], Value::Null, "{server}");
+            assert_eq!(server["eula_accepted_by"], Value::Null, "{server}");
+        };
+        nobody(&created["server"]);
+        let accept = async |version: i64| {
+            let body = json!({ "expected_version": version, "eula_accepted": true });
+            let (status, server) =
+                send(&world, Who::Operator, Method::PATCH, &path, Some(body)).await;
+            assert_eq!(status, StatusCode::OK, "{server}");
+            server
+        };
+        let server = accept(1).await;
+        nobody(&server);
+
+        // The game gets a license later, and nobody has accepted that one.
+        let repo = SqlGameLicenseRepo::new(world.db().clone());
+        world
+            .db()
+            .tx(move |tx| {
+                Box::pin(async move {
+                    let url = Some("https://example.com/license");
+                    repo.set_in(tx, GAME, url).await
+                })
+            })
+            .await
+            .unwrap();
+        let start = format!("{path}/start");
+        let (status, refused) = send(&world, Who::Operator, Method::POST, &start, None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(refused["code"], "acceptance_required");
+        let server = accept(server["version"].as_i64().unwrap()).await;
+        assert_eq!(server["eula_accepted_by"], world.operator.0.id);
         world.app.state.shutdown.cancel();
     })
     .await;
