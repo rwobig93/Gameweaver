@@ -21,6 +21,15 @@ To move to a newer version:
 
 Update normally from every later version.
 
+## Version 0.3.0 and Linux hosts
+
+The service file of Woven 0.2.0 and older stops Woven on Linux from installing and starting games. Update Woven first. How the host gets the new service file depends on how Woven was installed:
+
+- `.deb` or `.rpm` package: installing the new package replaces it
+- Archive (`.tar.gz`): an update from the web UI does not replace it. Run the installer of the new version on the host once, see [install Woven](install-woven.md)
+
+If you cannot run the installer, [allow the blocked calls by hand](troubleshooting.md#every-install-fails-on-a-linux-host).
+
 ## Version 0.3.0 refuses some environment variables
 
 A game definition can no longer set variables that choose another .NET or load code into the game: `DOTNET_ROOT` and names that start with it, `DOTNET_STARTUP_HOOKS`, `DOTNET_ADDITIONAL_DEPS`, `DOTNET_SHARED_STORE`, `DOTNET_SERVICING`, `DOTNET_GCName`, `DOTNET_GCPath` (also with `COMPlus_`), and names that start with `CORECLR_` or `COR_`. The games of the built-in catalog do not use them.
