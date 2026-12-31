@@ -28,7 +28,15 @@ This page runs the Gameweaver server with Docker Compose. Game servers do not ru
    GAMEWEAVER_VERSION=<X.Y.Z>
    ```
 
-4. Make the folders. The container runs as user `65532` and must own `data` and `secrets`:
+4. Optional: to keep the data in another folder, add it to `.env`. Then run steps 5 to 7 inside that folder. Without this line, everything is kept next to `compose.yaml`:
+
+   ```text
+   GAMEWEAVER_DIR=/opt/gameweaver
+   ```
+
+   Use a full path, or one that starts with `./` or `../`
+
+5. Make the folders. The container runs as user `65532` and must own `data` and `secrets`:
 
    ```bash
    mkdir -p config
@@ -36,7 +44,7 @@ This page runs the Gameweaver server with Docker Compose. Game servers do not ru
    sudo install -d -o 65532 -g 65532 -m 0700 secrets
    ```
 
-5. Create `config/server.toml`. Use the address you will open in the browser:
+6. Create `config/server.toml`. Use the address you will open in the browser:
 
    ```toml
    [http]
@@ -48,7 +56,7 @@ This page runs the Gameweaver server with Docker Compose. Game servers do not ru
    public_host = "gameweaver.example.com"
    ```
 
-6. Create the key that encrypts stored secrets:
+7. Create the key that encrypts stored secrets:
 
    ```bash
    docker run --rm --user 65532:65532 -v "$PWD/secrets:/out" \
@@ -57,6 +65,18 @@ This page runs the Gameweaver server with Docker Compose. Game servers do not ru
    ```
 
 [Back up](backup-and-recovery.md) `secrets/kek` now. Keep it out of `data/` and apart from your database backups.
+
+## Choose the database
+
+SQLite is the default and is enough for most installs. It needs no more preparation. For PostgreSQL, follow [use PostgreSQL](#use-postgresql) before the first start.
+
+The folder `secrets/` holds these files. Nothing creates them for you:
+
+| File | Needed | Content |
+| --- | --- | --- |
+| `secrets/kek` | Always | The key that encrypts stored secrets. You made it in step 7 |
+| `secrets/db_password` | Only with PostgreSQL | The password of the database user |
+| `secrets/db_url` | Only with PostgreSQL | The address of the database, with the same password |
 
 ## Start the server
 
@@ -88,29 +108,52 @@ The status is `healthy`.
 
 Change `config/server.toml` or set environment variables `GW__SECTION__KEY`, then restart. See [configuration](configuration.md). Leave built-in TLS (`http.tls`) off. The proxy handles HTTPS.
 
+The Compose project is named `gameweaver`. For a second install on the same machine, set another name as `COMPOSE_PROJECT_NAME` in its `.env`, and change the ports in its compose file.
+
 The compose file runs the server as a user without rights (`user`), with a read-only image (`read_only`, only `/data` and `/tmp` are writable), without Linux capabilities (`cap_drop`, `no-new-privileges`), with a read-only settings folder, and with keys and passwords as files instead of environment variables. Keep these.
 
 Never mount the Docker socket (`/var/run/docker.sock`) into the container. The server does not need it, and it gives control of the whole machine.
 
 ## Use PostgreSQL
 
-SQLite is the default and is enough for most installs.
+The compose file has a PostgreSQL service that is off by default. Turn it on before the first start. A change from SQLite later starts with an empty database.
 
-1. Write the secret files. Use a password without characters that need URL escaping:
-
-   ```bash
-   umask 077
-   printf '%s' "<password>" > secrets/db_password
-   printf '%s' "postgres://gameweaver:<password>@postgres/gameweaver" > secrets/db_url
-   sudo chown 65532 secrets/db_url
-   ```
-
-2. Remove the `#` from the `environment` and `depends_on` lines of the `gameweaver` service in the compose file
-3. Start:
+1. Create `secrets/db_password` and `secrets/db_url` with a new random password. Run this in the folder that holds `secrets/`:
 
    ```bash
-   docker compose --profile postgres up -d
+   sudo sh -c '
+     umask 077
+     password=$(openssl rand -hex 24)
+     printf %s "$password" > secrets/db_password
+     printf %s "postgres://gameweaver:$password@postgres/gameweaver?sslmode=disable" > secrets/db_url
+     chown 65532:65532 secrets/db_password secrets/db_url
+   '
    ```
+
+   `sslmode=disable` is right here: the connection stays inside the network of this Compose project. For a database on another machine, see [use PostgreSQL](configuration.md#use-postgresql) in the configuration reference
+
+2. Turn the service on in `.env`, so that every `docker compose` command knows it:
+
+   ```text
+   COMPOSE_PROFILES=postgres
+   ```
+
+3. In `compose.yaml`, uncomment the three parts marked **PostgreSQL** in the `gameweaver` service. They then look like this:
+
+   ```yaml
+       secrets:
+         - gw_kek
+         - gw_db_url
+       environment:
+         GW__DATABASE__URL_FILE: /run/secrets/gw_db_url
+       depends_on:
+         postgres:
+           condition: service_healthy
+   ```
+
+4. [Start the server](#start-the-server). The first start waits until the database is ready
+
+PostgreSQL reads `db_password` only when it creates its database in `pgdata/`. A new password in the file later does not change the one in the database.
 
 ## Upgrade
 
@@ -125,6 +168,10 @@ Follow [back up with Docker](backup-and-recovery.md#back-up-with-docker).
 | Symptom | Fix |
 | --- | --- |
 | Compose says `GAMEWEAVER_VERSION` must be set | Create the `.env` file next to the compose file |
+| Compose says `depends on undefined service "postgres"` | Add `COMPOSE_PROFILES=postgres` to `.env` |
+| Compose says `undefined volume` | Start `GAMEWEAVER_DIR` with `/`, `./` or `../` |
+| The log says `cannot read secret file /run/secrets/gw_db_url` | Uncomment `- gw_db_url` under `secrets` of the `gameweaver` service, then run `sudo chown 65532 secrets/db_url` |
+| The log says `server does not support TLS` | Add `?sslmode=disable` to the end of the address in `secrets/db_url` |
 | The log shows a permission error on `/data` | `sudo chown 65532:65532 data` |
 | The log says the key-encryption key cannot be read | `sudo chown 65532 secrets/kek` |
 | The status is `unhealthy` | Read `docker compose logs gameweaver`. Check that `http.tls` is not set |

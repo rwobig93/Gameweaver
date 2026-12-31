@@ -1,10 +1,20 @@
-# Gameweaver server. Copy next to ./config/server.toml and ./secrets/, then: docker compose up -d
+# Gameweaver server. Copy as compose.yaml, prepare the folders and files, then: docker compose up -d
 # Setup steps and the reasoning behind every option are in docs/user/install-server-docker.md.
+#
+# Settings go in a file named .env next to this file:
+#   GAMEWEAVER_VERSION=X.Y.Z     required: a release from https://github.com/rwobig93/Gameweaver/releases;
+#                                change it to update
+#   GAMEWEAVER_DIR=/opt/gameweaver
+#                                optional: the folder that holds data, config, secrets and pgdata. A full
+#                                path, or one that starts with ./ or ../; default is the folder of this file
+#   COMPOSE_PROFILES=postgres    only with PostgreSQL: turns on the postgres service for every command
+#
+# To use PostgreSQL, also uncomment the three parts marked "PostgreSQL" in the gameweaver service.
+
+name: gameweaver
 
 services:
   gameweaver:
-    # Put GAMEWEAVER_VERSION=X.Y.Z, a release from https://github.com/rwobig93/Gameweaver/releases,
-    # in a .env file next to this file. Change it to update.
     image: ghcr.io/rwobig93/gameweaver:${GAMEWEAVER_VERSION:?set it to a release version X.Y.Z in .env}
     restart: unless-stopped
     # The image already runs as uid 65532; keep it explicit so a changed image cannot run as root.
@@ -23,21 +33,24 @@ services:
       - "7443:7443"
     volumes:
       # Database, backups and state. Must be writable by uid 65532.
-      - ./data:/data
+      - ${GAMEWEAVER_DIR:-.}/data:/data
       # server.toml. Read-only; the server never writes here.
-      - ./config:/config:ro
+      - ${GAMEWEAVER_DIR:-.}/config:/config:ro
     secrets:
       # Found by the server at /run/secrets/gw_kek without any setting.
       - gw_kek
-    # Uncomment to use PostgreSQL (and start the postgres profile below).
+      # PostgreSQL, part 1 of 3:
+      # - gw_db_url
+    # PostgreSQL, part 2 of 3:
     # environment:
     #   GW__DATABASE__URL_FILE: /run/secrets/gw_db_url
+    # PostgreSQL, part 3 of 3:
     # depends_on:
     #   postgres:
     #     condition: service_healthy
     # The setup token is printed to the container log on the first start: docker compose logs gameweaver
 
-  # Optional. Start with: docker compose --profile postgres up -d
+  # Optional. Runs only with COMPOSE_PROFILES=postgres in .env.
   postgres:
     profiles: ["postgres"]
     image: postgres:17-alpine
@@ -61,21 +74,29 @@ services:
       POSTGRES_DB: gameweaver
       POSTGRES_PASSWORD_FILE: /run/secrets/gw_db_password
     volumes:
-      - ./pgdata:/var/lib/postgresql/data
+      - ${GAMEWEAVER_DIR:-.}/pgdata:/var/lib/postgresql/data
     secrets:
       - gw_db_password
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gameweaver -d gameweaver"]
+      # The first start creates the database files, which can take minutes on a slow disk.
+      start_period: 180s
       interval: 10s
       timeout: 5s
       retries: 5
 
+# Nothing creates these files for you: make them before the first start, as the guide shows.
 secrets:
-  # 64 hex characters, written once with `gw-server secrets init-kek`; mode 0400, owner uid 65532.
+  # Always needed. The key that encrypts stored secrets: 64 hex characters, written once with
+  # `gw-server secrets init-kek`; mode 0400, owner uid 65532.
   gw_kek:
-    file: ./secrets/kek
-  # Postgres password and the full connection URL that embeds it; only needed with PostgreSQL.
+    file: ${GAMEWEAVER_DIR:-.}/secrets/kek
+  # Only with PostgreSQL. The password of the database user; postgres reads it at its first start.
   gw_db_password:
-    file: ./secrets/db_password
+    file: ${GAMEWEAVER_DIR:-.}/secrets/db_password
+  # Only with PostgreSQL. The address with the same password, owner uid 65532:
+  # postgres://gameweaver:<password>@postgres/gameweaver?sslmode=disable
+  # The connection stays in the network of this Compose project, so it needs no TLS. Use
+  # sslmode=verify-full for a database on another machine.
   gw_db_url:
-    file: ./secrets/db_url
+    file: ${GAMEWEAVER_DIR:-.}/secrets/db_url

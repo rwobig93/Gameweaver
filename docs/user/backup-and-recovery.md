@@ -44,7 +44,13 @@ In an elevated PowerShell:
 docker compose exec gameweaver /usr/local/bin/gw-server backup --out /data/backups/db-<date>.sqlite3
 ```
 
-The files appear in `data/backups/` next to your compose file. Copy them to another machine.
+The files appear in `data/backups/`. The `data` folder is next to your compose file, or in the folder you set as `GAMEWEAVER_DIR`. Copy the files to another machine.
+
+With the PostgreSQL service of the compose file, that command cannot work, because the server image has no PostgreSQL tools. Use the ones of the database container. This writes one file to the folder you are in:
+
+```bash
+(umask 077; docker compose exec -T postgres pg_dump -U gameweaver -Fc gameweaver > db-<date>.dump)
+```
 
 ## Restore on Linux
 
@@ -92,7 +98,31 @@ docker compose run --rm --entrypoint /usr/local/bin/gw-server gameweaver restore
 docker compose start gameweaver
 ```
 
+With the PostgreSQL service of the compose file, stop the server, then check that the backup can be read:
+
+```bash
+docker compose exec -T postgres pg_restore --list < db-<date>.dump
+```
+
+Replace the database by the backup:
+
+```bash
+docker compose exec postgres dropdb -U gameweaver --force gameweaver
+```
+
+```bash
+docker compose exec postgres createdb -U gameweaver gameweaver
+```
+
+```bash
+docker compose exec -T postgres pg_restore -U gameweaver -d gameweaver --exit-on-error < db-<date>.dump
+```
+
+Then start the server. This way of restoring brings back everything as it was: people stay signed in, API tokens revoked since the backup work again, and later audit entries are gone. Revoke those tokens again.
+
 ## After a restore
+
+After a restore with `gw-server restore`:
 
 - Everyone is signed out, and API tokens revoked since the backup stay revoked
 - The audit entries written since the backup are kept
