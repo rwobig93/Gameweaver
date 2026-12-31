@@ -446,6 +446,9 @@ if ((full == 0)); then
             stage "check-structure" sh scripts/ci/check-structure.sh
             stage "check-spelling" bash scripts/ci/check-spelling.sh
         fi
+        if ((skip_lint == 0)) && grep -qE '^(packaging/docker/|scripts/ci/check-compose\.sh)' "$changed_list"; then
+            stage "check-compose" bash scripts/ci/check-compose.sh
+        fi
         if grep -qE '(\.md|^docs/.*|^web/.*)$' "$changed_list"; then
             stage "check-docs" bash scripts/ci/check-docs.sh
         fi

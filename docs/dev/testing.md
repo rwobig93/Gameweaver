@@ -80,6 +80,7 @@ just ci-ready --full [--runs N] [--cpus N] [--memory SIZE] [--codegen] [--window
 | Nothing | Nothing |
 | Files of one or more crates | `cargo fmt --check` and `clippy --all-targets --locked -D warnings` for those crates (`-p` each), then one nextest run (`ready` profile: no retries, no stress, SQLite only) and the doc tests of those crates |
 | Root `Cargo.toml`, `Cargo.lock`, `.cargo/`, `rust-toolchain.toml`, `rustfmt.toml`, `clippy.toml`, `deny.toml` or `.config/` | Clippy for the whole workspace; fmt for the whole workspace only when `rustfmt.toml` or `rust-toolchain.toml` changed; cargo-deny when a manifest, the lockfile or `deny.toml` changed. Tests run only for crates that changed themselves: a whole-workspace test run is far over the budget and the pipeline covers it |
+| `packaging/docker/` | The check of the Docker example (`check-compose.sh`), on the host |
 | Anything | The structure check (`check-structure.sh`) and the spelling check (`check-spelling.sh`), on the host |
 | Markdown, `docs/` or `web/` | The docs link check (`check-docs.sh`), on the host |
 | `fuzz/checks/` or `fuzz/corpus/` | The same as a change in the crates whose `fuzz_corpus::` tests replay that target; `fuzz/checks/replay.rs` counts for all of them |

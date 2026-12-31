@@ -11,8 +11,8 @@ Audience: maintainers and developers. How each artifact of a release is built an
 - `GW_INSTALL_KIND=docker` selects the bundle location `/usr/share/gameweaver/woven-bundle/` and makes self-update answer 409 (see [architecture.md](architecture.md#self-update)). Environment sets `GW__HTTP__BIND=0.0.0.0:8080` and `GW__PATHS__DATA_DIR=/data`; the entrypoint reads `/config/server.toml` when present rather than requiring it
 - The health check runs `gw-server healthcheck` against plain HTTP on 127.0.0.1:8080, so built-in TLS breaks it
 - The Docker socket is never mounted anywhere: the server starts no containers and the socket is root on the host
-- `compose.example.yaml` pulls `ghcr.io/rwobig93/gameweaver:${GAMEWEAVER_VERSION}` and stops with a message when the variable is unset. The reader sets it to a release in `.env`, so the file holds no version and no release step has to stamp it
-- The `org.opencontainers.image.source` label names the GitHub repository, which is how GHCR links the package to it
+- `compose.example.yaml` pulls `ghcr.io/rwobig93/gameweaver:${GAMEWEAVER_VERSION}` and stops with a message when the variable is unset. The reader sets it to a release in `.env`, so the file holds no version and no release step has to stamp it. `GAMEWEAVER_DIR` moves every host path of the file to another folder. `scripts/ci/check-compose.sh` (`lint:structure`) checks the file with SQLite, with the PostgreSQL parts uncommented and with another folder
+- The `org.opencontainers.image.source` label names the GitHub repository. It does not link the GHCR package to it: the owner connects the package once by hand ([release.md](release.md#make-the-image-package-public))
 - The build context is deny-by-default (`Dockerfile.server.dockerignore`, which BuildKit reads next to the Dockerfile)
 - `just docker-build` (`scripts/docker-build-local.sh`) builds one architecture from a local binary and bundle for testing; an unsigned bundle is reported `invalid` by the server. Users: [install-server-docker.md](../user/install-server-docker.md)
 
