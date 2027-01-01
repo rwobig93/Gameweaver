@@ -49,6 +49,7 @@ Audience: people who install and run Gameweaver.
 - Run and schedule background jobs - [jobs](jobs.md)
 - Update and roll back Gameweaver and Woven - [updates](updates.md)
 - Back up and recover the Gameweaver server - [backup-and-recovery](backup-and-recovery.md)
+- Move to a newer PostgreSQL version - [upgrade-postgresql](upgrade-postgresql.md)
 
 ## Reference
 

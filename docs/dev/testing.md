@@ -132,7 +132,7 @@ Quote a filter that contains parentheses so PowerShell passes it on: `just ci-re
 
 ## PostgreSQL tests
 
-Tests that need PostgreSQL run only when `GW_TEST_PG_URL` is set. CI sets it in `test:rust` against a throwaway service container and runs the PostgreSQL run on merge requests targeting `develop` and on `develop`. Locally, start any PostgreSQL and export the URL:
+Tests that need PostgreSQL run only when `GW_TEST_PG_URL` is set. CI sets it in `test:rust` against a throwaway service container and runs the PostgreSQL run on merge requests targeting `develop` and on `develop`, on PostgreSQL 19. The nightly `test:postgres-oldest` runs the gw-db tests on 16, the oldest version the [user docs](../user/configuration.md#use-postgresql) name as supported. Locally, start any PostgreSQL and export the URL:
 
 ```sh
 export GW_TEST_PG_URL=postgres://gw_test@localhost:5432/gw_test
@@ -144,7 +144,7 @@ For a throwaway database, durability can be turned off to speed the tests up; th
 
 ```sh
 docker run --rm -d -p 127.0.0.1:5432:5432 -e POSTGRES_USER=gw_test -e POSTGRES_DB=gw_test \
-  -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17-alpine \
+  -e POSTGRES_HOST_AUTH_METHOD=trust postgres:19-alpine \
   postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=300
 ```
 
@@ -354,6 +354,7 @@ bash scripts/ci/fuzz.sh repro csr_parse fuzz/artifacts/csr_parse/crash-<hash>
 | `test:web` | Merge requests, `main` and `develop` | JUnit in the merge request test widget |
 | `test:web-ui` | `main` pushes and web runs; merge requests and `develop` pushes that change `web/` or the job | Difference images in `temp/playwright/` on failure |
 | `test:rust-coverage` | scheduled pipelines only | Cobertura coverage of the SQLite run; a second, instrumented build kept out of push and merge request pipelines |
+| `test:postgres-oldest` | scheduled pipelines only | `junit-postgres.xml` of the gw-db tests on the oldest supported PostgreSQL |
 | `fuzz:run` | Schedule only | `fuzz/work/logs/` and, when a target crashes, `fuzz/artifacts/` (one week); see [Fuzzing and property tests](#fuzzing-and-property-tests) |
 
 Reports expire after one week. Tests must not need network access or secrets.

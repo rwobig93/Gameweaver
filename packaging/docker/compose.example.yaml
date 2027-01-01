@@ -53,7 +53,9 @@ services:
   # Optional. Runs only with COMPOSE_PROFILES=postgres in .env.
   postgres:
     profiles: ["postgres"]
-    image: postgres:17-alpine
+    # PostgreSQL cannot read the files of another major version (the first number). Before you change
+    # it on an existing install, follow docs/user/upgrade-postgresql.md.
+    image: postgres:19-alpine
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -74,11 +76,14 @@ services:
       POSTGRES_DB: gameweaver
       POSTGRES_PASSWORD_FILE: /run/secrets/gw_db_password
     volumes:
-      - ${GAMEWEAVER_DIR:-.}/pgdata:/var/lib/postgresql/data
+      # PostgreSQL 18 and newer put their files in a folder per major version: pgdata/19/docker.
+      - ${GAMEWEAVER_DIR:-.}/pgdata:/var/lib/postgresql
     secrets:
       - gw_db_password
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U gameweaver -d gameweaver"]
+      # -h: while the first start creates the database, a temporary PostgreSQL answers on the socket
+      # only and is stopped again. The network address answers when the real one is ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gameweaver -d gameweaver"]
       # The first start creates the database files, which can take minutes on a slow disk.
       start_period: 180s
       interval: 10s

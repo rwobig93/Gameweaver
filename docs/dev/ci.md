@@ -92,6 +92,7 @@ Not run on every pipeline:
 | Job | Runs | Why |
 | --- | --- | --- |
 | `test:rust-coverage` | Schedule | A second, instrumented build (725 to 1100 s) |
+| `test:postgres-oldest` | Schedule | The newest PostgreSQL runs on every MR; the oldest supported one rarely breaks alone |
 | `fuzz:run` | Schedule | 13 targets of 120 s each, plus a nightly build |
 | `build:windows-tls-smoke` | Schedule; manual on MR and web | Builds aws-lc for both Windows targets; `build:windows` and `test:rust-windows` cover the build and the handshake on `develop` |
 | `build:windows-arm64-smoke` | Manual on MR | `build:windows` builds arm64 on `develop` |
@@ -222,6 +223,7 @@ The Linux test binaries compile once per pipeline: `test:rust` (`.gitlab/ci/test
 | Job | Runs | Does |
 | --- | --- | --- |
 | `test:rust` | MR, `main` and `develop` pushes, web | One build, then the doc tests and one nextest run per backend in `GW_TEST_BACKENDS`: `sqlite postgres` on MRs targeting `develop` and on `develop` pushes, `sqlite` elsewhere |
+| `test:postgres-oldest` | Schedule only | The gw-db tests on PostgreSQL 16, built from the `test` cache. Its version and the range in [Use PostgreSQL](../user/configuration.md#use-postgresql) change together |
 | `test:rust-coverage` | Schedule only | `test-rust.sh coverage`: instrumented build and SQLite run with the `ci` profile (JUnit, Cobertura) |
 
 Behavior:
@@ -244,7 +246,7 @@ A release pipeline runs its release builds and its tests on the same Linux runne
 
 `just ci-ready --full` reproduces these limits locally as a one-off; the default `just ci-ready` is the fast pre-push check and runs without them (warm: 107 s for a small one-crate change, 225 s for a web-only change, 8 s without changes; a `gw-server` change exceeds 20 minutes even with warm dependencies, measured without incremental builds, which the fast check now uses and which are not measured yet; see [testing.md](testing.md#check-readiness-before-pushing)). It keeps one cargo target volume per toolchain, `gw-ci-ready-target-<channel>`, shared by every branch and worktree, prints `cargo cache: cold` with a hint when that volume has not yet seen a passing Rust run and ends with `ci-ready PASS (<s>s, cargo cache cold|warm)`.
 
-The compiling Rust test jobs, `test:rust` and `test:rust-coverage`, extend `.rust-test-memory` (`.gitlab/ci/test.yml`): `CARGO_BUILD_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`. The linux runner runs several jobs at once on shared memory; a cold-cache develop pipeline had rustc and `ld` OOM-killed (SIGKILL) and the coverage job thrash until its timeout. The linux preflight logs `MemTotal`, `MemAvailable`, the cgroup limit and the CPU count, so check a job log before changing the cap. The pipeline run of `test-rust.sh` ends with an `[info]` line giving the job cgroup's peak memory in MiB. `test:rust` alone trials `CARGO_BUILD_JOBS=8`: compare its peak memory with the other jobs' and revert to 4 if it nears the runner limit or any job is OOM-killed. The template sets a 45 minute timeout and `test:rust-coverage` raises it to 60 minutes for cold caches.
+The compiling Rust test jobs, `test:rust`, `test:postgres-oldest` and `test:rust-coverage`, extend `.rust-test-memory` (`.gitlab/ci/test.yml`): `CARGO_BUILD_JOBS=4`, `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_PROFILE_TEST_DEBUG=0`. The linux runner runs several jobs at once on shared memory; a cold-cache develop pipeline had rustc and `ld` OOM-killed (SIGKILL) and the coverage job thrash until its timeout. The linux preflight logs `MemTotal`, `MemAvailable`, the cgroup limit and the CPU count, so check a job log before changing the cap. The pipeline run of `test-rust.sh` ends with an `[info]` line giving the job cgroup's peak memory in MiB. `test:rust` alone trials `CARGO_BUILD_JOBS=8`: compare its peak memory with the other jobs' and revert to 4 if it nears the runner limit or any job is OOM-killed. The template sets a 45 minute timeout and `test:rust-coverage` raises it to 60 minutes for cold caches.
 
 ## Generated files
 

@@ -177,6 +177,8 @@ A database last used by a newer Gameweaver version stops start-up with `the data
 
 ### Use PostgreSQL
 
+PostgreSQL 16 to 19 are supported. To change the version of an existing database, see [move to a newer PostgreSQL version](upgrade-postgresql.md).
+
 Put the URL in a file so the password stays out of the config file:
 
 ```text

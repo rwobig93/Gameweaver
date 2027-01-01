@@ -3,7 +3,8 @@
 #
 # Linux Rust tests compile once per job and pipeline: test:rust builds the test binaries, then
 # runs the doc tests, the SQLite run and the PostgreSQL run from that one build. Coverage needs a
-# second, instrumented build and runs in scheduled pipelines only (test:rust-coverage).
+# second, instrumented build and runs in scheduled pipelines only (test:rust-coverage), like the
+# database tests on the oldest supported PostgreSQL (test:postgres-oldest).
 
 # The linux runner hosts several concurrent jobs on shared memory. Unbounded rustc and linker
 # parallelism with full test-binary debuginfo got both OOM-killed (SIGKILL) once other cargo
@@ -21,7 +22,7 @@
 # end; each run writes its own JUnit report (junit-sqlite.xml, junit-postgres.xml) and lists
 # the tests that passed only on a retry. The sqlite run unsets GW_TEST_PG_URL; the postgres run
 # sets GW_TEST_SKIP_SQLITE=1. Owns the `test` target cache and refreshes it on develop. The
-# PostgreSQL credentials exist only in this job.
+# PostgreSQL credentials exist only in this job and test:postgres-oldest.
 # Set CI_CARGO_FINGERPRINT_LOG=1 on a pipeline run to log why cargo rebuilt each unit.
 test:rust:
   extends: [.rust-host-toolchain, .rust-test-memory, .not-schedule, .interruptible]
@@ -30,9 +31,9 @@ test:rust:
   services:
     # Throwaway database: durability flags off (nothing survives the job anyway) and a
     # connection limit above 16 test threads times the pool size.
-    - name: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    - name: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
       alias: postgres
-      command:
+      command: &postgres-test-flags
         - postgres
         - -c
         - fsync=off
@@ -67,6 +68,38 @@ test:rust:
     # Merge requests into main, main pushes and web runs: SQLite only. main only receives
     # develop, which already passed the PostgreSQL run.
     - !reference [.mr-and-protected, rules]
+  script:
+    - bash scripts/ci/test-rust.sh pipeline
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - target/nextest/ci/junit-*.xml
+    reports:
+      junit: target/nextest/ci/junit-*.xml
+
+# The gw-db tests on the oldest PostgreSQL the user docs name as supported; test:rust covers the
+# newest. Keep the version the same as in docs/user/configuration.md#use-postgresql, and keep this
+# job below test:rust: check-compose.sh and ci-ready.sh take the first PostgreSQL service.
+test:postgres-oldest:
+  extends: [.rust-host-toolchain, .rust-test-memory, .interruptible]
+  stage: test
+  needs: []
+  services:
+    - name: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+      alias: postgres
+      command: *postgres-test-flags
+  variables:
+    PREFLIGHT_TOOLS: "rust cargo cargo-nextest"
+    CARGO_TARGET_KEY: test
+    GW_TEST_PACKAGES: gw-db
+    GW_TEST_BACKENDS: postgres
+    GW_SKIP_DOCTESTS: "1"
+    POSTGRES_USER: gw_test
+    POSTGRES_DB: gw_test
+    POSTGRES_HOST_AUTH_METHOD: trust
+    GW_TEST_PG_URL: postgres://gw_test@postgres:5432/gw_test
+  rules: !reference [.schedule-only, rules]
   script:
     - bash scripts/ci/test-rust.sh pipeline
   artifacts:

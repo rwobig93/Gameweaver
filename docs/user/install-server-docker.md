@@ -155,6 +155,8 @@ The compose file has a PostgreSQL service that is off by default. Turn it on bef
 
 PostgreSQL reads `db_password` only when it creates its database in `pgdata/`. A new password in the file later does not change the one in the database.
 
+To change the PostgreSQL version later, follow [move to a newer PostgreSQL version](upgrade-postgresql.md). Changing only the number in the compose file does not work.
+
 ## Upgrade
 
 The web page shows new releases but cannot update a container. Follow [upgrade a Docker install](updates.md#upgrade-a-docker-install).
@@ -172,6 +174,7 @@ Follow [back up with Docker](backup-and-recovery.md#back-up-with-docker).
 | Compose says `undefined volume` | Start `GAMEWEAVER_DIR` with `/`, `./` or `../` |
 | The log says `cannot read secret file /run/secrets/gw_db_url` | Uncomment `- gw_db_url` under `secrets` of the `gameweaver` service, then run `sudo chown 65532 secrets/db_url` |
 | The log says `server does not support TLS` | Add `?sslmode=disable` to the end of the address in `secrets/db_url` |
+| The database does not start and its log says `in 18+, these Docker images are configured to store database data` | The files in `pgdata/` are from an older PostgreSQL version. Follow [move to a newer PostgreSQL version](upgrade-postgresql.md) |
 | The log shows a permission error on `/data` | `sudo chown 65532:65532 data` |
 | The log says the key-encryption key cannot be read | `sudo chown 65532 secrets/kek` |
 | The status is `unhealthy` | Read `docker compose logs gameweaver`. Check that `http.tls` is not set |

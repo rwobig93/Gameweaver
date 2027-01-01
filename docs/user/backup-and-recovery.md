@@ -142,4 +142,6 @@ A server cannot use a database from a newer version. It stops with `the database
 
 On PostgreSQL, backup and restore need the [PostgreSQL client tools](updates.md#postgresql-client-tools).
 
+To change the PostgreSQL version, see [move to a newer PostgreSQL version](upgrade-postgresql.md).
+
 Back to the [user guide](README.md).

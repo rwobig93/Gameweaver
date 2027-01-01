@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Checks that the Docker example works in every way its comments and the user guide describe:
-# with SQLite as shipped, with the PostgreSQL parts uncommented, and with GAMEWEAVER_DIR.
+# with SQLite as shipped, with the PostgreSQL parts uncommented, and with GAMEWEAVER_DIR. The
+# PostgreSQL version must be the one the tests run on, with its data mounted where that image wants it.
 #
 # Usage: scripts/ci/check-compose.sh [<file>]
 #   file  default packaging/docker/compose.example.yaml
 #
 # Uses `docker compose config`, which needs no Docker daemon and starts nothing. Needs docker with the
 # compose plugin, and node.
-# Exit: 0 ok; 1 Compose refuses the file, or a name, a path or a secret is not as described.
+# Exit: 0 ok; 1 Compose refuses the file, or a name, a path, a secret or the PostgreSQL version is
+# not as described.
 # shellcheck source=../lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib/common.sh"
 
@@ -15,6 +17,11 @@ readonly FILE="${1:-$GW_ROOT/packaging/docker/compose.example.yaml}"
 require_cmd docker
 require_cmd node
 [[ -f "$FILE" ]] || die "no such file: $FILE"
+
+# The first PostgreSQL service of the file is the one of test:rust.
+tested_major="$(sed -n 's/^ *- name: postgres:\([0-9]*\)[^ ]*$/\1/p' "$GW_ROOT/.gitlab/ci/test.yml" | head -n 1)"
+[[ -n "$tested_major" ]] || die "cannot find the PostgreSQL service image in .gitlab/ci/test.yml"
+readonly tested_major
 
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
@@ -38,9 +45,9 @@ check() {
         GAMEWEAVER_VERSION=0.0.1 COMPOSE_PROFILES="$profile" "$@" docker compose config --format json) >"$work/config.json"; then
         die "$label: Compose refuses the file"
     fi
-    node - "$work/config.json" "$folder" "$profile" <<'JS' || die "$label: the example is wrong"
+    node - "$work/config.json" "$folder" "$profile" "$tested_major" <<'JS' || die "$label: the example is wrong"
 const { readFileSync } = require("node:fs");
-const [file, folder, profile] = process.argv.slice(2);
+const [file, folder, profile, testedMajor] = process.argv.slice(2);
 const config = JSON.parse(readFileSync(file, "utf8"));
 const problems = [];
 if (config.name !== "gameweaver") problems.push(`the project is named ${config.name}`);
@@ -63,6 +70,14 @@ for (const [name, service] of Object.entries(config.services)) {
 }
 const server = config.services.gameweaver;
 if (profile && !(server.depends_on?.postgres && server.environment?.GW__DATABASE__URL_FILE)) problems.push("gameweaver does not use PostgreSQL");
+if (profile) {
+	const { image, volumes } = config.services.postgres;
+	const major = /^postgres:(\d+)/.exec(image)?.[1];
+	if (major !== testedMajor) problems.push(`postgres: ${image} is not version ${testedMajor}, which the tests run on`);
+	// The image refuses to start with a mount at the other path.
+	const target = Number(major) >= 18 ? "/var/lib/postgresql" : "/var/lib/postgresql/data";
+	if (!volumes?.some((volume) => volume.target === target)) problems.push(`postgres: nothing is mounted at ${target}`);
+}
 for (const problem of problems) console.error(problem);
 process.exit(problems.length > 0 ? 1 : 0);
 JS
