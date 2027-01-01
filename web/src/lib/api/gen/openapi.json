@@ -25265,7 +25265,7 @@
 			},
 			"PgToolProblem": {
 				"type": "object",
-				"description": "A client tool that is missing, untrusted or too old.",
+				"description": "A client tool that is missing, untrusted or of a version that cannot be used.",
 				"required": ["tool", "reason", "found_major", "required_major"],
 				"properties": {
 					"found_major": {

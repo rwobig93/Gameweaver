@@ -18,7 +18,7 @@ use gw_db::repo::updates::{SqlUpdateRepo, UpdateRepo};
 use gw_update::records::{DbKind, DbSnapshot};
 use jiff::Timestamp;
 
-use super::pg_tools::{self, PgConnection, PgToolProblem, PgTools};
+use super::pg_tools::{self, PgConnection, PgToolProblem, PgTools, ToolUse};
 
 /// Longest a `pg_dump` or `pg_restore` may run.
 pub const PG_TOOL_TIMEOUT: Duration = Duration::from_hours(4);
@@ -28,7 +28,7 @@ pub const SNAPSHOT_PREFIX: &str = "db-snapshot-";
 /// Why a snapshot failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SnapshotError {
-    /// The PostgreSQL client tools are missing, untrusted or too old.
+    /// The PostgreSQL client tools are missing, untrusted or of a version that cannot be used.
     #[error("the PostgreSQL client tools cannot be used: {}", .0.reason)]
     Tools(PgToolProblem),
     /// The database failed.
@@ -49,6 +49,8 @@ pub struct PgAccess {
     pub connection: Option<PgConnection>,
     /// `updates.pg_bin_dir` from the boot config.
     pub bin_dir: Option<PathBuf>,
+    /// `pg_dump` and `pg_restore` with their majors, used instead of looking for them.
+    installed: Option<[(PathBuf, u32); 2]>,
 }
 
 impl PgAccess {
@@ -57,17 +59,46 @@ impl PgAccess {
         Self {
             connection: PgConnection::from_url(database_url),
             bin_dir,
+            installed: None,
         }
     }
 
-    /// Trusted tools at least as new as the server behind `db`.
-    pub async fn tools(&self, db: &Db) -> Result<PgTools, SnapshotError> {
+    /// Takes `pg_dump` and `pg_restore` as given, without looking for them or checking who
+    /// can change them. For tests; no setting reaches it.
+    #[must_use]
+    pub fn with_installed(mut self, pg_dump: (PathBuf, u32), pg_restore: (PathBuf, u32)) -> Self {
+        self.installed = Some([pg_dump, pg_restore]);
+        self
+    }
+
+    /// Trusted tools fit for `usage` with a server of major `required`.
+    pub async fn find(
+        &self,
+        required: Option<u32>,
+        usage: ToolUse,
+    ) -> Result<PgTools, PgToolProblem> {
+        if let Some([pg_dump, pg_restore]) = self.installed.clone() {
+            return pg_tools::check_versions(pg_dump, pg_restore, required, usage);
+        }
+        let bin_dir = self.bin_dir.clone();
+        tokio::task::spawn_blocking(move || pg_tools::find(bin_dir.as_deref(), required, usage))
+            .await
+            .unwrap_or_else(|e| {
+                Err(PgToolProblem {
+                    tool: "pg_dump".into(),
+                    reason: e.to_string(),
+                    found_major: None,
+                    required_major: required,
+                })
+            })
+    }
+
+    /// Trusted tools fit for `usage` with the server behind `db`.
+    pub async fn tools(&self, db: &Db, usage: ToolUse) -> Result<PgTools, SnapshotError> {
         let facts = SqlUpdateRepo::new(db.clone()).pg_facts().await?;
         let required = facts.map(|f| pg_tools::server_major(f.server_version_num));
-        let bin_dir = self.bin_dir.clone();
-        tokio::task::spawn_blocking(move || pg_tools::find(bin_dir.as_deref(), required))
+        self.find(required, usage)
             .await
-            .map_err(|e| SnapshotError::Io(e.to_string()))?
             .map_err(SnapshotError::Tools)
     }
 }
@@ -96,8 +127,28 @@ pub fn sha256_file(path: &Path) -> Result<String, SnapshotError> {
         .to_hex())
 }
 
-/// Writes a snapshot of `db` to `path` (which must not exist) and describes it.
+/// Writes a snapshot of `db` to `path` (which must not exist) and describes it. On
+/// PostgreSQL the dump may be restored into a newer server ([`ToolUse::Dump`]).
 pub async fn take(db: &Db, path: &Path, pg: &PgAccess) -> Result<DbSnapshot, SnapshotError> {
+    take_with(db, path, pg, ToolUse::Dump).await
+}
+
+/// Like [`take`], for a snapshot that must restore into the same server
+/// ([`ToolUse::Restore`]), as the pre-update one does.
+pub async fn take_restorable(
+    db: &Db,
+    path: &Path,
+    pg: &PgAccess,
+) -> Result<DbSnapshot, SnapshotError> {
+    take_with(db, path, pg, ToolUse::Restore).await
+}
+
+async fn take_with(
+    db: &Db,
+    path: &Path,
+    pg: &PgAccess,
+    usage: ToolUse,
+) -> Result<DbSnapshot, SnapshotError> {
     let high_water = audit_high_water(db).await?;
     let taken_at = Timestamp::now();
     let io = |e: std::io::Error| SnapshotError::Io(format!("{}: {e}", path.display()));
@@ -111,7 +162,7 @@ pub async fn take(db: &Db, path: &Path, pg: &PgAccess) -> Result<DbSnapshot, Sna
             }
         }
         Db::Postgres(pools) => {
-            let tools = pg.tools(db).await?;
+            let tools = pg.tools(db, usage).await?;
             let connection = pg
                 .connection
                 .clone()

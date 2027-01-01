@@ -7085,7 +7085,7 @@ export interface components {
 			 */
 			verbs: string[];
 		};
-		/** @description A client tool that is missing, untrusted or too old. */
+		/** @description A client tool that is missing, untrusted or of a version that cannot be used. */
 		PgToolProblem: {
 			/**
 			 * Format: int32

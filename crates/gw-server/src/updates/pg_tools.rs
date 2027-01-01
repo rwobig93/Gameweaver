@@ -24,7 +24,7 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
 /// Longest stderr kept from a failed tool run.
 const MAX_STDERR: usize = 4096;
 
-/// A client tool that is missing, untrusted or too old.
+/// A client tool that is missing, untrusted or of a version that cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct PgToolProblem {
     /// `pg_dump` or `pg_restore`.
@@ -64,12 +64,48 @@ pub fn parse_major(output: &str) -> Option<u32> {
     number.split('.').next()?.parse().ok()
 }
 
-/// Finds trusted, new-enough tools. `required_major` is the server's major; `None` skips
-/// the version comparison (no server to compare with).
-pub fn find(bin_dir: Option<&Path>, required_major: Option<u32>) -> Result<PgTools, PgToolProblem> {
+/// What the tools are needed for, which decides the versions accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolUse {
+    /// A dump that may be restored into a newer server (`gw-server backup`): the server's
+    /// version or newer.
+    Dump,
+    /// A dump that must restore into the same server (updates and restores): see
+    /// [`restore_problem`].
+    Restore,
+}
+
+/// Why tools of major `tools` cannot restore into a server of major `server`, or `None`
+/// when they can. From version 17 on `pg_restore` sets `transaction_timeout`, which a server
+/// of version 16 or older rejects.
+pub fn restore_problem(tools: u32, server: u32) -> Option<String> {
+    let needed = match server {
+        17.. => format!("version {server} or newer is needed"),
+        16 => "version 16 is needed".to_owned(),
+        _ => format!("a version from {server} to 16 is needed"),
+    };
+    if tools < server {
+        Some(format!(
+            "is version {tools}, older than the database server (version {server}); {needed}"
+        ))
+    } else if tools >= 17 && server <= 16 {
+        Some(format!(
+            "is version {tools}, which cannot restore into the database server (version {server}); {needed}"
+        ))
+    } else {
+        None
+    }
+}
+
+/// Finds trusted tools of a version fit for `usage`. `required_major` is the server's major;
+/// `None` skips the version comparison (no server to compare with).
+pub fn find(
+    bin_dir: Option<&Path>,
+    required_major: Option<u32>,
+    usage: ToolUse,
+) -> Result<PgTools, PgToolProblem> {
     let owners = super::trusted_owners();
-    let mut found = Vec::new();
-    for tool in ["pg_dump", "pg_restore"] {
+    let probe = |tool: &str| {
         let path = locate(tool, bin_dir, &owners)?;
         let major = version_of(&path).ok_or_else(|| PgToolProblem {
             tool: tool.into(),
@@ -77,27 +113,43 @@ pub fn find(bin_dir: Option<&Path>, required_major: Option<u32>) -> Result<PgToo
             found_major: None,
             required_major,
         })?;
-        if let Some(required) = required_major
-            && major < required
-        {
+        Ok((path, major))
+    };
+    check_versions(
+        probe("pg_dump")?,
+        probe("pg_restore")?,
+        required_major,
+        usage,
+    )
+}
+
+/// Applies the version rule of `usage` to `pg_dump` and `pg_restore`, each with its major.
+pub fn check_versions(
+    pg_dump: (PathBuf, u32),
+    pg_restore: (PathBuf, u32),
+    required_major: Option<u32>,
+    usage: ToolUse,
+) -> Result<PgTools, PgToolProblem> {
+    for (tool, (path, major)) in [("pg_dump", &pg_dump), ("pg_restore", &pg_restore)] {
+        let problem = required_major.and_then(|server| match usage {
+            ToolUse::Dump => (*major < server).then(|| {
+                format!("is version {major}, older than the database server (version {server})")
+            }),
+            ToolUse::Restore => restore_problem(*major, server),
+        });
+        if let Some(problem) = problem {
             return Err(PgToolProblem {
                 tool: tool.into(),
-                reason: format!(
-                    "{} is version {major}, older than the database server (version {required})",
-                    path.display()
-                ),
-                found_major: Some(major),
+                reason: format!("{} {problem}", path.display()),
+                found_major: Some(*major),
                 required_major,
             });
         }
-        found.push((path, major));
     }
-    let (pg_restore, restore_major) = found.pop().unwrap_or_default();
-    let (pg_dump, dump_major) = found.pop().unwrap_or_default();
     Ok(PgTools {
-        pg_dump,
-        pg_restore,
-        major: dump_major.min(restore_major),
+        major: pg_dump.1.min(pg_restore.1),
+        pg_dump: pg_dump.0,
+        pg_restore: pg_restore.0,
     })
 }
 
@@ -444,6 +496,58 @@ mod tests {
     }
 
     #[test]
+    fn which_tools_restore_into_which_server() {
+        // (server, tools, restores)
+        for (server, tools, restores) in [
+            (14, 16, true),
+            (16, 15, false),
+            (16, 16, true),
+            (16, 17, false),
+            (16, 19, false),
+            (17, 17, true),
+            (17, 19, true),
+            (19, 17, false),
+            (19, 19, true),
+        ] {
+            let problem = restore_problem(tools, server);
+            assert_eq!(
+                problem.is_none(),
+                restores,
+                "server {server}, tools {tools}: {problem:?}"
+            );
+        }
+        let newer = restore_problem(17, 16).unwrap();
+        assert!(
+            newer.contains("is version 17") && newer.contains("version 16 is needed"),
+            "{newer}"
+        );
+        assert!(!newer.contains("older"), "{newer}");
+    }
+
+    #[test]
+    fn a_backup_takes_newer_tools_that_a_restore_refuses() {
+        let tools = |dump: u32, restore: u32, usage| {
+            check_versions(
+                ("pg_dump".into(), dump),
+                ("pg_restore".into(), restore),
+                Some(16),
+                usage,
+            )
+        };
+        assert_eq!(tools(19, 19, ToolUse::Dump).unwrap().major, 19);
+        assert_eq!(
+            tools(15, 16, ToolUse::Dump).unwrap_err().found_major,
+            Some(15)
+        );
+        let problem = tools(16, 17, ToolUse::Restore).unwrap_err();
+        assert_eq!(problem.tool, "pg_restore");
+        assert_eq!(
+            (problem.found_major, problem.required_major),
+            (Some(17), Some(16))
+        );
+    }
+
+    #[test]
     fn connection_comes_from_the_url_and_never_the_password_in_env() {
         let url = [
             "postgres://gw:",
@@ -475,7 +579,7 @@ mod tests {
     #[test]
     fn a_missing_bin_dir_tool_is_a_problem() {
         let dir = tempfile::tempdir().unwrap();
-        let problem = find(Some(dir.path()), Some(16)).unwrap_err();
+        let problem = find(Some(dir.path()), Some(16), ToolUse::Dump).unwrap_err();
         assert_eq!(problem.tool, "pg_dump");
         assert!(
             problem.reason.contains("does not exist"),
@@ -490,7 +594,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tool = dir.path().join("pg_dump");
         std::fs::write(&tool, "#!/bin/sh\necho 'pg_dump (PostgreSQL) 99.0'\n").unwrap();
-        let problem = find(Some(dir.path()), Some(16)).unwrap_err();
+        let problem = find(Some(dir.path()), Some(16), ToolUse::Dump).unwrap_err();
         assert!(
             problem.reason.contains("not owned by root"),
             "{}",
@@ -504,7 +608,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let tool = dir.path().join("pg_dump.exe");
         std::fs::write(&tool, b"MZ").unwrap();
-        let problem = find(Some(dir.path()), Some(16)).unwrap_err();
+        let problem = find(Some(dir.path()), Some(16), ToolUse::Dump).unwrap_err();
         assert!(
             problem.reason.contains("not owned by") || problem.reason.contains("writable"),
             "{}",

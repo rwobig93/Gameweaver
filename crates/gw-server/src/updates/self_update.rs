@@ -46,7 +46,7 @@ use super::db_restore::{self, RestoreContext, RestoreOutcome, UndoneChange};
 use super::db_snapshot::{self, PgAccess};
 use super::helper_status::{self, Duty};
 use super::maintenance::Maintenance;
-use super::pg_tools::{self, PgToolProblem};
+use super::pg_tools::{self, PgToolProblem, ToolUse};
 use super::progress::{self, Progress, ServicePhase, UpdateAck, UpdateLogLine, UpdateState};
 use super::{Install, UpdatePaths, running_target, running_version};
 use crate::app::AppState;
@@ -900,6 +900,13 @@ impl UpdateService {
         }
     }
 
+    /// Takes the PostgreSQL client tools from `pg`, for tests.
+    #[must_use]
+    pub fn with_pg(mut self, pg: PgAccess) -> Self {
+        self.pg = pg;
+        self
+    }
+
     /// The PostgreSQL part of the pre-check: `None` on SQLite or when everything is usable.
     pub async fn pg_precheck(&self) -> Option<(&'static str, PgToolProblem)> {
         let facts = match SqlUpdateRepo::new(self.db.clone()).pg_facts().await {
@@ -918,19 +925,7 @@ impl UpdateService {
             }
         };
         let required = pg_tools::server_major(facts.server_version_num);
-        let bin_dir = self.pg.bin_dir.clone();
-        let tools =
-            tokio::task::spawn_blocking(move || pg_tools::find(bin_dir.as_deref(), Some(required)))
-                .await
-                .unwrap_or_else(|e| {
-                    Err(PgToolProblem {
-                        tool: "pg_dump".into(),
-                        reason: e.to_string(),
-                        found_major: None,
-                        required_major: Some(required),
-                    })
-                });
-        if let Err(problem) = tools {
+        if let Err(problem) = self.pg.find(Some(required), ToolUse::Restore).await {
             return Some((codes::PG_TOOLS_MISSING, problem));
         }
         let privilege = |reason: &str| {
@@ -1220,7 +1215,7 @@ impl UpdateService {
                 .phase(ServicePhase::Snapshot, "taking the database snapshot");
             let name = db_snapshot::snapshot_name(db_snapshot::kind_of(&self.db), &to);
             let path = self.paths.spool.join(name);
-            let snapshot = db_snapshot::take(&self.db, &path, &self.pg)
+            let snapshot = db_snapshot::take_restorable(&self.db, &path, &self.pg)
                 .await
                 .map_err(|e| format!("the database snapshot failed: {e}"))?;
             self.progress.log(&format!(

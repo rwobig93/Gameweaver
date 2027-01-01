@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::db_snapshot::{PG_TOOL_TIMEOUT, PgAccess, SnapshotError, sha256_file};
-use super::pg_tools;
+use super::pg_tools::{self, PgTools, ToolUse};
 use crate::audit::{AuditActor, AuditEvent, AuditSink, DbAuditSink};
 use crate::auth::{now, timestamp};
 
@@ -196,6 +196,17 @@ pub async fn restore(
             already: true,
         });
     }
+    // Tools that cannot restore are refused before anything is written or renamed.
+    let tools = match &current {
+        Db::Sqlite(_) => None,
+        Db::Postgres(_) => match pg.tools(&current, ToolUse::Restore).await {
+            Ok(tools) => Some(tools),
+            Err(error) => {
+                current.close().await;
+                return Err(error.into());
+            }
+        },
+    };
     let export = export_path(snapshot);
     let rows = if let Some(rows) = read_export(&export) {
         rows
@@ -204,15 +215,15 @@ pub async fn restore(
         write_export(&export, &rows)?;
         rows
     };
-    match &current {
-        Db::Sqlite(_) => {
+    match tools {
+        None => {
             current.close().await;
             let file = sqlite_file(&db_config.url)
                 .ok_or_else(|| RestoreError::Snapshot("database.url names no file".into()))?;
             replace_sqlite(&file, &snapshot_file, &snapshot.sha256)?;
         }
-        Db::Postgres(_) => {
-            let result = restore_postgres(&current, &snapshot_file, pg).await;
+        Some(tools) => {
+            let result = restore_postgres(&current, &snapshot_file, pg, &tools).await;
             current.close().await;
             result?;
         }
@@ -365,10 +376,14 @@ fn replace_sqlite(file: &Path, snapshot: &Path, sha256: &str) -> Result<(), Rest
     Ok(())
 }
 
-async fn restore_postgres(db: &Db, snapshot: &Path, pg: &PgAccess) -> Result<(), RestoreError> {
+async fn restore_postgres(
+    db: &Db,
+    snapshot: &Path,
+    pg: &PgAccess,
+    tools: &PgTools,
+) -> Result<(), RestoreError> {
     let repo = SqlUpdateRepo::new(db.clone());
     let schema = repo.pg_schema().unwrap_or_default().to_owned();
-    let tools = pg.tools(db).await?;
     let connection = pg
         .connection
         .clone()

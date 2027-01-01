@@ -110,11 +110,15 @@ Turn on `updates.auto_install` to install new releases without an admin. It neve
 
 ## PostgreSQL client tools
 
-SQLite needs nothing extra. On PostgreSQL, an update saves the database first and needs `pg_dump` and `pg_restore`, the same major version as the database server or newer.
+SQLite needs nothing extra. On PostgreSQL, an update saves the database first and needs `pg_dump` and `pg_restore` of the same major version as the database server. A restore needs them too.
 
-1. Install the tools, for example `postgresql-client-16`
-2. If they are not found, set `updates.pg_bin_dir` in the settings file to their folder. Only root (Administrators on Windows) may be able to write to it
+Newer tools work only when the server is PostgreSQL 17 or newer: tools of version 17 and newer cannot restore into a server of version 16 or older. Tools older than the server never work.
+
+1. Install the tools, for example the `postgresql-client-<version>` package, where `<version>` is the major version of your database server
+2. Set `updates.pg_bin_dir` in the settings file to their folder when they are not found, or when several versions are installed. Debian and Ubuntu then run the newest `pg_dump` by default, so name the folder of the right one, for example `/usr/lib/postgresql/<version>/bin`. Only root (Administrators on Windows) may be able to write to it
 3. Make sure the database role owns Gameweaver's schema and can create schemas
+
+When you change the PostgreSQL version of the server, see [Move to a newer PostgreSQL version](upgrade-postgresql.md) for the order of tools and server.
 
 To update without saving the database, tick **I understand a rollback will not restore the database**. This is recorded in the audit log.
 

@@ -30,6 +30,7 @@ use gw_server::settings::{Settings, SettingsRegistry};
 use gw_server::updates::check::{Checked, UpdateChecker};
 use gw_server::updates::db_restore::{self, RestoreContext};
 use gw_server::updates::db_snapshot::{self, PgAccess};
+use gw_server::updates::pg_tools::server_major;
 use gw_server::updates::progress::{ServicePhase, UpdateState};
 use gw_server::updates::self_update::{
     ApplyOptions, BootReport, Fetch, FetchFuture, HelperLauncher, NetFetch, PreviousPackage,
@@ -219,6 +220,8 @@ struct Options {
     fallback: String,
     status: Option<PublishedStatus>,
     state: Option<UpdateState>,
+    /// Replaces the search for the PostgreSQL client tools.
+    pg: Option<PgAccess>,
 }
 
 impl Default for Options {
@@ -232,6 +235,7 @@ impl Default for Options {
             fallback: String::new(),
             status: None,
             state: None,
+            pg: None,
         }
     }
 }
@@ -292,6 +296,10 @@ async fn rig_with(db: Db, options: Options) -> Rig {
         &fetch,
         options.install,
     );
+    let service = match options.pg {
+        Some(pg) => Arc::new(Arc::into_inner(service).expect("sole owner").with_pg(pg)),
+        None => service,
+    };
     world.app.state = world.app.state.clone().with_updates(Arc::clone(&service));
     Rig {
         world,
@@ -1293,6 +1301,120 @@ async fn a_failed_version_needs_confirmation_and_is_never_auto_installed() {
         .await;
         assert_eq!(code, StatusCode::ACCEPTED, "{reply}");
         eventually("the helper start", || rig.launcher.starts.load(Ordering::SeqCst) == 1).await;
+    })
+    .await;
+}
+
+/// The URL of the PostgreSQL test database behind `db`.
+async fn database_url_of(db: &Db) -> String {
+    let Db::Postgres(pools) = db else {
+        panic!("not PostgreSQL");
+    };
+    let name: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(&pools.pool)
+        .await
+        .unwrap();
+    harness::url_with_database(&harness::pg_url().unwrap(), &name)
+}
+
+/// Client tools of `major`, as if they were installed.
+fn installed_tools(major: u32) -> PgAccess {
+    PgAccess::default().with_installed(("pg_dump".into(), major), ("pg_restore".into(), major))
+}
+
+/// The major of the PostgreSQL server behind `db`; `None` on SQLite.
+async fn pg_major(db: &Db) -> Option<u32> {
+    let facts = SqlUpdateRepo::new(db.clone()).pg_facts().await.unwrap()?;
+    Some(server_major(facts.server_version_num))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tools_that_cannot_restore_are_refused_before_anything_changes() {
+    with_each_backend(|db, _| async move {
+        let Some(server) = pg_major(&db).await else {
+            return;
+        };
+        // 17 tools on a server of 16 or older; on a newer server, tools older than it.
+        let (tools, needed) = if server <= 16 {
+            (17, server)
+        } else {
+            (server - 1, server)
+        };
+        let rig = rig_with(
+            db.clone(),
+            Options {
+                pg: Some(installed_tools(tools)),
+                ..Options::default()
+            },
+        )
+        .await;
+        rig.service.run_check().await;
+
+        let body = status(&rig.world).await;
+        assert_eq!(body["precheck"]["code"], "pg_tools_missing", "{body}");
+        assert_eq!(body["precheck"]["problem"]["found_major"], tools);
+        assert_eq!(body["precheck"]["problem"]["required_major"], needed);
+        let (code, body) = call(
+            &rig.world,
+            Who::Admin,
+            Method::POST,
+            "/api/v1/updates/apply",
+            Some(json!({ "version": "1.3.0" })),
+        )
+        .await;
+        assert_eq!(code, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["code"], "pg_tools_missing");
+
+        // Nothing was downloaded, stopped or saved.
+        assert!(rig.fetch.fetched.lock().unwrap().is_empty());
+        assert_eq!(rig.launcher.starts.load(Ordering::SeqCst), 0);
+        assert!(status(&rig.world).await["attempt"].is_null());
+        assert!(
+            !rig.paths
+                .spool
+                .read_dir()
+                .is_ok_and(|mut entries| entries.any(|e| e
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("db-snapshot-")))
+        );
+
+        // A restore is refused before the schema is renamed or anything is written.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("db-snapshot-1.3.0.pgdump");
+        std::fs::write(&file, b"snapshot bytes").unwrap();
+        let snapshot = gw_update::records::DbSnapshot {
+            kind: gw_update::records::DbKind::Postgres,
+            path: file.to_string_lossy().into_owned(),
+            sha256: db_snapshot::sha256_file(&file).unwrap(),
+            taken_at: Timestamp::now(),
+            audit_high_water: 0,
+        };
+        let mut config = gw_db::DbConfig::new(database_url_of(&db).await);
+        config.pg_schema = SqlUpdateRepo::new(db.clone())
+            .pg_schema()
+            .unwrap()
+            .to_owned();
+        let context = RestoreContext {
+            source: gw_db::repo::updates::SOURCE_CLI,
+            actor: AuditActor::LocalCli,
+            from_version: None,
+            to_version: None,
+        };
+        let error = db_restore::restore(&config, &snapshot, &installed_tools(tools), &context)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(&format!("is version {tools}")), "{error}");
+        let repo = SqlUpdateRepo::new(db.clone());
+        assert!(repo.pg_schema_exists(&config.pg_schema).await.unwrap());
+        let aside = format!("{}_pre_restore_", config.pg_schema);
+        assert_eq!(
+            repo.pg_schemas_with_prefix(&aside).await.unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1, "no audit export");
     })
     .await;
 }
