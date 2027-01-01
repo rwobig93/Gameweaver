@@ -540,7 +540,7 @@ wait_for_postgres() {
 pg_env=()
 if ((postgres)); then
     # The image (pinned digest) comes from the test:rust service; the flags match its command.
-    pg_image="$(sed -n 's/^ *- name: \(postgres:[^ ]*\)$/\1/p' .gitlab/ci/test.yml | head -n 1)"
+    pg_image="$(sed -n '/^ *- name: postgres:/{s/.*\(postgres:[^ ]*\)$/\1/p;q;}' .gitlab/ci/test.yml)"
     [[ -n "$pg_image" ]] || die "cannot find the PostgreSQL service image in .gitlab/ci/test.yml"
     log_info "starting throwaway PostgreSQL $pg_image on network $network"
     docker network create "$network" >/dev/null || die "cannot create docker network $network"

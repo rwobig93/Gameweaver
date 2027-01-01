@@ -19,7 +19,7 @@ require_cmd node
 [[ -f "$FILE" ]] || die "no such file: $FILE"
 
 # The first PostgreSQL service of the file is the one of test:rust.
-tested_major="$(sed -n 's/^ *- name: postgres:\([0-9]*\)[^ ]*$/\1/p' "$GW_ROOT/.gitlab/ci/test.yml" | head -n 1)"
+tested_major="$(sed -n '/^ *- name: postgres:/{s/.*postgres:\([0-9]*\).*/\1/p;q;}' "$GW_ROOT/.gitlab/ci/test.yml")"
 [[ -n "$tested_major" ]] || die "cannot find the PostgreSQL service image in .gitlab/ci/test.yml"
 readonly tested_major
 
