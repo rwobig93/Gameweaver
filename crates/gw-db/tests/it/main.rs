@@ -10,6 +10,7 @@ mod harness;
 #[path = "../support/migrations.rs"]
 mod migrations;
 
+mod activity_privacy;
 mod api_tokens_repo;
 mod audit_repo;
 mod catalog_dismissed_repo;
@@ -43,8 +44,8 @@ mod port_allocations_repo;
 mod preferences_repo;
 mod profile_layers;
 mod profiles_repo;
-mod roles_repo;
 mod recorded_owners;
+mod roles_repo;
 mod secrets_repo;
 mod server_metrics_repo;
 mod server_schedules_repo;

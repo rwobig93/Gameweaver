@@ -131,8 +131,8 @@ pub struct Finish {
 pub struct CommandVisibility {
     /// Every server command.
     pub all_server_commands: bool,
-    /// Leave private servers out of `all_server_commands`; `servers` and `server_hosts` still
-    /// select them.
+    /// Leave private servers out of `all_server_commands`, and removed ones that were private or
+    /// of which nobody knows; `servers` and `server_hosts` still select them.
     pub hide_private_servers: bool,
     /// Server commands of these servers.
     pub servers: Vec<String>,
@@ -334,6 +334,12 @@ pub trait CommandRepo: Send + Sync {
         &self,
         filter: &CommandFilter,
     ) -> impl Future<Output = Result<(Vec<CommandRow>, u64), DbError>> + Send;
+    /// Whether `visibility` selects the command `id`, as [`Self::list`] does.
+    fn shows(
+        &self,
+        visibility: &CommandVisibility,
+        id: &str,
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
     /// Delete commands in a final state that finished before `before`, with their sealed
     /// fields. A command whose cancellation is still open is kept. Returns how many were
     /// deleted.
@@ -401,7 +407,9 @@ const CAPPED_LEASE: &str = "CASE WHEN expires_at IS NOT NULL AND expires_at < $1
      WHEN lease_until IS NOT NULL AND lease_until > $1 THEN lease_until ELSE $1 END";
 
 mod sql {
-    pub const INSERT: &str = "INSERT INTO commands (id, host_id, server_id, kind, mutating, payload_json, actor_id, target_id, state, attempt, max_attempts, lease_until, expires_at, expect_version, phase, percent, message, error_code, result_json, completed_after_expiry, created_at, started_at, finished_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)";
+    // A command for a server that is gone, such as the delete of its backup, takes over whether the
+    // server was private from the commands before it.
+    pub const INSERT: &str = "INSERT INTO commands (id, host_id, server_id, kind, mutating, payload_json, actor_id, target_id, state, attempt, max_attempts, lease_until, expires_at, expect_version, phase, percent, message, error_code, result_json, completed_after_expiry, created_at, started_at, finished_at, updated_at, server_private) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, CASE WHEN EXISTS (SELECT 1 FROM game_servers g WHERE g.id = $3) THEN NULL ELSE (SELECT c.server_private FROM commands c WHERE c.server_id = $3 AND c.server_private IS NOT NULL LIMIT 1) END)";
     pub const INSERT_SECRET: &str =
         "INSERT INTO command_secrets (command_id, position, secret_id) VALUES ($1, $2, $3)";
     pub const SECRET_IDS: &str =
@@ -465,41 +473,37 @@ fn requeue_sql(from: usize) -> String {
     )
 }
 
-/// The `WHERE` clause and its values for a list query.
-fn list_where(filter: &CommandFilter) -> (String, Vec<String>) {
-    let mut values: Vec<String> = Vec::new();
-    let mut bind = |value: &str| {
-        values.push(value.to_owned());
-        format!("${}", values.len())
+/// Whether the server of a command is private. What the commands of a removed server keep counts
+/// once its row is gone, and a server of which nobody knows counts as private.
+const SERVER_PRIVATE: &str = "COALESCE((SELECT g.is_private FROM game_servers g \
+     WHERE g.id = commands.server_id), commands.server_private, TRUE)";
+
+/// The condition on the commands that `vis` selects.
+fn visible_where(vis: &CommandVisibility, bind: &mut impl FnMut(&str) -> String) -> String {
+    let mut any_of = |column: &str, ids: &[String]| {
+        let list: Vec<String> = ids.iter().map(|id| bind(id)).collect();
+        format!("{column} IN ({})", list.join(", "))
     };
-    let vis = &filter.visibility;
     let mut server_terms = Vec::new();
     if vis.all_server_commands {
-        server_terms.push(
-            if vis.hide_private_servers {
-                "NOT EXISTS (SELECT 1 FROM game_servers g WHERE g.id = commands.server_id \
-                 AND g.is_private)"
-            } else {
-                "1 = 1"
-            }
-            .to_owned(),
-        );
+        server_terms.push(if vis.hide_private_servers {
+            format!("NOT {SERVER_PRIVATE}")
+        } else {
+            "1 = 1".to_owned()
+        });
     }
     if !vis.servers.is_empty() {
-        let list: Vec<String> = vis.servers.iter().map(|s| bind(s)).collect();
-        server_terms.push(format!("server_id IN ({})", list.join(", ")));
+        server_terms.push(any_of("server_id", &vis.servers));
     }
     if !vis.server_hosts.is_empty() {
-        let list: Vec<String> = vis.server_hosts.iter().map(|h| bind(h)).collect();
-        server_terms.push(format!("host_id IN ({})", list.join(", ")));
+        server_terms.push(any_of("host_id", &vis.server_hosts));
     }
     let mut host_terms = Vec::new();
     if vis.all_host_commands {
         host_terms.push("1 = 1".to_owned());
     }
     if !vis.hosts.is_empty() {
-        let list: Vec<String> = vis.hosts.iter().map(|h| bind(h)).collect();
-        host_terms.push(format!("host_id IN ({})", list.join(", ")));
+        host_terms.push(any_of("host_id", &vis.hosts));
     }
     let or = |terms: Vec<String>| {
         if terms.is_empty() {
@@ -508,11 +512,21 @@ fn list_where(filter: &CommandFilter) -> (String, Vec<String>) {
             terms.join(" OR ")
         }
     };
-    let mut clauses = vec![format!(
+    format!(
         "((server_id IS NOT NULL AND ({})) OR (server_id IS NULL AND ({})))",
         or(server_terms),
         or(host_terms)
-    )];
+    )
+}
+
+/// The `WHERE` clause and its values for a list query.
+fn list_where(filter: &CommandFilter) -> (String, Vec<String>) {
+    let mut values: Vec<String> = Vec::new();
+    let mut bind = |value: &str| {
+        values.push(value.to_owned());
+        format!("${}", values.len())
+    };
+    let mut clauses = vec![visible_where(&filter.visibility, &mut bind)];
     if let Some(server) = &filter.server_id {
         clauses.push(format!("server_id = {}", bind(server)));
     }
@@ -882,6 +896,26 @@ impl CommandRepo for SqlCommandRepo {
             query.fetch_one(e).await?
         });
         Ok((rows, count(n)))
+    }
+
+    async fn shows(&self, visibility: &CommandVisibility, id: &str) -> Result<bool, DbError> {
+        let mut values: Vec<String> = Vec::new();
+        let clause = visible_where(visibility, &mut |value: &str| {
+            values.push(value.to_owned());
+            format!("${}", values.len())
+        });
+        let sql = format!(
+            "SELECT COUNT(*) FROM commands WHERE id = ${} AND {clause}",
+            values.len() + 1
+        );
+        let n: i64 = on_reader!(&self.db, |e| {
+            let mut query = sqlx::query_scalar(AssertSqlSafe(sql));
+            for value in &values {
+                query = query.bind(value);
+            }
+            query.bind(id).fetch_one(e).await?
+        });
+        Ok(n > 0)
     }
 
     async fn delete_finished_before(&self, before: &str) -> Result<u64, DbError> {

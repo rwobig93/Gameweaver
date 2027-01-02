@@ -22,7 +22,7 @@ const BEFORE: i64 = 20_261_225_120_000;
 /// A host, a game with a profile of each kind and a server of it, inserted with the columns
 /// every version of the schema has. Returns the ids of the game, the server and the profiles by
 /// kind.
-async fn seed(db: &Db, slug: &str) -> (String, String, [String; 3]) {
+pub(crate) async fn seed(db: &Db, slug: &str) -> (String, String, [String; 3]) {
     let (host, game, server) = (new_id(), new_id(), new_id());
     run(
         db,

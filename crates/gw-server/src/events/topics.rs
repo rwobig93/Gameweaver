@@ -7,7 +7,9 @@
 //! `system`.
 //!
 //! Payloads published on a topic must contain only what every permitted subscriber may see:
-//! subscribers are authorized per topic, not per field, and never receive secrets.
+//! subscribers are authorized per topic, not per field, and never receive secrets. Activities
+//! whose server the topic does not name, or that was removed, are checked one by one by the
+//! socket.
 
 use std::fmt;
 

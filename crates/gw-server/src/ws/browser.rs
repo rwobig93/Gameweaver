@@ -26,7 +26,7 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use gw_db::repo::users::UserRow;
 use gw_protocol::browser::{
-    ClientMessage, ErrorCode, MAX_MESSAGE_BYTES, MAX_SUBSCRIPTIONS, ServerMessage,
+    ClientMessage, ErrorCode, EventPayload, MAX_MESSAGE_BYTES, MAX_SUBSCRIPTIONS, ServerMessage,
     UnsubscribeReason, close_code,
 };
 use tokio::sync::{broadcast, mpsc};
@@ -316,6 +316,33 @@ impl Identity {
             });
         }
         done(Flow::Continue, user, verdicts)
+    }
+
+    /// Whether the account may read `payload` on a topic it receives. An activity that comes
+    /// without an entity, on the feed of all servers or after its server was removed, follows the
+    /// rule of the activity list.
+    async fn may_read(
+        &self,
+        authz: &Authz,
+        scope: Option<&Resolved>,
+        payload: &EventPayload,
+    ) -> bool {
+        let EventPayload::Activity { activity } = payload else {
+            return true;
+        };
+        if scope.is_some() {
+            return true;
+        }
+        let Ok(woven) = self.state.woven() else {
+            return false;
+        };
+        match woven.commands().listed(authz, &activity.id).await {
+            Ok(listed) => listed,
+            Err(error) => {
+                tracing::warn!(%error, "cannot look up an activity for a websocket");
+                false
+            }
+        }
     }
 
     async fn resolve_scope(&self, topic: &Topic) -> Option<Resolved> {
@@ -681,6 +708,11 @@ impl Connection {
         if !topic.allows(&authz, scope.as_ref()) {
             return self.end_subscription(&item.topic).await;
         }
+        if let ForwardedItem::Event(event) = &item.item
+            && !(self.who.may_read(&authz, scope.as_ref(), &event.payload)).await
+        {
+            return Flow::Continue;
+        }
         let message = match item.item {
             ForwardedItem::Event(event) => ServerMessage::Event {
                 topic: item.topic.to_string(),
@@ -797,11 +829,16 @@ impl Connection {
         match subscription.resume {
             Resume::Live => {}
             Resume::Replay(events) => {
-                replies.extend(events.iter().map(|event| ServerMessage::Event {
-                    topic: key.clone(),
-                    seq: event.seq,
-                    payload: event.payload.clone(),
-                }));
+                for event in events {
+                    if !(self.who.may_read(&authz, scope.as_ref(), &event.payload)).await {
+                        continue;
+                    }
+                    replies.push(ServerMessage::Event {
+                        topic: key.clone(),
+                        seq: event.seq,
+                        payload: event.payload.clone(),
+                    });
+                }
             }
             Resume::Resync => replies.push(ServerMessage::ResyncRequired {
                 topic: key.clone(),
@@ -879,8 +916,6 @@ async fn forward(
 
 #[cfg(test)]
 mod tests {
-    use gw_protocol::browser::EventPayload;
-
     use super::*;
 
     #[test]

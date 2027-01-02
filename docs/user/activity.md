@@ -28,6 +28,7 @@ The [dashboard](getting-around.md#dashboard) counts unfinished activities and th
 ## Who sees what
 
 - Server activities: anyone who can view the server. Those of a private server appear in the list only for people with access to that server or its host, and admins
+- Activities of a deleted server: people who can view every server or every server of its host, and admins. When the server was private, only people with access to its host, and admins. That also applies to servers deleted before version 0.5.0, because it is not known whether they were private
 - Host activities, such as Woven updates: people who can manage the host, and admins
 
 ## States

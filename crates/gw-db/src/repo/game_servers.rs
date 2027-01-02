@@ -626,7 +626,8 @@ pub trait GameServerRepo: Send + Sync {
         &self,
         host_id: &str,
     ) -> impl Future<Output = Result<Vec<(String, String)>, DbError>> + Send;
-    /// Delete a server; [`DbError::NotFound`] when unknown.
+    /// Delete a server and write on its commands whether it was private, so who sees them does not
+    /// change; [`DbError::NotFound`] when unknown.
     fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Ids of the games at least one server runs.
     fn game_ids_in_use(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
@@ -753,7 +754,8 @@ mod sql {
         JOIN commands c ON c.id = s.sent_profile_command_id WHERE s.host_id = $1 \
         AND c.kind IN ('server_start', 'server_restart') \
         AND c.state IN ('queued', 'dispatched', 'acked', 'running') ORDER BY s.id";
-    pub const DELETE: &str = "DELETE FROM game_servers WHERE id = $1";
+    pub const DELETE: &str = "DELETE FROM game_servers WHERE id = $1 RETURNING is_private";
+    pub const KEEP_PRIVATE: &str = "UPDATE commands SET server_private = $2 WHERE server_id = $1";
     pub const PLACEMENT_SQLITE: &str = "SELECT g.supports_windows, g.supports_linux, h.os \
         FROM games g JOIN hosts h ON h.id = $2 WHERE g.id = $1";
     pub const PLACEMENT_PG: &str = "SELECT g.supports_windows, g.supports_linux, h.os \
@@ -1404,11 +1406,19 @@ impl GameServerRepo for SqlGameServerRepo {
     }
 
     async fn delete_in(&self, tx: &mut Tx, id: &str) -> Result<(), DbError> {
-        one(in_tx!(tx, |c| sqlx::query(sql::DELETE)
+        // Taken from the delete itself, which waits for a change of the privacy going on.
+        let private: Option<bool> = in_tx!(tx, |c| sqlx::query_scalar(sql::DELETE)
             .bind(id)
+            .fetch_optional(c)
+            .await?);
+        let private = private.ok_or(DbError::NotFound)?;
+        in_tx!(tx, |c| sqlx::query(sql::KEEP_PRIVATE)
+            .bind(id)
+            .bind(private)
             .execute(c)
             .await?
-            .rows_affected()))
+            .rows_affected());
+        Ok(())
     }
 
     async fn game_ids_in_use(&self) -> Result<Vec<String>, DbError> {

@@ -28,14 +28,14 @@ The server pushes changes to the web UI over one WebSocket per browser tab. Feat
 | `console:{id}` and `console:{id}:{step}` | Holders of `server.console.read` globally, on the server or on its host; carries `console_lines` and `console_gap`. The primary launch step uses `console:{id}`, other steps the suffixed key |
 | `game:{id}` | Holders of `game.view`; carries `game_version` when a version check finds a new build |
 | `settings` | Holders of `settings.manage`; carries `settings_changed` with the changed keys, never values |
-| `jobs` | Holders of `jobs.manage`; carries `job_run` when a run starts, goes on to another stage or ends |
+| `jobs` | Holders of `jobs.manage`; carries `job_run` when a run starts, goes on to another stage or ends, and `activity` of every server and host, as far as the activity list of the account shows it |
 | `job:{run_id}` | Holders of `jobs.manage`, and of `game.manage` for the jobs that keep the game catalog (`Job::audience`); carries `job_run` and `job_log` of one run |
 | `notifications:{user_id}` | Only that account, Admins included |
 | `system` | Any signed-in, enabled account; carries `update_status_changed` with the phase of a server self-update (holders of `system.update` then read `GET /api/v1/updates/status`) |
 
 <!-- /sync:topics -->
 
-To add a topic, append one `TopicSpec` to `TOPICS` in `topics.rs`, add a constructor on `Topic` if code publishes to it, and add a variant to `EventPayload` in the protocol crate. Payloads contain only what every permitted subscriber may see; subscribers are authorized per topic, never per field. Payloads over 32 KiB serialized are refused by `publish`.
+To add a topic, append one `TopicSpec` to `TOPICS` in `topics.rs`, add a constructor on `Topic` if code publishes to it, and add a variant to `EventPayload` in the protocol crate. Payloads contain only what every permitted subscriber may see; subscribers are authorized per topic, never per field. The one exception is `activity` on `jobs` and on the topic of a removed server: there is no server to authorize against, so the socket leaves out what the activity list would not show (`Identity::may_read` in `ws/browser.rs`). Payloads over 32 KiB serialized are refused by `publish`.
 
 Publish with `state.events.publish(&Topic::server(&id), payload)`. Publishing never blocks and never waits for subscribers.
 

@@ -26,6 +26,7 @@ use gw_db::repo::commands::{
     self as states, CommandFilter, CommandRepo, CommandRow, CommandVisibility, Finish,
     SqlCommandRepo,
 };
+use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
 use gw_db::repo::secrets::SecretRow;
 use gw_db::{Db, DbError, Tx};
 use gw_protocol::browser::{ActivityEvent, EventPayload, NotificationLevel};
@@ -725,12 +726,27 @@ impl CommandService {
         self.repo.list(filter).await
     }
 
-    /// The command `id` when `authz` may see it; 404 otherwise.
+    /// Whether the lists of `authz` have the command `id`.
+    pub async fn listed(&self, authz: &Authz, id: &str) -> Result<bool, DbError> {
+        Ok(authz.is_admin() || self.repo.shows(&visibility(authz), id).await?)
+    }
+
+    /// The command `id` when `authz` may see it; 404 otherwise. Whoever can open a private server
+    /// can open its commands although lists leave them out, but only while the server exists.
     pub async fn visible(&self, authz: &Authz, id: &str) -> Result<CommandRow, ApiError> {
-        match self.repo.get(id).await.map_err(ApiError::internal)? {
-            Some(row) if can_view(authz, &row) => Ok(row),
-            _ => Err(ApiError::not_found("not found")),
+        let hidden = || ApiError::not_found("not found");
+        let row = self.repo.get(id).await.map_err(ApiError::internal)?;
+        let row = row.filter(|row| can_view(authz, row)).ok_or_else(hidden)?;
+        if let Some(server) = &row.server_id
+            && !self.listed(authz, id).await.map_err(ApiError::internal)?
+        {
+            match SqlGameServerRepo::new(self.db.clone()).get(server).await {
+                Ok(_) => {}
+                Err(DbError::NotFound) => return Err(hidden()),
+                Err(error) => return Err(ApiError::internal(error)),
+            }
         }
+        Ok(row)
     }
 
     /// Cancel the command `id` for `authz`: a queued command is canceled at once, an active
