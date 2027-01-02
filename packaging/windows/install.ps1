@@ -305,6 +305,49 @@ class Platform {
 		return "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;$sid)"
 	}
 
+	# %ProgramData%\Gameweaver of the server, as `gw-server service install` sets it: the service
+	# reads, nobody else has access and only SYSTEM and Administrators is inherited.
+	static [string] DataRootSddl() {
+		$sid = [Platform]::ServiceSid([Platform]::ServiceName("server"))
+		return "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1200a9;;;$sid)"
+	}
+
+	# A directory that has its permissions from the moment it exists.
+	static [void] CreateDir([string]$path, [string]$sddl) {
+		$acl = New-Object Security.AccessControl.DirectorySecurity
+		$acl.SetSecurityDescriptorSddlForm($sddl)
+		if ($global:PSVersionTable.PSEdition -eq "Core") {
+			[void]([type]"System.IO.FileSystemAclExtensions")::CreateDirectory($acl, $path)
+		} else {
+			[void][IO.Directory]::CreateDirectory($path, $acl)
+		}
+	}
+
+	# SIDs that may own what an install finds: SYSTEM, Administrators, TrustedInstaller, the
+	# service and the administrator who runs this.
+	static [string[]] TrustedOwners([string]$component) {
+		return @("S-1-5-18", "S-1-5-32-544", [Platform]::ServiceSid("TrustedInstaller"),
+			[Platform]::ServiceSid([Platform]::ServiceName($component)),
+			[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+	}
+
+	# Throws when path exists and is a link or belongs to somebody else: every user may create
+	# files and folders below %ProgramData%.
+	static [void] AssertTrusted([string]$path, [string[]]$owners) {
+		$item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+		if ($null -eq $item) {
+			return
+		}
+		if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+			throw "$path is a link; remove it and run this again"
+		}
+		$owner = (Get-Acl -LiteralPath $path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+		if ($owners -notcontains $owner) {
+			throw ("$path already exists and is owned by $owner, not by SYSTEM or Administrators, so another user of this computer may have put it there. " +
+				"If you know it, check what is in it and run: icacls `"$path`" /setowner *S-1-5-32-544  Otherwise move it away. Then run this again")
+		}
+	}
+
 	static [void] SetAcl([string]$path, [string]$sddl) {
 		$item = Get-Item -LiteralPath $path -Force
 		$acl = if ($item.PSIsContainer) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
@@ -1183,6 +1226,12 @@ class Deployer {
 		}
 	}
 
+	# Whether the setup program manages this component: its key names a folder that still holds the
+	# kind it wrote. A key can outlive the install it describes.
+	static [bool] IsSetupInstall([string]$dir) {
+		return [bool]$dir -and (Test-Path -LiteralPath (Join-Path $dir "install-kind") -PathType Leaf)
+	}
+
 	# Names the package kind for the service and the update helper; without it neither updates this
 	# install. An install the setup program completed keeps the setup's kind. The service may read
 	# the file, not change it.
@@ -1190,7 +1239,7 @@ class Deployer {
 		$key = $this.SetupKey($false)
 		if ($null -ne $key) {
 			try {
-				if ($key.GetValue("InstallDir")) {
+				if ([Deployer]::IsSetupInstall([string]$key.GetValue("InstallDir"))) {
 					return
 				}
 			} finally {
@@ -1313,14 +1362,15 @@ function Read-ZipVersion {
 }
 
 function Get-ListenPort {
+	param([string]$Section = "woven", [int]$Default = 7443)
 	$config = Join-Path ([Platform]::ProgramData()) "server.toml"
-	$port = 7443
+	$port = $Default
 	if (Test-Path -LiteralPath $config) {
-		$section = ""
+		$current = ""
 		foreach ($line in Get-Content -LiteralPath $config) {
 			if ($line -match "^\s*\[([^\]]+)\]") {
-				$section = $Matches[1]
-			} elseif ($section -eq "woven" -and $line -match '^\s*bind\s*=\s*"[^"]*:([0-9]{1,5})"') {
+				$current = $Matches[1]
+			} elseif ($current -eq $Section -and $line -match '^\s*bind\s*=\s*["''][^"'']*:([0-9]{1,5})["'']') {
 				$port = [int]$Matches[1]
 			}
 		}
@@ -1328,9 +1378,33 @@ function Get-ListenPort {
 	return $port
 }
 
+# The first server.toml, in a folder other users cannot write to. An existing file is kept.
+function Write-ServerConfig {
+	$data = [Platform]::ProgramData()
+	$owners = [Platform]::TrustedOwners("server")
+	if (-not (Test-Path -LiteralPath $data)) {
+		[Platform]::CreateDir($data, [Platform]::DataRootSddl())
+	}
+	[Platform]::AssertTrusted($data, $owners)
+	[Platform]::SetAcl($data, [Platform]::DataRootSddl())
+	$config = Join-Path $data "server.toml"
+	[Platform]::AssertTrusted($config, $owners)
+	if (-not (Test-Path -LiteralPath $config)) {
+		$logs = Join-Path $data "logs"
+		[IO.File]::WriteAllText($config, "[log]`r`ndir = '$logs'`r`n", (New-Object Text.UTF8Encoding($false)))
+	}
+}
+
 function Install-Server {
 	param([object]$Deployer, [string]$Stage, [string]$Version)
 	$upgrade = $Deployer.Exists()
+	if (-not $upgrade) {
+		# Before anything is changed, and before the port is read from the file.
+		$owners = [Platform]::TrustedOwners("server")
+		foreach ($path in @([Platform]::ProgramData(), (Join-Path ([Platform]::ProgramData()) "server.toml"))) {
+			[Platform]::AssertTrusted($path, $owners)
+		}
+	}
 	[Logger]::Info($(if ($upgrade) { "Upgrading the server to $Version" } else { "Installing the server $Version" }))
 	$script:FailureHint = Get-FailureHint -Upgrade $upgrade
 	$Deployer.EnsureInstallDir()
@@ -1343,12 +1417,6 @@ function Install-Server {
 	$Deployer.ReplaceBundle($Stage)
 	$data = [Platform]::ProgramData()
 	if (-not $upgrade) {
-		[void][IO.Directory]::CreateDirectory($data)
-		$config = Join-Path $data "server.toml"
-		if (-not (Test-Path -LiteralPath $config)) {
-			$logs = Join-Path $data "logs"
-			[IO.File]::WriteAllText($config, "[log]`r`ndir = '$logs'`r`n", (New-Object Text.UTF8Encoding($false)))
-		}
 		# Before the service exists: a run after a later failure is an upgrade and does not ask.
 		$port = Get-ListenPort
 		$open = $OpenFirewall -or (-not $Yes -and (Confirm-Action "Allow Woven hosts to reach this server on TCP $port through Windows Firewall?"))
@@ -1357,6 +1425,9 @@ function Install-Server {
 			[void][Platform]::Run($netsh, @("advfirewall", "firewall", "delete", "rule", "name=Gameweaver Woven listener"), "", $true)
 			[Platform]::RunChecked($netsh, @("advfirewall", "firewall", "add", "rule", "name=Gameweaver Woven listener", "dir=in", "action=allow", "protocol=TCP", "localport=$port", "program=$($Deployer.Exe)"), "adding the firewall rule")
 		}
+		# After the question, so that nothing waits for an answer between the folder and the
+		# service, which checks the owner of both files again.
+		Write-ServerConfig
 		[Platform]::RunChecked($Deployer.Exe, @("service", "install", "--helper", $helper), "registering the service")
 	} else {
 		$Deployer.RegisterHelper($helper)
@@ -1364,7 +1435,7 @@ function Install-Server {
 	[Platform]::RunChecked($Deployer.Exe, @("service", "start"), "starting the service")
 	[Logger]::Success("The server $Version is running as NT SERVICE\$($Deployer.ServiceName)")
 	if (-not $upgrade) {
-		[Logger]::Info("Open http://127.0.0.1:8080 on this machine; the first-run setup token is in $data\data\setup-token")
+		[Logger]::Info("Open http://127.0.0.1:$(Get-ListenPort -Section "http" -Default 7080) on this machine; the first-run setup token is in $data\data\setup-token")
 	}
 }
 
@@ -1405,6 +1476,9 @@ function Install-Woven {
 			throw "preparing the game account directories failed (exit code $code)"
 		}
 		[Platform]::RunChecked($Deployer.Exe, @("service", "install"), "registering the service")
+	} elseif ([Platform]::Run($Deployer.Exe, @("service", "prepare-updates"), "", $false) -ne 0) {
+		# Only updates need this folder, so its failure does not leave Woven stopped.
+		[Logger]::Warn("the folder for updates could not be prepared, so updates from the web page will fail; fix the cause above and run this again")
 	}
 	$Deployer.RegisterHelper($helper)
 	[Platform]::RunChecked($Deployer.Exe, @("service", "start"), "starting the service")

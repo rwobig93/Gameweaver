@@ -23,7 +23,7 @@ use super::{
 };
 use crate::cli::ServiceAction as Action;
 use crate::keystore::windows_acl::{self, AccessSet, SecurityAccess};
-use crate::keystore_windows_ffi;
+use crate::keystore_windows_ffi::{self, AceKind, SecurityInfo};
 use crate::paths::WovenPaths;
 
 const DISPLAY_NAME: &str = "Gameweaver Woven";
@@ -56,6 +56,10 @@ const _: () = assert!(super::HOST_SHUTDOWN_DEADLINE.as_secs() < PRESHUTDOWN_TIME
 const READ_EXECUTE: &str = "0x1200a9";
 /// Modify without `WRITE_DAC` and `WRITE_OWNER`, for state, logs and the update spool.
 const MODIFY: &str = "0x1301bf";
+/// Rights that let an account add, replace or remove what is in a directory, or give itself
+/// that right: add files and folders, delete children, `DELETE`, `WRITE_DAC`, `WRITE_OWNER`,
+/// `GENERIC_WRITE` and `GENERIC_ALL`.
+const CHANGE_DIRECTORY: u32 = 0x500d_0046;
 
 /// The context `run` resolved, handed to the service main function on the SCM's thread.
 static PENDING: Mutex<Option<RunContext>> = Mutex::new(None);
@@ -197,7 +201,18 @@ pub fn manage(action: Action) -> anyhow::Result<()> {
         Action::Stop => stop(),
         Action::Status => status(),
         Action::Prepare => prepare(),
+        Action::PrepareUpdates => prepare_updates(),
     }
+}
+
+/// `service prepare-updates`: what an upgrade needs for updates from the web app. Hosts installed
+/// by a version without the spool have no other way to get it, because Woven may not create it.
+fn prepare_updates() -> anyhow::Result<()> {
+    let paths = WovenPaths::platform_default()?;
+    let root = data_root(&paths)?;
+    secure_update_spool(root)?;
+    println!("update spool: {}", update_spool(root).display());
+    Ok(())
 }
 
 /// `service prepare`: lays out the directories the game and `SteamCMD` accounts reach and
@@ -466,6 +481,77 @@ fn data_root(paths: &WovenPaths) -> anyhow::Result<&Path> {
         .context("the config file has no parent directory")
 }
 
+/// Accounts that may own what `service install` takes over, besides SYSTEM and Administrators.
+fn trusted_owners() -> AccessSet {
+    AccessSet::new([windows_acl::service_sid("TrustedInstaller")])
+}
+
+/// [`trusted_owners`] and the administrator who runs this: a file moved into place keeps its
+/// owner, and a policy can make the user the owner of what an elevated process creates.
+fn trusted_owners_and_me() -> anyhow::Result<AccessSet> {
+    let me = keystore_windows_ffi::current_user_sid().context("cannot read the current user")?;
+    Ok(AccessSet::new([
+        windows_acl::service_sid("TrustedInstaller"),
+        me,
+    ]))
+}
+
+/// SYSTEM and Administrators full control, `woven` rights for the service.
+fn dir_sddl(woven: &str) -> String {
+    let service = windows_acl::woven_service_sid();
+    format!("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;{woven};;;{service})")
+}
+
+/// Creates `%ProgramData%\Gameweaver` or checks its owner, and locks it unless it is locked. The
+/// server keeps its configuration and key there, and any user may create files in a folder that
+/// inherits from `%ProgramData%`.
+///
+/// Users keep the right to list it: programs look up every folder on the path of their files, and
+/// game servers run below it. An access list that is locked already stays, because the one the
+/// server sets names the server's account.
+fn secure_shared_parent(parent: &Path) -> anyhow::Result<()> {
+    let trusted = trusted_owners_and_me()?;
+    ensure_trusted_dir(parent, &trusted, None)?;
+    let handle = windows_acl::open_dir(parent, SecurityAccess::DaclAndOwner)
+        .with_context(|| format!("cannot open {}", parent.display()))?;
+    require_trusted_owner(&handle, parent, &trusted)?;
+    let info = keystore_windows_ffi::query(&handle)
+        .with_context(|| format!("cannot read the permissions of {}", parent.display()))?;
+    if is_locked(&info, &trusted) {
+        return Ok(());
+    }
+    keystore_windows_ffi::apply(
+        &handle,
+        &format!("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;{READ_EXECUTE};;;BU)"),
+    )
+    .with_context(|| format!("cannot set permissions on {}", parent.display()))
+}
+
+/// Whether only `trusted` accounts can change what is in the directory, now and after a change
+/// of the directory above it.
+fn is_locked(info: &SecurityInfo, trusted: &AccessSet) -> bool {
+    info.dacl_present
+        && info.protected
+        && info.aces.iter().all(|ace| match (ace.kind, &ace.sid) {
+            (AceKind::Deny, _) => true,
+            (AceKind::Allow, Some(sid)) => {
+                trusted.contains(sid) || ace.mask & CHANGE_DIRECTORY == 0
+            }
+            _ => false,
+        })
+}
+
+/// Creates the update spool of an installed Woven and locks it down. The other directories were
+/// secured when the service was registered and keep what an administrator changed since.
+fn secure_update_spool(root: &Path) -> anyhow::Result<()> {
+    let trusted = trusted_owners();
+    secure_shared_parent(root.parent().context("the data directory has no parent")?)?;
+    let handle = windows_acl::open_dir(root, SecurityAccess::Read)
+        .with_context(|| format!("cannot open {}", root.display()))?;
+    require_trusted_owner(&handle, root, &trusted)?;
+    ensure_trusted_dir(&update_spool(root), &trusted, Some(&dir_sddl(MODIFY)))
+}
+
 /// Create and lock down `%ProgramData%\Gameweaver\Woven`:
 ///
 /// - the root: SYSTEM and Administrators full control, Woven read and execute, so the config
@@ -478,13 +564,8 @@ fn data_root(paths: &WovenPaths) -> anyhow::Result<&Path> {
 /// someone else could still be changed by them.
 fn secure_data_dirs(paths: &WovenPaths) -> anyhow::Result<()> {
     let root = data_root(paths)?;
-    let parent = root.parent().context("the data directory has no parent")?;
-    let trusted = AccessSet::new([windows_acl::service_sid("TrustedInstaller")]);
-    let service = windows_acl::woven_service_sid();
-    let dir_sddl = |woven: &str| {
-        format!("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;{woven};;;{service})")
-    };
-    ensure_trusted_dir(parent, &trusted, None)?;
+    let trusted = trusted_owners();
+    secure_shared_parent(root.parent().context("the data directory has no parent")?)?;
     ensure_trusted_dir(root, &trusted, Some(&dir_sddl(READ_EXECUTE)))?;
     ensure_trusted_dir(&paths.state_dir, &trusted, Some(&dir_sddl(MODIFY)))?;
     if let Some(logs) = &paths.log_dir {
@@ -495,7 +576,8 @@ fn secure_data_dirs(paths: &WovenPaths) -> anyhow::Result<()> {
         let config = &paths.config_file;
         let handle = windows_acl::open_object(config, SecurityAccess::DaclAndOwner)
             .with_context(|| format!("cannot open {}", config.display()))?;
-        require_trusted_owner(&handle, config, &trusted)?;
+        require_trusted_owner(&handle, config, &trusted_owners_and_me()?)?;
+        let service = windows_acl::woven_service_sid();
         keystore_windows_ffi::apply(
             &handle,
             &format!("O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;{READ_EXECUTE};;;{service})"),
@@ -540,9 +622,10 @@ fn require_trusted_owner(
     match info.owner.as_deref() {
         Some(owner) if trusted.contains(owner) => Ok(()),
         owner => bail!(
-            "{} already exists and is owned by {}, not by SYSTEM or Administrators; remove it or take ownership as an administrator, then retry",
+            "{} already exists and is owned by {}, not by SYSTEM or Administrators, so another user of this computer may have put it there. If you know it, check what is in it and run: icacls \"{}\" /setowner *S-1-5-32-544  Otherwise move it away. Then retry",
             path.display(),
-            owner.unwrap_or("nobody")
+            owner.unwrap_or("nobody"),
+            path.display()
         ),
     }
 }
@@ -646,6 +729,123 @@ mod tests {
         assert!(reader.get_failure_actions_on_non_crash_failures().unwrap());
 
         service.delete().unwrap();
+    }
+
+    fn access(protected: bool, aces: &[(AceKind, u32, &str)]) -> SecurityInfo {
+        use crate::keystore_windows_ffi::AceEntry;
+
+        SecurityInfo {
+            owner: Some(windows_acl::ADMINISTRATORS_SID.to_owned()),
+            dacl_present: true,
+            protected,
+            aces: aces
+                .iter()
+                .map(|(kind, mask, sid)| AceEntry {
+                    kind: *kind,
+                    flags: 0,
+                    mask: *mask,
+                    sid: Some((*sid).to_owned()),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_shared_parent_others_can_write_to_is_not_locked() {
+        const USERS: &str = "S-1-5-32-545";
+        const ADD_FILE: u32 = 0x2;
+        const READ: u32 = 0x0012_00a9;
+        const FULL: u32 = 0x001f_01ff;
+        let trusted = trusted_owners();
+        let admins = (AceKind::Allow, FULL, windows_acl::ADMINISTRATORS_SID);
+        let server = windows_acl::service_sid("GameweaverServer");
+
+        assert!(is_locked(
+            &access(true, &[admins, (AceKind::Allow, READ, &server)]),
+            &trusted
+        ));
+        assert!(is_locked(
+            &access(true, &[admins, (AceKind::Allow, READ, USERS)]),
+            &trusted
+        ));
+        assert!(!is_locked(&access(false, &[admins]), &trusted));
+        for mask in [ADD_FILE, FULL, 0x0001_0000, 0x0004_0000, 0x1000_0000] {
+            assert!(
+                !is_locked(
+                    &access(true, &[admins, (AceKind::Allow, mask, USERS)]),
+                    &trusted
+                ),
+                "{mask:#x}"
+            );
+        }
+        let none = SecurityInfo {
+            dacl_present: false,
+            ..access(true, &[])
+        };
+        assert!(!is_locked(&none, &trusted));
+    }
+
+    #[test]
+    fn a_new_folder_below_program_data_is_not_locked() {
+        let program_data = std::env::var_os("ProgramData").unwrap();
+        let dir = windows_acl::open_dir(Path::new(&program_data), SecurityAccess::Read).unwrap();
+        let info = keystore_windows_ffi::query(&dir).unwrap();
+        assert!(!is_locked(&info, &trusted_owners()));
+    }
+
+    #[test]
+    fn an_upgrade_creates_the_spool_and_locks_the_shared_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("Gameweaver");
+        let root = parent.join("Woven");
+        std::fs::create_dir_all(&root).unwrap();
+        // Only an elevated account can make Administrators the owner.
+        let owned = windows_acl::open_dir(&root, SecurityAccess::DaclAndOwner)
+            .and_then(|handle| keystore_windows_ffi::apply(&handle, &dir_sddl(READ_EXECUTE)));
+        if let Err(error) = owned {
+            assert!(
+                std::env::var_os(REQUIRE_VAR).is_none(),
+                "{REQUIRE_VAR} is set but this account cannot give folders away: {error}"
+            );
+            eprintln!("this account is not elevated; skipping");
+            return;
+        }
+        // Twice, because every upgrade runs it.
+        for _ in 0..2 {
+            secure_update_spool(&root).unwrap();
+        }
+        let of = |path: &Path| {
+            let handle = windows_acl::open_dir(path, SecurityAccess::Read).unwrap();
+            keystore_windows_ffi::query(&handle).unwrap()
+        };
+        assert!(is_locked(&of(&parent), &trusted_owners()));
+        let spool = of(&update_spool(&root));
+        assert!(spool.protected);
+        assert_eq!(
+            spool.owner.as_deref(),
+            Some(windows_acl::ADMINISTRATORS_SID)
+        );
+        let service = windows_acl::woven_service_sid();
+        assert!(spool.aces.iter().any(|ace| {
+            ace.sid.as_deref() == Some(service.as_str()) && format!("{:#x}", ace.mask) == MODIFY
+        }));
+    }
+
+    #[test]
+    fn an_object_of_another_owner_is_refused_with_a_way_out() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("woven.toml");
+        std::fs::write(&file, "").unwrap();
+        let handle = windows_acl::open_object(&file, SecurityAccess::Read).unwrap();
+        require_trusted_owner(&handle, &file, &trusted_owners_and_me().unwrap()).unwrap();
+
+        // Windows itself, owned by TrustedInstaller, stands in for a stranger.
+        let strange = Path::new(r"C:\Windows\System32\cmd.exe");
+        let handle = windows_acl::open_object(strange, SecurityAccess::Read).unwrap();
+        let error = require_trusted_owner(&handle, strange, &AccessSet::new([])).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains(r"C:\Windows\System32\cmd.exe"), "{error}");
+        assert!(error.contains("/setowner *S-1-5-32-544"), "{error}");
     }
 
     #[test]

@@ -5,8 +5,9 @@ Tests the Windows install script helpers and the zip packaging script without el
 .DESCRIPTION
 Dot-sources packaging/windows/install.ps1 and checks its pure helpers (service SID, quoting, zip
 confinement, certificate public-key hash, stamp placeholders, download addresses, what reaches
-the standard input of a program, the update helper of a repeated install), then runs
-scripts/ci/package-zip.ps1 against a fake release layout and checks the stamped script. When
+the standard input of a program, the update helper of a repeated install, the owner checks and the
+order of a first server install), the install folder checks of gw-setup.ps1 and the registry cleanup
+of uninstall.ps1 (on a key below HKCU), then runs scripts/ci/package-zip.ps1 against a fake release layout and checks the stamped script. When
 openssl is on PATH it also starts a local TLS 1.3 server and checks that the pinned client
 accepts the pinned certificate authority, refuses another pin and refuses a wrong host name, and
 checks the redirect rules of release downloads and that the pinned client follows none. The
@@ -263,6 +264,171 @@ Write-Host "CODE PAGE $([Console]::InputEncoding.CodePage)"
 	[Check]::That(((Get-Content -LiteralPath $installed) -ceq "first build"), "the update helper is installed below its version")
 	Set-Content -LiteralPath (Join-Path $stage "gw-update-helper.exe") -Value "second build"
 	[Check]::That(($deployer.InstallHelper($stage, "1.2.3") -eq $installed -and (Get-Content -LiteralPath $installed) -ceq "second build"), "another build of the same helper version is replaced")
+
+	# The folder checks of the setup, on the real script in a process of its own.
+	$folders = Join-Path $work "folders"
+	$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+	$used = Join-Path $folders "used"
+	New-Item -ItemType Directory -Path $used, (Join-Path $folders "empty") | Out-Null
+	Set-Content -LiteralPath (Join-Path $used "holiday.jpg") -Value "mine"
+	$null = & cmd.exe /c mklink /J (Join-Path $folders "junction") (Join-Path $folders "empty")
+	$folderRun = {
+		param([string]$action, [string]$path, [string]$state, [string[]]$extra = @())
+		$script:said = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $setupScript -Action $action -Path $path -State $state @extra 2>&1 | Out-String
+		return $LASTEXITCODE
+	}
+	foreach ($case in @(
+			@("missing\deeper", "New", 0, "a new folder is accepted"),
+			@("empty", "New", 0, "an empty folder is accepted"),
+			@("used", "New", 6, "a folder with other files is refused"),
+			@("used\holiday.jpg", "New", 6, "a file is refused"),
+			@("junction", "New", 6, "a link is refused"),
+			@("junction\below", "New", 6, "a folder below a link is refused"),
+			@("used\..\empty", "New", 6, "a path with .. is refused"),
+			@("used", "Unfinished", 0, "the folder of an unfinished install may hold files"),
+			@("junction", "Unfinished", 6, "a link is refused for an unfinished install"),
+			@("used", "Installed", 0, "the folder of an install may hold files"))) {
+		$code = & $folderRun "CheckInstallDir" (Join-Path $folders $case[0]) $case[1]
+		[Check]::That(($code -eq $case[2]), "$($case[3]) (exit ${code}: $($script:said.Trim()))")
+	}
+	foreach ($path in @("C:\", "C:relative", "relative", "\\localhost\share\gw", "\\?\C:\gw", "C:/gw")) {
+		$code = & $folderRun "CheckInstallDir" $path "New"
+		[Check]::That(($code -eq 6), "the install folder $path is refused (exit $code)")
+	}
+	$sddl = "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;$me)"
+	$code = & $folderRun "SecureInstallDir" (Join-Path $folders "made\here") "New" @("-Sddl", $sddl)
+	$rules = (Get-Acl -LiteralPath (Join-Path $folders "made\here")).Sddl
+	[Check]::That(($code -eq 0 -and $rules -match "D:PAI?\(" -and $rules -notmatch ";;;(BU|AU|WD)\)"), "a new install folder inherits nothing ($code $rules $script:said)")
+	$code = & $folderRun "SecureInstallDir" $used "New" @("-Sddl", $sddl)
+	$rules = (Get-Acl -LiteralPath $used).Sddl
+	[Check]::That(($code -eq 6 -and $rules -notmatch "D:PAI?\(" -and (Test-Path -LiteralPath (Join-Path $used "holiday.jpg"))), "a refused folder keeps its files and permissions ($code $rules)")
+
+	# What a stranger owns is refused; the user of this test stands in for the stranger.
+	$strangers = Join-Path $work "strangers.ps1"
+	Set-Content -LiteralPath $strangers -Value @'
+param([string]$Setup, [string]$Folder)
+$ast = [Management.Automation.Language.Parser]::ParseFile($Setup, [ref]$null, [ref]$null)
+$classes = $ast.FindAll({ param($node) $node -is [Management.Automation.Language.TypeDefinitionAst] -and $node.Name -in @("Refusal", "Folder") }, $true)
+& ([scriptblock]::Create("param([string]`$at)`n" + ($classes.Extent.Text -join "`n") + @"
+
+foreach (`$state in @("New", "Unfinished", "Installed")) {
+	try { [Folder]::Check(`$at, `$state, @("S-1-5-32-546")); Write-Host "ACCEPTED" } catch { Write-Host "REFUSED `$(`$_.Exception.GetType().Name) `$(`$_.Exception.Message)" }
+}
+"@)) $Folder
+'@
+	$answer = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $strangers -Setup $setupScript -Folder (Join-Path $folders "empty") 2>&1 | Out-String
+	[Check]::That(([regex]::Matches($answer, "REFUSED Refusal .*is owned by S-1-").Count -eq 3 -and $answer -notmatch "ACCEPTED"), "an install folder another user made is refused ($($answer.Trim()))")
+	[Check]::Throws({ [Platform]::AssertTrusted((Join-Path $used "holiday.jpg"), @("S-1-5-32-546")) }, "is owned by S-1-.*setowner \*S-1-5-32-544", "install.ps1 refuses a file of another user and says how to go on")
+	[Check]::Throws({ [Platform]::AssertTrusted((Join-Path $folders "junction"), [Platform]::TrustedOwners("server")) }, "is a link", "install.ps1 refuses a link")
+	[Platform]::AssertTrusted((Join-Path $folders "missing"), @())
+	[Platform]::AssertTrusted((Join-Path $used "holiday.jpg"), [Platform]::TrustedOwners("server"))
+	[Check]::That($true, "install.ps1 accepts a missing file and one of the administrator who runs it")
+
+	# A first server install asks its question before the folder and the configuration exist. An
+	# upgrade of Woven prepares the folder for updates. Programs are a stand-in that names its
+	# arguments; the folder permissions also let this account in, which is not elevated.
+	$stepSource = Join-Path $work "step.cs"
+	$step = Join-Path $work "step.exe"
+	Set-Content -LiteralPath $stepSource -Value @'
+using System;
+class Step {
+	static int Main(string[] args) {
+		string line = string.Join(" ", args);
+		Console.WriteLine("RAN " + line + " CONFIG " + System.IO.File.Exists(Environment.GetEnvironmentVariable("ProgramData") + "\\Gameweaver\\server.toml"));
+		return line == Environment.GetEnvironmentVariable("GW_TEST_FAIL_STEP") ? 1 : 0;
+	}
+}
+'@
+	$null = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$step" $stepSource
+	$loose = Join-Path $work "loose-install.ps1"
+	$text = [IO.File]::ReadAllText($install)
+	$rootRule = '(A;;0x1200a9;;;$sid)"'
+	# Set-Acl sets every section, which needs a right of administrators.
+	$allSections = '$acl.SetSecurityDescriptorSddlForm($sddl)'
+	$setAcl = 'Set-Acl -LiteralPath $path -AclObject $acl'
+	if (-not $text.Contains("O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)$rootRule") -or -not $text.Contains($allSections) -or -not $text.Contains($setAcl)) {
+		throw "install.ps1 no longer holds the permissions the test replaces"
+	}
+	$text = $text.Replace($allSections, '$acl.SetSecurityDescriptorSddlForm($sddl, [Security.AccessControl.AccessControlSections]::Access)')
+	$text = $text.Replace($setAcl, 'if ($global:PSVersionTable.PSEdition -eq "Core") { ([type]"System.IO.FileSystemAclExtensions").GetMethod("SetAccessControl", [type[]]@([IO.DirectoryInfo], [Security.AccessControl.DirectorySecurity])).Invoke($null, @($item.PSObject.BaseObject, $acl.PSObject.BaseObject)) } else { $item.SetAccessControl($acl) }')
+	[IO.File]::WriteAllText($loose, $text.Replace("O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)$rootRule", "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;$me)`""))
+	$order = Join-Path $work "order.ps1"
+	Set-Content -LiteralPath $order -Value @'
+param([string]$Install, [string]$Step, [string]$Data)
+$env:ProgramData = $Data
+$root = Join-Path $Data "Gameweaver"
+. $Install -Component server
+function New-Deployer([bool]$installed) {
+	$deployer = [pscustomobject]@{ Exe = $Step; ServiceName = "GwTest"; Installed = $installed }
+	foreach ($name in @("EnsureInstallDir", "WriteInstallKind", "StopService", "CopyRelease", "ReplaceBundle", "RegisterHelper")) {
+		$deployer | Add-Member -MemberType ScriptMethod -Name $name -Value { }
+	}
+	$deployer | Add-Member -MemberType ScriptMethod -Name Exists -Value { $this.Installed }
+	$deployer | Add-Member -MemberType ScriptMethod -Name InstallHelper -Value { "helper.exe" }
+	return $deployer
+}
+function Confirm-Action { Write-Host "ASKED FOLDER $(Test-Path -LiteralPath $root)"; return $false }
+Install-Server -Deployer (New-Deployer $false) -Stage "." -Version "1.2.3"
+Write-Host "RULES $((Get-Acl -LiteralPath $root).Sddl)"
+Set-Content -LiteralPath (Join-Path $root "server.toml") -Value "# kept"
+Install-Server -Deployer (New-Deployer $false) -Stage "." -Version "1.2.3"
+Write-Host "KEPT $(Get-Content -LiteralPath (Join-Path $root "server.toml"))"
+Write-Host "WOVEN"
+Install-Woven -Deployer (New-Deployer $true) -Stage "." -Version "1.2.3"
+$env:GW_TEST_FAIL_STEP = "service prepare-updates"
+Install-Woven -Deployer (New-Deployer $true) -Stage "." -Version "1.2.3"
+Write-Host "END"
+'@
+	$shells = @("powershell.exe")
+	if (Get-Command pwsh.exe -ErrorAction SilentlyContinue) {
+		$shells += "pwsh.exe"
+	}
+	foreach ($name in $shells) {
+		$data = Join-Path $work "data-$name"
+		New-Item -ItemType Directory -Path $data | Out-Null
+		$answer = (& $name -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $order -Install $loose -Step $step -Data $data 2>&1 | Out-String) -replace "\s+", " "
+		[Check]::That(($answer -match "ASKED FOLDER False.*RAN service install --helper helper.exe CONFIG True.*RULES \S*D:PAI?\("), "${name}: the server folder and its configuration are made after the question and locked ($answer)")
+		[Check]::That(($answer -match "KEPT # kept"), "${name}: an existing configuration is kept")
+		[Check]::That(($answer -match "WOVEN.*RAN service prepare-updates.*RAN service start.*RAN service prepare-updates.*WARNING: the folder for updates.*RAN service start.*END"), "${name}: an upgrade of Woven prepares the update folder and goes on when that fails")
+	}
+
+	# A key the setup program left behind must not keep a zip install from naming its kind.
+	$kindDir = Join-Path $work "kind"
+	New-Item -ItemType Directory -Path $kindDir | Out-Null
+	[Check]::That((-not [Deployer]::IsSetupInstall("") -and -not [Deployer]::IsSetupInstall($kindDir)), "an install without its kind is not one of the setup")
+	Set-Content -LiteralPath (Join-Path $kindDir "install-kind") -Value "nsis"
+	[Check]::That([Deployer]::IsSetupInstall($kindDir), "an install with its kind is one of the setup")
+
+	$registryProbe = Join-Path $work "registry-probe.ps1"
+	Set-Content -LiteralPath $registryProbe -Value @'
+param([string]$Uninstall, [string]$Name)
+$ast = [Management.Automation.Language.Parser]::ParseFile($Uninstall, [ref]$null, [ref]$null)
+$classes = $ast.FindAll({ param($node) $node -is [Management.Automation.Language.TypeDefinitionAst] }, $true)
+& ([scriptblock]::Create("param([string]`$name)`n" + ($classes.Extent.Text -join "`n") + @"
+
+`$layout = [Layout]::new("woven")
+`$cleaner = [Cleaner]::new(`$layout)
+`$apps = "Microsoft\Windows\CurrentVersion\Uninstall"
+foreach (`$case in @(@("InstallDir", `$layout.InstallDir), @("Unfinished", `$layout.InstallDir), @("InstallDir", "D:\Games\Woven"), @("", ""))) {
+	`$software = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey(`$name)
+	try {
+		if (`$case[0]) {
+			`$software.CreateSubKey("Gameweaver\Woven").SetValue(`$case[0], `$case[1])
+			`$software.CreateSubKey("`$apps\GameweaverWoven").SetValue("DisplayName", "x")
+		}
+		`$software.CreateSubKey("`$apps\GameweaverServer").SetValue("DisplayName", "x")
+		`$other = `$cleaner.RemoveSetupKeys(`$software)
+		`$left = @("Gameweaver", "`$apps\GameweaverWoven", "`$apps\GameweaverServer" | Where-Object { `$null -ne `$software.OpenSubKey(`$_) }).Count
+		Write-Host "CASE '`$other' `$left"
+	} finally {
+		`$software.Dispose()
+		[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree(`$name, `$false)
+	}
+}
+"@)) $Name
+'@
+	$answer = (& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $registryProbe -Uninstall (Join-Path $root "packaging\windows\uninstall.ps1") -Name "Software\GameweaverTest-$([Guid]::NewGuid().ToString("N"))" 2>&1 | Out-String) -replace "\s+", " "
+	[Check]::That(($answer.Trim() -ceq "CASE '' 1 CASE '' 1 CASE 'D:\Games\Woven' 3 CASE '' 1"), "uninstall.ps1 removes the keys of its own folder only ($($answer.Trim()))")
 
 	[Check]::That(((Get-FailureHint -Upgrade $false) -match "run the same command again"), "a failed install says that it can be run again")
 	[Check]::That(((Get-FailureHint -Upgrade $true) -match "service GameweaverServer may be stopped"), "a failed upgrade says that the service may be stopped")

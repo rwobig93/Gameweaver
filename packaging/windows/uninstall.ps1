@@ -5,9 +5,10 @@ Removes the Gameweaver server or Woven service and its program files.
 .DESCRIPTION
 Run from an elevated Windows PowerShell 5.1 or PowerShell 7 prompt. Stops and deletes the
 Windows service and the update helper service of the component, removes
-%ProgramFiles%\Gameweaver\<Component> and, for the server, the firewall rule the installer
-added. Configuration, data, the key file and (for Woven) the host identity, the game servers'
-files and the accounts are kept unless -Purge is given.
+%ProgramFiles%\Gameweaver\<Component>, the registry keys the setup program made for that folder
+and, for the server, the firewall rule the installer added. Configuration, data, the key file and
+(for Woven) the host identity, the game servers' files and the accounts are kept unless -Purge is
+given.
 
 Woven keeps game servers running when its service stops. Before it removes anything, this
 script lists the game server processes it finds and stops them, after asking (or with -Force).
@@ -161,6 +162,38 @@ class Cleaner {
 			Remove-Item -LiteralPath $path -Recurse -Force
 		}
 	}
+
+	# Removes what the setup program wrote below the Software key: its own key and the entry in
+	# Apps and features. Returns "", or the folder the keys describe when that is another one; its
+	# uninstaller needs them.
+	[string] RemoveSetupKeys([Microsoft.Win32.RegistryKey]$software) {
+		$key = $software.OpenSubKey("Gameweaver\$($this.Layout.Title)")
+		if ($null -ne $key) {
+			$folder = ""
+			try {
+				$folder = [string]$key.GetValue("InstallDir")
+				if (-not $folder) {
+					$folder = [string]$key.GetValue("Unfinished")
+				}
+			} finally {
+				$key.Dispose()
+			}
+			if ($folder -and $folder.TrimEnd("\") -ne $this.Layout.InstallDir) {
+				return $folder
+			}
+			$software.DeleteSubKeyTree("Gameweaver\$($this.Layout.Title)", $false)
+		}
+		$software.DeleteSubKeyTree("Microsoft\Windows\CurrentVersion\Uninstall\$($this.Layout.ServiceName)", $false)
+		$parent = $software.OpenSubKey("Gameweaver")
+		if ($null -ne $parent) {
+			$empty = $parent.SubKeyCount -eq 0 -and $parent.ValueCount -eq 0
+			$parent.Dispose()
+			if ($empty) {
+				$software.DeleteSubKey("Gameweaver", $false)
+			}
+		}
+		return ""
+	}
 }
 
 #endregion Classes
@@ -223,6 +256,17 @@ try {
 	$cleaner.RemoveTree($layout.InstallDir)
 	if ((Test-Path -LiteralPath $layout.ProgramFilesRoot) -and -not (Get-ChildItem -LiteralPath $layout.ProgramFilesRoot -Force)) {
 		Remove-Item -LiteralPath $layout.ProgramFilesRoot
+	}
+	$machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+	$software = $machine.OpenSubKey("Software", $true)
+	try {
+		$other = $cleaner.RemoveSetupKeys($software)
+	} finally {
+		$software.Dispose()
+		$machine.Dispose()
+	}
+	if ($other) {
+		[Logger]::Warn("the setup program installed this component in $other; that folder was kept. Remove it with its uninstall.exe, or run the setup again if it did not finish")
 	}
 
 	if ($Purge) {

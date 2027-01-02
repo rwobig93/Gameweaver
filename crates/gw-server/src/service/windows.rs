@@ -27,8 +27,8 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
 use super::HostHooks;
 use crate::cli::ServiceAction as Action;
-use crate::config::{ServerConfig, config_dir};
-use crate::crypto::kek;
+use crate::config::{ServerConfig, config_dir, default_config_path};
+use crate::crypto::kek::{self, KekOrigin};
 use crate::crypto::{KekLocation, KekLocator};
 
 /// Service name; also the virtual account `NT SERVICE\GameweaverServer`.
@@ -211,9 +211,14 @@ fn install(helper: Option<&Path>) -> anyhow::Result<()> {
     {
         bail!("the {SERVICE_NAME} service already exists; run `gw-server service uninstall` first");
     }
+    // Nothing in the configuration directory is read before other users are locked out of it and
+    // the owner of the file is known: they can create files below %ProgramData%.
+    let guard = Guard::new()?;
+    let config_path = default_config_path();
+    guard.secure_config(&config_path)?;
     let config_file = crate::cli::resolve_config_path(None);
     let config = ServerConfig::load(config_file.as_deref())?;
-    let layout = ServerLayout::resolve(&config, config_file.as_deref())?;
+    let layout = ServerLayout::resolve(&config, config_path, guard)?;
     layout.secure()?;
     let key_file = prepare_key(&config, &layout)?;
     let kind_location = install_kind_location(&install_dir);
@@ -444,43 +449,29 @@ fn status() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The directories the service uses and the access each one gets.
-struct ServerLayout {
-    /// `%ProgramData%\Gameweaver`, holding the configuration and the key file.
-    root: PathBuf,
-    config_file: PathBuf,
-    data_dir: PathBuf,
-    log_dir: Option<PathBuf>,
-    /// `%ProgramData%\Gameweaver\Server`, parent of the update spool.
-    server_dir: PathBuf,
-    spool: PathBuf,
+/// Checks who owns what `service install` takes over and sets its permissions.
+struct Guard {
     sid: String,
-    trusted: Vec<FileOwner>,
+    /// Accounts that may own a directory that exists already.
+    dir_owners: Vec<FileOwner>,
+    /// Accounts that may own a file that exists already. The service can only own a file in a
+    /// place an administrator gave it. The user who runs the install is an administrator: a file
+    /// moved into place keeps its owner, while one written or copied by an elevated process
+    /// belongs to Administrators.
+    file_owners: Vec<FileOwner>,
 }
 
-impl ServerLayout {
-    fn resolve(config: &ServerConfig, config_file: Option<&Path>) -> anyhow::Result<Self> {
-        let config_file =
-            config_file.map_or_else(crate::config::default_config_path, Path::to_path_buf);
-        let root = config_dir(Some(&config_file));
-        let layout = gw_update_helper::layout::Layout::platform_default(HelperComponent::Server);
-        let server_dir = program_data()
-            .join("Gameweaver")
-            .join(HelperComponent::Server.windows_dir());
-        for path in [&root, &config.paths.data_dir] {
-            if !path.is_absolute() {
-                bail!("{} is not an absolute path", path.display());
-            }
-        }
+impl Guard {
+    fn new() -> anyhow::Result<Self> {
+        let sid = service_sid(SERVICE_NAME);
+        let dir_owners = crate::updates::trusted_owners();
+        let mut file_owners = dir_owners.clone();
+        file_owners.push(FileOwner::from_sid(&sid).context("the service SID is malformed")?);
+        file_owners.push(current_user()?);
         Ok(Self {
-            root,
-            config_file,
-            data_dir: config.paths.data_dir.clone(),
-            log_dir: config.log.dir.clone(),
-            server_dir,
-            spool: layout.spool_dir,
-            sid: service_sid(SERVICE_NAME),
-            trusted: crate::updates::trusted_owners(),
+            sid,
+            dir_owners,
+            file_owners,
         })
     }
 
@@ -492,30 +483,25 @@ impl ServerLayout {
         )
     }
 
-    /// Creates and locks down every directory:
-    ///
-    /// - the configuration directory: administrators only; the service reads the files in it
-    /// - data and log directories: the service may modify, not change permissions
-    /// - `Server` (read only for the service) and its `updates` spool (the service writes the
-    ///   files the helper reads; the helper never writes there)
-    ///
-    /// A directory that exists already must be owned by SYSTEM, Administrators or
-    /// `TrustedInstaller`: any user can create folders under `%ProgramData%`, so one owned by
-    /// somebody else could still be changed by them.
-    fn secure(&self) -> anyhow::Result<()> {
-        self.ensure_dir(&self.root, &self.dir_sddl(READ_EXECUTE, false))?;
-        self.ensure_dir(&self.data_dir, &self.dir_sddl(MODIFY, true))?;
-        if let Some(logs) = &self.log_dir {
-            self.ensure_dir(logs, &self.dir_sddl(MODIFY, true))?;
+    /// Locks the configuration directory (administrators only; the service reads the files in
+    /// it), then checks and locks the configuration file when there is one.
+    fn secure_config(&self, config_file: &Path) -> anyhow::Result<()> {
+        let root = config_dir(Some(config_file));
+        if !root.is_absolute() {
+            bail!("{} is not an absolute path", root.display());
         }
-        self.ensure_dir(&self.server_dir, &self.dir_sddl(READ_EXECUTE, false))?;
-        self.ensure_dir(&self.spool, &self.dir_sddl(MODIFY, true))?;
-        if self.config_file.is_file() {
-            self.secure_file(&self.config_file, &file_sddl_for(&self.sid, READ_EXECUTE))?;
+        self.ensure_dir(&root, &self.dir_sddl(READ_EXECUTE, false))?;
+        if config_file.symlink_metadata().is_ok() {
+            self.secure_file(config_file, &file_sddl_for(&self.sid, READ_EXECUTE))?;
         }
         Ok(())
     }
 
+    /// Creates the directory or takes it over, and sets its permissions.
+    ///
+    /// A directory that exists already must be owned by SYSTEM, Administrators or
+    /// `TrustedInstaller`: any user can create folders under `%ProgramData%`, so one owned by
+    /// somebody else could still be changed by them.
     fn ensure_dir(&self, path: &Path, sddl: &str) -> anyhow::Result<()> {
         let created = !path.exists();
         if created {
@@ -524,29 +510,114 @@ impl ServerLayout {
         }
         let handle = open_for_acl(path, true)?;
         if !created {
-            self.require_trusted_owner(&handle, path)?;
+            require_owner(&handle, path, &self.dir_owners)?;
         }
         gw_common::acl::apply_sddl(&handle, sddl)
             .with_context(|| format!("cannot set permissions on {}", path.display()))
+    }
+
+    /// Opens a file this install is about to trust. It must be no link, have no second name and
+    /// belong to one of `file_owners`.
+    fn check_file(&self, path: &Path) -> anyhow::Result<File> {
+        let handle = open_for_acl(path, false)?;
+        let info = fs_meta::handle_info(&handle)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        if info.links != 1 {
+            bail!(
+                "{} is a hard link, so it can be changed under another name; replace it with a copy and retry",
+                path.display()
+            );
+        }
+        require_owner(&handle, path, &self.file_owners)?;
+        Ok(handle)
     }
 
     fn secure_file(&self, path: &Path, sddl: &str) -> anyhow::Result<()> {
-        let handle = open_for_acl(path, false)?;
-        self.require_trusted_owner(&handle, path)?;
+        let handle = self.check_file(path)?;
         gw_common::acl::apply_sddl(&handle, sddl)
             .with_context(|| format!("cannot set permissions on {}", path.display()))
     }
+}
 
-    fn require_trusted_owner(&self, handle: &File, path: &Path) -> anyhow::Result<()> {
-        let owner = fs_meta::owner(handle)
-            .with_context(|| format!("cannot read the owner of {}", path.display()))?;
-        if self.trusted.contains(&owner) {
-            return Ok(());
+fn require_owner(handle: &File, path: &Path, owners: &[FileOwner]) -> anyhow::Result<()> {
+    let owner = fs_meta::owner(handle)
+        .with_context(|| format!("cannot read the owner of {}", path.display()))?;
+    if owners.contains(&owner) {
+        return Ok(());
+    }
+    bail!(
+        "{} already exists and is owned by {owner}, not by SYSTEM or Administrators, so another user of this computer may have put it there. If you know it, check what is in it and run: icacls \"{}\" /setowner *S-1-5-32-544  Otherwise move it away. Then retry",
+        path.display(),
+        path.display()
+    )
+}
+
+/// The user this process runs as, from `whoami.exe`, whose CSV output is the same in every
+/// language.
+fn current_user() -> anyhow::Result<FileOwner> {
+    let system = std::env::var_os("SystemRoot").context("%SystemRoot% is not set")?;
+    let output = Command::new(Path::new(&system).join(r"System32\whoami.exe"))
+        .args(["/user", "/fo", "csv", "/nh"])
+        .output()
+        .context("cannot run whoami.exe")?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.trim()
+        .rsplit(',')
+        .next()
+        .and_then(|sid| FileOwner::from_sid(sid.trim_matches('"')).ok())
+        .context("whoami.exe did not print the SID of the current user")
+}
+
+/// The directories the service uses and the access each one gets.
+struct ServerLayout {
+    /// `%ProgramData%\Gameweaver`, holding the configuration and the key file.
+    root: PathBuf,
+    config_file: PathBuf,
+    data_dir: PathBuf,
+    log_dir: Option<PathBuf>,
+    /// `%ProgramData%\Gameweaver\Server`, parent of the update spool.
+    server_dir: PathBuf,
+    spool: PathBuf,
+    guard: Guard,
+}
+
+impl ServerLayout {
+    fn resolve(config: &ServerConfig, config_file: PathBuf, guard: Guard) -> anyhow::Result<Self> {
+        let root = config_dir(Some(&config_file));
+        let layout = gw_update_helper::layout::Layout::platform_default(HelperComponent::Server);
+        let server_dir = program_data()
+            .join("Gameweaver")
+            .join(HelperComponent::Server.windows_dir());
+        if !config.paths.data_dir.is_absolute() {
+            bail!(
+                "{} is not an absolute path",
+                config.paths.data_dir.display()
+            );
         }
-        bail!(
-            "{} already exists and is not owned by SYSTEM or Administrators; remove it or take ownership as an administrator, then retry",
-            path.display()
-        )
+        Ok(Self {
+            root,
+            config_file,
+            data_dir: config.paths.data_dir.clone(),
+            log_dir: config.log.dir.clone(),
+            server_dir,
+            spool: layout.spool_dir,
+            guard,
+        })
+    }
+
+    /// Creates and locks down the directories besides the configuration directory:
+    ///
+    /// - data and log directories: the service may modify, not change permissions
+    /// - `Server` (read only for the service) and its `updates` spool (the service writes the
+    ///   files the helper reads; the helper never writes there)
+    fn secure(&self) -> anyhow::Result<()> {
+        let guard = &self.guard;
+        guard.ensure_dir(&self.data_dir, &guard.dir_sddl(MODIFY, true))?;
+        if let Some(logs) = &self.log_dir {
+            guard.ensure_dir(logs, &guard.dir_sddl(MODIFY, true))?;
+        }
+        guard.ensure_dir(&self.server_dir, &guard.dir_sddl(READ_EXECUTE, false))?;
+        guard.ensure_dir(&self.spool, &guard.dir_sddl(MODIFY, true))
     }
 }
 
@@ -561,17 +632,34 @@ fn file_sddl_for(sid: &str, rights: &str) -> String {
 /// Generates the key-encryption key when no source holds one, readable by the service. An
 /// elevated shell creates the file, so the default DACL (owner and administrators) would lock
 /// the service out.
+///
+/// A key that is there already is used only when its owner is trusted. The one in the configuration
+/// directory gets its permissions again, because a key copied back from a backup has those of the
+/// directory, which keep the service out. A key elsewhere keeps what the administrator gave it.
 fn prepare_key(config: &ServerConfig, layout: &ServerLayout) -> anyhow::Result<PathBuf> {
+    let guard = &layout.guard;
+    let key_sddl = file_sddl_for(&guard.sid, "FR");
     let locator = KekLocator::new(config, &layout.root);
     let target = match locator.locate() {
-        KekLocation::Found { path, .. } => return Ok(path),
+        KekLocation::Found { path, origin } => {
+            if origin == KekOrigin::DefaultFile {
+                guard.secure_file(&path, &key_sddl)?;
+            } else {
+                guard.check_file(&path)?;
+            }
+            return Ok(path);
+        }
         KekLocation::Missing { target } => target,
     };
+    // A link to a missing file counts as missing above; a key must not be written through it.
+    if target.symlink_metadata().is_ok() {
+        guard.check_file(&target)?;
+    }
     kek::generate(&target)?;
     if let Some(warning) = kek::data_dir_warning(&target, &config.paths.data_dir) {
         println!("warning: {warning}");
     }
-    layout.secure_file(&target, &file_sddl_for(&layout.sid, "FR"))?;
+    guard.secure_file(&target, &key_sddl)?;
     println!(
         "wrote a new key-encryption key to {}; back it up and keep it apart from database backups",
         target.display()
@@ -721,6 +809,93 @@ mod tests {
             file_sddl_for(&sid, "FR"),
             format!("O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;{sid})")
         );
+    }
+
+    fn guard(file_owners: Vec<FileOwner>) -> Guard {
+        Guard {
+            file_owners,
+            ..Guard::new().unwrap()
+        }
+    }
+
+    #[test]
+    fn a_planted_configuration_or_key_is_refused_with_a_way_out() {
+        let dir = tempfile::tempdir().unwrap();
+        // Files of the user of this test stand in for the files of a stranger.
+        let strict = guard(Vec::new());
+        for name in ["server.toml", "kek"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"planted").unwrap();
+            let error = strict.check_file(&path).unwrap_err().to_string();
+            assert!(error.contains(&path.display().to_string()), "{error}");
+            assert!(error.contains("/setowner *S-1-5-32-544"), "{error}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"planted");
+        }
+    }
+
+    #[test]
+    fn files_the_administrator_wrote_are_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.toml");
+        std::fs::write(&path, b"x").unwrap();
+        let guard = Guard::new().unwrap();
+        guard.check_file(&path).unwrap();
+        for sid in ["S-1-5-18", "S-1-5-32-544", &service_sid(SERVICE_NAME)] {
+            assert!(
+                guard
+                    .file_owners
+                    .contains(&FileOwner::from_sid(sid).unwrap()),
+                "{sid}"
+            );
+        }
+        assert!(
+            !guard
+                .file_owners
+                .contains(&FileOwner::from_sid("S-1-5-32-545").unwrap())
+        );
+    }
+
+    #[test]
+    fn links_are_refused_as_configuration_and_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let guard = Guard::new().unwrap();
+        let real = dir.path().join("real");
+        std::fs::write(&real, b"x").unwrap();
+        let hard = dir.path().join("hard");
+        std::fs::hard_link(&real, &hard).unwrap();
+        let error = guard.check_file(&hard).unwrap_err().to_string();
+        assert!(error.contains("is a hard link"), "{error}");
+        // Creating one needs a right that not every account has.
+        let soft = dir.path().join("soft");
+        if std::os::windows::fs::symlink_file(dir.path().join("missing"), &soft).is_ok() {
+            let error = guard.check_file(&soft).unwrap_err().to_string();
+            assert!(error.contains("is a link"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_planted_key_stops_the_install_before_it_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join(kek::DEFAULT_FILE_NAME);
+        std::fs::write(&key, "0".repeat(64)).unwrap();
+        let mut config = ServerConfig::default();
+        config.paths.data_dir = dir.path().join("data");
+        let layout = |file_owners| {
+            let file = dir.path().join("server.toml");
+            ServerLayout::resolve(&config, file, guard(file_owners)).unwrap()
+        };
+        assert!(prepare_key(&config, &layout(Vec::new())).is_err());
+
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, "0".repeat(64)).unwrap();
+        config.security.kek_file = Some(elsewhere.clone());
+        let layout = |file_owners| {
+            let file = dir.path().join("server.toml");
+            ServerLayout::resolve(&config, file, guard(file_owners)).unwrap()
+        };
+        assert!(prepare_key(&config, &layout(Vec::new())).is_err());
+        let trusted = Guard::new().unwrap().file_owners;
+        assert_eq!(prepare_key(&config, &layout(trusted)).unwrap(), elsewhere);
     }
 
     #[test]

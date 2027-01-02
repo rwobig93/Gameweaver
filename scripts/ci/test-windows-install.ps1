@@ -11,12 +11,18 @@ anything of Gameweaver.
 For the zip install script and for the NSIS setup it goes through these steps with the server and
 Woven on the same machine:
 
-  1. An install that fails halfway on a broken configuration file, and what it leaves behind
+  1. Installs that are refused or fail: a key file of another user, for the setup a folder with
+     other files, and one that stops halfway on a broken configuration file, with what it leaves
+     behind
   2. The same install again: service, recovery actions, install kind
   3. Sign-up, enrollment and the host shown as online with its install kind
   4. Both processes killed and restarted by Windows
-  5. An upgrade: files and service, and the host is online again
-  6. Uninstall with its data and accounts
+  5. An upgrade: files and service, the folder for updates that older versions did not make, and
+     the host is online again
+  6. Uninstall with its data and accounts. For the setup a file of somebody else in the install
+     folder stays
+
+With -Method Both it then removes a setup install of Woven with uninstall.ps1 and installs the zip.
 
 It does not start a game server and does not update from the web app: both need the internet or a
 signed release, so check them by hand.
@@ -189,7 +195,7 @@ class Packages {
 
 # The server's API on this machine, signed in as the first admin.
 class Api {
-	[string] $Base = "http://127.0.0.1:8080/api/v1"
+	[string] $Base = "http://127.0.0.1:7080/api/v1"
 	[string] $Cookie = ""
 	[object] $Client
 
@@ -326,7 +332,44 @@ class Lifecycle {
 		Remove-Item -LiteralPath $config
 	}
 
+	# A key that another account owns must stop the server install and stay as it is.
+	[void] RefusePlantedKey([object]$packages) {
+		$root = [Machine]::DataRoot()
+		$key = Join-Path $root "kek"
+		$planted = "0" * 64
+		[void][IO.Directory]::CreateDirectory($root)
+		[IO.File]::WriteAllText($key, $planted)
+		# The local group Guests stands in for another user.
+		$null = & "$env:SystemRoot\System32\icacls.exe" $key /setowner "*S-1-5-32-546"
+		$code = $this.Install("server", $packages)
+		[Check]::Must(($code -ne 0), "server $($this.Kind): a key file of another user stops the install (exit $code)")
+		if ($this.Method -eq "Script") {
+			[Check]::That(($this.Output -match "kek already exists and is owned by" -and $this.Output -match "setowner"), "server $($this.Kind): the message names the key file and how to go on")
+		}
+		[Check]::That(($null -eq (Get-Service -Name $this.Service("server") -ErrorAction SilentlyContinue)), "server $($this.Kind): no service runs with the key of another user")
+		[Check]::That(([IO.File]::ReadAllText($key) -ceq $planted), "server $($this.Kind): the refused key file is kept")
+		Remove-Item -LiteralPath $key -Force
+	}
+
+	# The setup must not take over a folder that holds other files.
+	[void] RefuseUsedFolder([string]$component, [object]$packages) {
+		$dir = Join-Path $env:SystemDrive "gw-install-test-$([Guid]::NewGuid().ToString("N"))"
+		$note = Join-Path $dir "note.txt"
+		[void][IO.Directory]::CreateDirectory($dir)
+		[IO.File]::WriteAllText($note, "mine")
+		$code = (Start-Process -FilePath $packages.File($component, "Setup") -ArgumentList "/S /D=$dir" -Wait -PassThru).ExitCode
+		[Check]::That(($code -eq 6), "$component $($this.Kind): the setup refuses a folder with other files (exit $code)")
+		[Check]::That((@(Get-ChildItem -LiteralPath $dir -Force).Count -eq 1 -and (Test-Path -LiteralPath $note)), "$component $($this.Kind): the refused folder is unchanged")
+		Remove-Item -LiteralPath $note, $dir -Force
+	}
+
 	[void] FirstInstall([string]$component, [object]$packages) {
+		if ($this.Method -eq "Setup") {
+			$this.RefuseUsedFolder($component, $packages)
+		}
+		if ($component -eq "server") {
+			$this.RefusePlantedKey($packages)
+		}
 		$this.FailHalfway($component, $packages)
 		$code = $this.Install($component, $packages)
 		[Check]::Must(($code -eq 0), "$component $($this.Kind): the install works when it is run again (exit $code)")
@@ -381,7 +424,9 @@ class Lifecycle {
 
 	[void] Uninstall([string]$component) {
 		$dir = $this.InstallDir($component)
+		$note = Join-Path $dir "note.txt"
 		if ($this.Method -eq "Setup") {
+			[IO.File]::WriteAllText($note, "mine")
 			# It goes on as a copy below %TEMP%, so its end is seen by what it removes last.
 			Start-Process -FilePath (Join-Path $dir "uninstall.exe") -ArgumentList "/S /PURGE=1 /STOPSERVERS=1" -Wait
 		} else {
@@ -389,6 +434,12 @@ class Lifecycle {
 			[Check]::That(($code -eq 0), "$component $($this.Kind): the uninstall reports success")
 		}
 		$config = $this.ConfigFile($component)
+		if ($this.Method -eq "Setup") {
+			$alone = [Machine]::WaitFor({ (@(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue).Name -join " ") -ceq "note.txt" }.GetNewClosure(), 120)
+			[Check]::That($alone, "$component $($this.Kind): the uninstaller leaves only the file of somebody else")
+			# The uninstaller may still be busy below %ProgramData%, never in this folder.
+			Remove-Item -LiteralPath $dir -Recurse -Force
+		}
 		$gone = [Machine]::WaitFor({ -not (Test-Path -LiteralPath $dir) -and -not (Test-Path -LiteralPath $config) }.GetNewClosure(), 120)
 		[Check]::That($gone, "$component $($this.Kind): program files and configuration are removed")
 		$services = @(Get-Service -Name $this.Service($component), "GameweaverUpdate$($this.Title($component))" -ErrorAction SilentlyContinue)
@@ -415,11 +466,16 @@ class Lifecycle {
 		}
 		$this.CheckOnline($api, "after both processes were killed")
 
+		# Woven 0.4.0 and older did not make this folder.
+		$spool = Join-Path ([Machine]::DataRoot()) "Woven\updates"
+		Remove-Item -LiteralPath $spool -Recurse -Force
 		foreach ($component in @("server", "woven")) {
 			$code = $this.Install($component, $upgrade)
 			[Check]::Must(($code -eq 0), "$component $($this.Kind): the upgrade works (exit $code)")
 			$this.CheckInstalled($component)
 		}
+		$rules = if (Test-Path -LiteralPath $spool -PathType Container) { (Get-Acl -LiteralPath $spool).Sddl } else { "" }
+		[Check]::That(($rules -match "^O:BA.*D:P" -and $rules -match "0x1301bf;;;S-1-5-80-"), "woven $($this.Kind): the upgrade makes the folder for updates ($rules)")
 		$this.CheckOnline($api, "after the upgrade")
 
 		foreach ($component in @("woven", "server")) {
@@ -460,6 +516,18 @@ if ($MyInvocation.InvocationName -ne ".") {
 		foreach ($name in $methods) {
 			Write-Host "== $name" -ForegroundColor Cyan
 			[Lifecycle]::new($name, $scripts, $Shell).Run($packages, $upgrade)
+		}
+		if ($Method -eq "Both") {
+			Write-Host "== Setup, then script" -ForegroundColor Cyan
+			$setup = [Lifecycle]::new("Setup", $scripts, $Shell)
+			$zip = [Lifecycle]::new("Script", $scripts, $Shell)
+			[Check]::Must(($setup.Install("woven", $packages) -eq 0), "woven nsis: installs again")
+			$zip.Uninstall("woven")
+			$keys = @("HKLM:\Software\Gameweaver\Woven", "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GameweaverWoven" | Where-Object { Test-Path -LiteralPath $_ })
+			[Check]::That(($keys.Count -eq 0), "woven zip: uninstall.ps1 removes the registry keys of the setup")
+			[Check]::Must(($zip.Install("woven", $packages) -eq 0), "woven zip: installs after a removed setup install")
+			$zip.CheckInstalled("woven")
+			$zip.Uninstall("woven")
 		}
 		if ([Check]::Failures -gt 0) {
 			throw "$([Check]::Failures) checks failed"

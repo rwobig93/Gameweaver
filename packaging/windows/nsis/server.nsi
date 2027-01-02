@@ -45,8 +45,17 @@ Section "Gameweaver server (required)" SecMain
 	Call GwFinish
 	${If} $Upgrading != 1
 	${OrIf} $Resuming == 1
+		; A server.toml kept from an earlier install can set another port.
+		StrCpy $R4 7080
+		StrCpy $R1 `"${POWERSHELL}" ${POWERSHELL_ARGS} -File "${SETUP_PS1}" -Action WebPort`
+		nsExec::ExecToStack "$R1"
+		Pop $R0
+		Pop $R3
+		${If} $R0 == 0
+			IntOp $R4 $R3 + 0
+		${EndIf}
 		ReadEnvStr $R0 ProgramData
-		DetailPrint "Open http://127.0.0.1:8080 on this computer; the first-run setup token is in $R0\Gameweaver\data\setup-token"
+		DetailPrint "Open http://127.0.0.1:$R4 on this computer; the first-run setup token is in $R0\Gameweaver\data\setup-token"
 	${EndIf}
 SectionEnd
 

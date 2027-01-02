@@ -10,7 +10,7 @@ This page installs the Gameweaver server as a Windows service, from the release 
 | --- | --- |
 | System | Windows 11 on x64 is tested. Windows on ARM may work but is not tested |
 | Access | PowerShell 5.1 or 7 opened with **Run as administrator** |
-| Port 8080 (TCP) | Web page and API. Listens on this machine only. Users reach it through a [reverse proxy](reverse-proxy.md) |
+| Port 7080 (TCP) | Web page and API. Listens on this machine only. Users reach it through a [reverse proxy](reverse-proxy.md) |
 | Port 7443 (TCP) | Game hosts connect here. The installer can add the firewall rule |
 
 ## Install
@@ -34,7 +34,7 @@ The script downloads the release again, checks the signature and installs it.
 ```
 
 ```powershell
-curl.exe -fsS http://127.0.0.1:8080/healthz
+curl.exe -fsS http://127.0.0.1:7080/healthz
 ```
 
 The second command ends without an error.
@@ -63,10 +63,10 @@ Unattended install, from an elevated prompt:
 | --- | --- |
 | `/S` | No windows |
 | `/FIREWALL=1` | Adds the firewall rule for port 7443 |
-| `/D=<folder>` | Another install folder. Must be last, without quotes. The server cannot update itself from another folder |
+| `/D=<folder>` | Another install folder. Must be last, without quotes. It must be new or empty, on a local drive, and only administrators may be able to change the folders above it. The server cannot update itself from another folder |
 | `/ALLOWDOWNGRADE=1` | Allows an older version than the installed one |
 
-Exit codes: 0 done, 2 newer version installed, 3 wrong Windows architecture, 5 a step failed, 6 another install in the folder (for example from `install.ps1`), 7 the service did not start.
+Exit codes: 0 done, 2 newer version installed, 3 wrong Windows architecture, 5 a step failed, 6 another install (for example from `install.ps1`) or a folder that cannot be used, such as one with other files, 7 the service did not start.
 
 ## Options of install.ps1
 
@@ -100,7 +100,7 @@ The service is `GameweaverServer`. Stop and start it from an elevated PowerShell
 & "$env:ProgramFiles\Gameweaver\Server\gw-server.exe" service start
 ```
 
-If the install stops because a folder under `%ProgramData%\Gameweaver` belongs to another account, remove the folder or take ownership of it as an administrator, then run the install again.
+If the install stops because a file or folder belongs to another account, see [troubleshooting](troubleshooting.md#an-install-fails).
 
 ## Upgrade
 
@@ -116,6 +116,6 @@ For a zip install, run this in the unzipped folder:
 
 Settings, key and data are kept. `-Purge` deletes them after asking.
 
-For a setup install, use **Settings > Apps > Installed apps** and choose Gameweaver Server. It asks whether to delete settings, key and data. The default is to keep them.
+For a setup install, use **Settings > Apps > Installed apps** and choose Gameweaver Server. It asks whether to delete settings, key and data. The default is to keep them. Files in the install folder that the setup did not install stay there.
 
 Back to the [user guide](README.md).

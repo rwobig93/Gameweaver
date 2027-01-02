@@ -23,6 +23,12 @@ Section "Woven" SecMain
 	Call GwInstallHelper
 
 	${If} $Upgrading == 1
+		; Only updates need this folder, so its failure does not leave Woven stopped.
+		nsExec::ExecToLog `"$INSTDIR\gw-woven.exe" service prepare-updates`
+		Pop $R0
+		${If} $R0 != 0
+			DetailPrint "Warning: the folder for updates could not be prepared (exit code $R0), so updates from the web page will fail; fix the cause above and run this setup again"
+		${EndIf}
 		; Game servers keep running: they run from copies of gw-shim.exe below the Woven state.
 		Call GwRegisterHelper
 	${Else}

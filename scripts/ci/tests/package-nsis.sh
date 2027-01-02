@@ -124,6 +124,34 @@ expect_ok "pre-release is skipped" bash "$PACKAGE" woven 1.2.3-rc.1 --dist-dir "
 if [[ -e "$OUT" ]]; then fail "a pre-release wrote output"; else pass; fi
 #endregion
 
+#region uninstaller
+# The uninstaller deletes what the setup wrote and nothing else: a folder can hold files of others.
+NSIS_COMMON="$NSIS_DIR/common.nsh"
+# shellcheck disable=SC2016 # NSIS variables
+if grep -qE '^[[:space:]]*RMDir[[:space:]]+/r[[:space:]]+"\$INSTDIR"' "$NSIS_COMMON" "$NSIS_DIR/server.nsi" "$NSIS_DIR/woven.nsi"; then
+    fail "the setup or the uninstaller deletes the whole install folder"
+else
+    pass
+fi
+for setup in server woven; do
+    # File "${STAGE}\<name>" in the .nsi must have a Delete "$INSTDIR\<name>" in the uninstaller.
+    # shellcheck disable=SC2016 # NSIS variables
+    installed="$(sed -n 's/^[[:space:]]*File "${STAGE}\\\(.*\)"$/\1/p' "$NSIS_DIR/$setup.nsi")"
+    expect_eq "$setup.nsi installs files" "$([[ -n "$installed" ]] && echo yes)" "yes"
+    while IFS= read -r name; do
+        name="${name/#gw-$setup.exe/\${BINARY\}}"
+        name="${name/#$setup.example.toml/\${COMPONENT\}.example.toml}"
+        if grep -qF "Delete \"\$INSTDIR\\$name\"" "$NSIS_COMMON"; then pass; else fail "the uninstaller leaves $name of the $setup setup behind"; fi
+    done <<<"$installed"
+done
+# shellcheck disable=SC2016 # NSIS variables
+for name in install-kind uninstall.exe 'Setup\gw-setup.ps1' 'UpdateHelper\bin\$R2\gw-update-helper.exe' 'woven-bundle\*.*'; do
+    if grep -qF "Delete \"\$INSTDIR\\$name\"" "$NSIS_COMMON"; then pass; else fail "the uninstaller leaves $name behind"; fi
+done
+# Hosts installed by 0.4.0 or older get the folder for updates only from an upgrade.
+if grep -qF 'service prepare-updates' "$NSIS_DIR/woven.nsi"; then pass; else fail "an upgrade of Woven does not prepare the folder for updates"; fi
+#endregion
+
 #region compile
 if ! command -v makensis >/dev/null 2>&1; then
     log_skip "makensis is not installed: the compile checks were not run"

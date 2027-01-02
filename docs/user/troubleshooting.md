@@ -21,7 +21,10 @@ The install scripts download from GitHub, and from GitLab when GitHub gives no u
 | The log says `a fresh installation is needed` or `a fresh installation with a new database is needed` | The data is from version 0.1.0 | [Install again without the old data](updates.md#version-010-cannot-be-updated) |
 | Windows: `cannot set the recovery actions` with `Access is denied`, then `registering the service failed` | A fault in version 0.4.0 and older: no first install on Windows could finish. Your rights are fine | Woven: update the server first, then create a new command in **Hosts > Add host** and run it. Server: install a later version. You do not have to remove anything first |
 | `The install did not finish` or `The upgrade did not finish` | A step failed, and the message before it says which | Fix the cause and run the same command or setup again. It continues from what is there |
-| The Windows setup ends with exit code 6 | The folder or the service belongs to an install that this setup did not make, for example from the zip | Remove the zip install with `uninstall.ps1`, which keeps your data unless you add `-Purge`. After a failed setup of version 0.4.0 or older in a folder of your own choice, delete that folder or choose another one |
+| Windows: `is owned by ..., not by SYSTEM or Administrators` | Another user of the computer may have put the file or folder there, for example a key file | If you do not know it, move it away. If it is yours, check what is in it and run the `icacls` command from the message in an elevated prompt. Then run the install again. Keep your own `kek`: without it, stored secrets cannot be read |
+| Windows: `is not empty` or `is a link` | The setup installs only into a new or empty folder that is not a link | Choose the default folder, or a new one that only administrators can change |
+| Windows: `the folder for updates could not be prepared` | Woven runs, but updates from the web page will fail | Fix the cause named above the message and run the same install again |
+| The Windows setup ends with exit code 6 | The folder is refused, see the rows above, or the folder or the service belongs to an install that this setup did not make, for example from the zip | Remove the zip install with `uninstall.ps1`, which keeps your data unless you add `-Purge`. After a failed setup of version 0.4.0 or older in a folder of your own choice, delete that folder or choose another one |
 | The server service stops right after it starts | Often a missing or unreadable key file | Linux: `journalctl -u gameweaver-server -n 50`. Windows: the newest file in `%ProgramData%\Gameweaver\logs` |
 
 For Docker, see [Docker troubleshooting](install-server-docker.md#troubleshooting)
@@ -211,7 +214,7 @@ The sign-in and setup pages say **Signing in does not work at this address** whe
 | `http.public_url` holds another address | Changes and live updates are refused |
 | `http.public_url` is unset and you use plain HTTP with a host name or IP address | The browser drops the session cookie, which is for HTTPS only, and sign-in starts over |
 
-Set `http.public_url` in `server.toml` to the address the page shows, for example `http://192.0.2.10:8080`, and restart the server. Or open Gameweaver at the address that `public_url` already holds. To reach the server from other machines at all, `http.bind` must also be a reachable address, see [use Gameweaver over plain HTTP](getting-started.md#use-gameweaver-over-plain-http)
+Set `http.public_url` in `server.toml` to the address the page shows, for example `http://192.0.2.10:7080`, and restart the server. Or open Gameweaver at the address that `public_url` already holds. To reach the server from other machines at all, `http.bind` must also be a reachable address, see [use Gameweaver over plain HTTP](getting-started.md#use-gameweaver-over-plain-http)
 
 ## You are locked out
 

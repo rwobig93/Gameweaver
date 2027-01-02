@@ -140,6 +140,9 @@ pub enum ServiceAction {
     /// from standard input (game, then `SteamCMD` account); run elevated by the installer before
     /// `install`.
     Prepare,
+    /// Windows: create the folder updates are staged in and set its permissions; run elevated by
+    /// the installer on every upgrade.
+    PrepareUpdates,
 }
 
 /// Run `command`.

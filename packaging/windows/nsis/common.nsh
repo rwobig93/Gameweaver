@@ -14,7 +14,8 @@
 ; Exit codes of the setup and the uninstaller:
 ;   0 done      1 canceled      2 downgrade refused (/ALLOWDOWNGRADE=1 lifts it)
 ;   3 wrong Windows architecture         4 running game servers, /STOPSERVERS=1 missing
-;   5 a step failed, run it again        6 another install of this component exists
+;   5 a step failed, run it again        6 another install of this component exists, or the folder
+;                                          cannot be used
 ;   7 the service did not start
 ;
 ; Silent switches (the setup also takes /S and /D=<install dir>, which must come last):
@@ -121,6 +122,7 @@ InstallDir "$PROGRAMFILES64\Gameweaver\${TITLE}"
 !endif
 ; An install that exists is upgraded, or finished, where it is.
 !define MUI_PAGE_CUSTOMFUNCTION_PRE GwSkipIfInstalled
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE GwLeaveFolderPage
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -179,6 +181,39 @@ Function GwSkipIfInstalled
 	${EndIf}
 FunctionEnd
 
+; Runs the action in $R1 (CheckInstallDir or SecureInstallDir) of gw-setup.ps1 for $INSTDIR, with
+; the extra arguments in $R2. Returns the exit code in $R0 and the message in $R3.
+;
+; The script runs from the temporary folder of the setup, which only administrators can write to:
+; $INSTDIR is not trusted before this.
+Function GwFolderAction
+	SetRegView 64
+	ReadRegStr $R4 HKLM "${REG_APP}" "${REG_UNFINISHED}"
+	StrCpy $R5 "New"
+	${If} $Upgrading == 1
+		StrCpy $R5 "Installed"
+	${ElseIf} $INSTDIR == "$PROGRAMFILES64\Gameweaver\${TITLE}"
+	${OrIf} $INSTDIR == $R4
+		StrCpy $R5 "Unfinished"
+	${EndIf}
+	InitPluginsDir
+	File "/oname=$PLUGINSDIR\gw-setup.ps1" "${__FILEDIR__}\gw-setup.ps1"
+	nsExec::ExecToStack `"${POWERSHELL}" ${POWERSHELL_ARGS} -File "$PLUGINSDIR\gw-setup.ps1" -Action $R1 -Path "$INSTDIR" -State $R5 $R2`
+	Pop $R0
+	Pop $R3
+FunctionEnd
+
+; Keeps the user on the folder page until the folder can be used.
+Function GwLeaveFolderPage
+	StrCpy $R1 "CheckInstallDir"
+	StrCpy $R2 ""
+	Call GwFolderAction
+	${If} $R0 != 0
+		MessageBox MB_OK|MB_ICONEXCLAMATION "$R3"
+		Abort
+	${EndIf}
+FunctionEnd
+
 ; Says what a failed setup leaves behind; the next run continues from it.
 Function GwExplainFailure
 	${If} $Upgrading == 1
@@ -197,9 +232,9 @@ FunctionEnd
 ;   service, and a setup began to fill $INSTDIR     finish that install: the service is registered
 ;                                                   last, so only the steps of an upgrade are left
 ;   service otherwise                               refuse: a zip install, or another folder
-;   no service, program in the default folder or in one a setup began to fill
-;                                                   an install that failed: start it over
-;   no service, program in any other folder         refuse: the program is not ours to replace
+;   no service                                      a first install, also over one that failed in the
+;                                                   default folder or in one a setup began to fill.
+;                                                   GwFolderAction refuses any other used folder
 Function GwInspectUnregistered
 	ReadRegStr $R4 HKLM "${REG_APP}" "${REG_UNFINISHED}"
 	${If} $R4 != ""
@@ -224,10 +259,6 @@ Function GwInspectUnregistered
 		${EndIf}
 		StrCpy $Upgrading 1
 		StrCpy $Resuming 1
-	${ElseIf} ${FileExists} "$INSTDIR\${BINARY}"
-	${AndIf} $INSTDIR != "$PROGRAMFILES64\Gameweaver\${TITLE}"
-	${AndIf} $INSTDIR != $R4
-		!insertmacro GwFail 6 "$INSTDIR already holds a ${BINARY} that this setup did not install. Choose another folder."
 	${EndIf}
 FunctionEnd
 
@@ -273,6 +304,18 @@ Function GwInit
 	${Else}
 		Call GwInspectUnregistered
 	${EndIf}
+
+	; Without the folder page nobody could choose another folder later.
+	${If} ${Silent}
+		StrCpy $R1 "CheckInstallDir"
+		StrCpy $R2 ""
+		Call GwFolderAction
+		${If} $R0 == 6
+			!insertmacro GwFail 6 "$R3"
+		${ElseIf} $R0 != 0
+			!insertmacro GwFail 5 "The folder $INSTDIR could not be checked: $R3"
+		${EndIf}
+	${EndIf}
 FunctionEnd
 
 Function GwStopService
@@ -284,28 +327,35 @@ Function GwStopService
 	${EndIf}
 FunctionEnd
 
-; Stops the service of an existing install, locks the install directory down and installs the
-; setup script and the install kind.
+; Locks the install directory down, stops the service of an existing install and installs the
+; setup script and the install kind. A folder that is refused was not changed, and no program in it
+; has run.
 Function GwBegin
 	; The sections run on their own thread: System32 must be the native one there, so the tools
 	; below are the 64-bit (or arm64) ones.
 	${DisableX64FSRedirection}
 	SetRegView 64
 
-	${If} $Upgrading == 1
-		Call GwStopService
+	; The DACL goes on before any file is copied so every file inherits it.
+	DetailPrint "Securing $INSTDIR"
+	StrCpy $R1 "SecureInstallDir"
+	StrCpy $R2 `-Sddl "${INSTALL_SDDL}"`
+	Call GwFolderAction
+	${If} $R0 == 6
+		DetailPrint "$R3"
+		!insertmacro GwFail 6 "$R3"
+	${ElseIf} $R0 != 0
+		DetailPrint "Securing $INSTDIR failed (exit code $R0): $R3"
+		Call GwExplainFailure
+		SetErrorLevel 5
+		Abort "Securing $INSTDIR failed (exit code $R0)"
 	${EndIf}
 
-	${If} $Upgrading != 1
+	${If} $Upgrading == 1
+		Call GwStopService
+	${Else}
 		WriteRegStr HKLM "${REG_APP}" "${REG_UNFINISHED}" "$INSTDIR"
 	${EndIf}
-	CreateDirectory "$INSTDIR"
-	; The DACL goes on before any file is copied so every file inherits it. The directory and
-	; the descriptor reach the one-off command through the environment, never through its text.
-	System::Call 'Kernel32::SetEnvironmentVariable(t "GW_INSTALL_DIR", t "$INSTDIR") i .r0'
-	System::Call 'Kernel32::SetEnvironmentVariable(t "GW_INSTALL_SDDL", t "${INSTALL_SDDL}") i .r0'
-	StrCpy $R1 `"${POWERSHELL}" ${POWERSHELL_ARGS} -Command "$$a = New-Object Security.AccessControl.DirectorySecurity; $$a.SetSecurityDescriptorSddlForm($$env:GW_INSTALL_SDDL); Set-Acl -LiteralPath $$env:GW_INSTALL_DIR -AclObject $$a"`
-	!insertmacro GwRun "Securing $INSTDIR"
 
 	SetOutPath "$INSTDIR\Setup"
 	File "${__FILEDIR__}\gw-setup.ps1"
@@ -508,7 +558,43 @@ Section "Uninstall"
 
 	DetailPrint "Removing $INSTDIR"
 	SetOutPath "$TEMP"
-	RMDir /r "$INSTDIR"
+	; Only what the setup wrote, and folders only when they are empty: versions before 0.5.0 could
+	; be installed into a folder that holds other files.
+	Delete "$INSTDIR\${BINARY}"
+!if "${COMPONENT}" == "woven"
+	Delete "$INSTDIR\gw-shim.exe"
+!else
+	; The setup replaces this folder as a whole, so every file in it is its own.
+	Delete "$INSTDIR\woven-bundle\*.*"
+	RMDir "$INSTDIR\woven-bundle"
+!endif
+	Delete "$INSTDIR\LICENSE"
+	Delete "$INSTDIR\THIRD_PARTY_LICENSES.md"
+	Delete "$INSTDIR\${COMPONENT}.example.toml"
+	Delete "$INSTDIR\install-kind"
+	Delete "$INSTDIR\Setup\gw-setup.ps1"
+	RMDir "$INSTDIR\Setup"
+	FindFirst $R1 $R2 "$INSTDIR\UpdateHelper\bin\*.*"
+	${DoWhile} $R2 != ""
+		${If} $R2 != "."
+		${AndIf} $R2 != ".."
+			Delete "$INSTDIR\UpdateHelper\bin\$R2\gw-update-helper.exe"
+			RMDir "$INSTDIR\UpdateHelper\bin\$R2"
+		${EndIf}
+		FindNext $R1 $R2
+	${Loop}
+	FindClose $R1
+	RMDir "$INSTDIR\UpdateHelper\bin"
+	RMDir "$INSTDIR\UpdateHelper"
+	${If} $INSTDIR == "$PROGRAMFILES64\Gameweaver\${TITLE}"
+		; From install.ps1, which uses only this folder: the setup can finish its failed install.
+		Delete "$INSTDIR\README.txt"
+	${EndIf}
+	Delete "$INSTDIR\uninstall.exe"
+	RMDir "$INSTDIR"
+	${If} ${FileExists} "$INSTDIR\*.*"
+		DetailPrint "Kept $INSTDIR, because it holds files that this setup did not install"
+	${EndIf}
 	DeleteRegKey HKLM "${REG_UNINSTALL}"
 	DeleteRegKey HKLM "${REG_APP}"
 	DeleteRegKey /ifempty HKLM "Software\Gameweaver"

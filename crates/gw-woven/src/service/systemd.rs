@@ -37,7 +37,10 @@ pub fn run(context: RunContext) -> anyhow::Result<()> {
 /// The `service` subcommands.
 pub fn manage(action: ServiceAction) -> anyhow::Result<()> {
     let verb = match action {
-        ServiceAction::Install | ServiceAction::Uninstall | ServiceAction::Prepare => bail!(
+        ServiceAction::Install
+        | ServiceAction::Uninstall
+        | ServiceAction::Prepare
+        | ServiceAction::PrepareUpdates => bail!(
             "on Linux the package installs and removes {SYSTEMD_UNIT}; use your package manager"
         ),
         ServiceAction::Start => "start",
