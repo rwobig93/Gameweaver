@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { type SimpleColumn, SimpleTable } from "@/components/data";
+import { ListToolbar, type SimpleColumn, SimpleTable } from "@/components/data";
+import { filterTerms, matchesFilter } from "@/components/filter";
 import { Badge, Button, Dialog, EmptyState, ErrorState, Skeleton, TextField } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -52,6 +53,20 @@ function NewRoleDialog() {
 /** Built-in and custom roles. */
 export function RolesPage({ canManage }: { canManage: boolean }) {
 	const query = useQuery({ queryKey: queryKeys.admin.roles(), queryFn: () => rolesApi.list(), retry: false });
+	const [text, setText] = useState("");
+	const terms = filterTerms(text);
+	const rows = query.data?.filter((role) =>
+		matchesFilter(
+			[
+				role.name,
+				role.description,
+				role.builtin ? "Built-in" : "Custom",
+				role.require_mfa ? "MFA required" : null,
+				role.admin ? "Every permission" : null,
+			],
+			terms,
+		),
+	);
 	return (
 		<AdminPage title="Roles" actions={canManage ? <NewRoleDialog /> : null}>
 			{query.isPending ? (
@@ -59,13 +74,22 @@ export function RolesPage({ canManage }: { canManage: boolean }) {
 			) : query.isError ? (
 				<ErrorState message={describeError(query.error).message} onRetry={() => void query.refetch()} />
 			) : (
-				<SimpleTable
-					caption="Roles"
-					columns={COLUMNS}
-					rows={query.data}
-					rowKey={(role) => role.id}
-					empty={<EmptyState title="No roles" description="Create a role to group permissions." />}
-				/>
+				<>
+					<ListToolbar searchLabel="Search roles" text={text} onTextChange={setText} />
+					<SimpleTable
+						caption="Roles"
+						columns={COLUMNS}
+						rows={rows ?? []}
+						rowKey={(role) => role.id}
+						empty={
+							terms.length > 0 ? (
+								<EmptyState title="No roles match" description="Change or clear the search." />
+							) : (
+								<EmptyState title="No roles" description="Create a role to group permissions." />
+							)
+						}
+					/>
+				</>
 			)}
 		</AdminPage>
 	);

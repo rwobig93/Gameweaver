@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyValueList } from "@/components/data";
-import { Section, Stack } from "@/components/layout";
+import { CollapsibleSection, FilterItem, PageFilterBar, PageFilterScope, usePageFilter, useSectionState } from "@/components/filter";
+import { Stack } from "@/components/layout";
 import { Alert, Badge, Button, Checkbox, CheckboxGroup, ConfirmDestructive, ErrorState, Skeleton } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -35,6 +36,8 @@ export function UserDetailPage({ userId, selfId, actorIsAdmin, smtpRequired }: U
 	});
 	const disabled = useMutation({ mutationFn: (value: boolean) => usersApi.setDisabled(userId, value), onSettled: refresh });
 	const resetMfa = useMutation({ mutationFn: () => usersApi.resetMfa(userId), onSettled: refresh });
+	const filter = usePageFilter();
+	const sections = useSectionState("admin-user");
 
 	if (query.isPending || query.isError) {
 		const error = query.isError ? describeError(query.error) : null;
@@ -66,67 +69,78 @@ export function UserDetailPage({ userId, selfId, actorIsAdmin, smtpRequired }: U
 			}
 		>
 			{manageable ? null : <Alert role="note">This account holds permissions you do not hold, so you can look at it but not change it.</Alert>}
-			<Section title="Details">
-				<KeyValueList
-					items={[
-						{ label: "Username", value: <code>{user.username}</code> },
-						{ label: "Email", value: user.email ? `${user.email}${user.email_verified ? "" : " (not confirmed)"}` : "No email address" },
-						{ label: "Created", value: formatDate(user.created_at) },
-					]}
-				/>
-			</Section>
+			<PageFilterScope filter={filter} sections={sections}>
+				<PageFilterBar filter={filter} sections={sections} />
+				<CollapsibleSection id="user-details" title="Details" searchContent>
+					<KeyValueList
+						items={[
+							{ label: "Username", value: <code>{user.username}</code> },
+							{ label: "Email", value: user.email ? `${user.email}${user.email_verified ? "" : " (not confirmed)"}` : "No email address" },
+							{ label: "Created", value: formatDate(user.created_at) },
+						]}
+					/>
+				</CollapsibleSection>
 
-			<Section title="Roles">
-				<CheckboxGroup label={`Roles of ${user.display_name}`} hideLabel columns disabled={!manageable || assign.isPending}>
-					{(roles.data ?? []).map((role) => {
-						const hidden = role.id === ADMIN_ROLE_ID && !actorIsAdmin;
-						return (
-							<Checkbox
-								key={role.id}
-								label={role.name}
-								hint={hidden ? "Admins only" : undefined}
-								checked={user.roles.includes(role.id)}
-								disabled={hidden}
-								onCheckedChange={(on) => assign.mutate({ roleId: role.id, on })}
-							/>
-						);
-					})}
-				</CheckboxGroup>
-				<ActionError error={assign.error} />
-			</Section>
+				<CollapsibleSection id="user-roles" title="Roles">
+					<CheckboxGroup label={`Roles of ${user.display_name}`} hideLabel columns disabled={!manageable || assign.isPending}>
+						{(roles.data ?? []).map((role) => {
+							const hidden = role.id === ADMIN_ROLE_ID && !actorIsAdmin;
+							return (
+								<FilterItem
+									key={role.id}
+									terms={[role.name, role.description, user.roles.includes(role.id) ? "on" : "off", hidden ? "Admins only" : null]}
+								>
+									<Checkbox
+										label={role.name}
+										hint={hidden ? "Admins only" : undefined}
+										checked={user.roles.includes(role.id)}
+										disabled={hidden}
+										onCheckedChange={(on) => assign.mutate({ roleId: role.id, on })}
+									/>
+								</FilterItem>
+							);
+						})}
+					</CheckboxGroup>
+					{assign.error ? (
+						<FilterItem terms={null} error>
+							<ActionError error={assign.error} />
+						</FilterItem>
+					) : null}
+				</CollapsibleSection>
 
-			{manageable ? (
-				<Section title="Access">
-					<Stack direction="row" gap="sm">
-						{person ? <ResetPasswordDialog user={user} smtpRequired={smtpRequired} /> : null}
-						{person && user.mfa_enabled ? (
-							<ConfirmDestructive
-								targetName={user.username}
-								verb="Reset MFA"
-								consequences="The authenticator and recovery codes are removed and the account is signed out everywhere."
-								onConfirm={() => resetMfa.mutateAsync()}
-								trigger={<Button intent="warning">Reset MFA</Button>}
-							/>
-						) : null}
-						{user.disabled ? (
-							<Button intent="neutral" pending={disabled.isPending} onClick={() => disabled.mutate(false)}>
-								Enable account
-							</Button>
-						) : user.id === selfId ? null : (
-							<ConfirmDestructive
-								targetName={user.username}
-								verb="Disable"
-								consequences="The account is signed out everywhere, its API tokens are revoked and open live connections close. Revoked tokens do not return when it is enabled again."
-								onConfirm={() => disabled.mutateAsync(true)}
-								trigger={<Button intent="error">Disable account</Button>}
-							/>
-						)}
-					</Stack>
-					<ActionError error={disabled.error ?? resetMfa.error} />
-				</Section>
-			) : null}
+				{manageable ? (
+					<CollapsibleSection id="user-access" title="Access" searchContent error={disabled.isError || resetMfa.isError}>
+						<Stack direction="row" gap="sm">
+							{person ? <ResetPasswordDialog user={user} smtpRequired={smtpRequired} /> : null}
+							{person && user.mfa_enabled ? (
+								<ConfirmDestructive
+									targetName={user.username}
+									verb="Reset MFA"
+									consequences="The authenticator and recovery codes are removed and the account is signed out everywhere."
+									onConfirm={() => resetMfa.mutateAsync()}
+									trigger={<Button intent="warning">Reset MFA</Button>}
+								/>
+							) : null}
+							{user.disabled ? (
+								<Button intent="neutral" pending={disabled.isPending} onClick={() => disabled.mutate(false)}>
+									Enable account
+								</Button>
+							) : user.id === selfId ? null : (
+								<ConfirmDestructive
+									targetName={user.username}
+									verb="Disable"
+									consequences="The account is signed out everywhere, its API tokens are revoked and open live connections close. Revoked tokens do not return when it is enabled again."
+									onConfirm={() => disabled.mutateAsync(true)}
+									trigger={<Button intent="error">Disable account</Button>}
+								/>
+							)}
+						</Stack>
+						<ActionError error={disabled.error ?? resetMfa.error} />
+					</CollapsibleSection>
+				) : null}
 
-			{person || !manageable ? null : <ServiceAccountTokens accountId={user.id} />}
+				{person || !manageable ? null : <ServiceAccountTokens accountId={user.id} />}
+			</PageFilterScope>
 		</AdminPage>
 	);
 }

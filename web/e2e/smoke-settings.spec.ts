@@ -18,6 +18,12 @@ test.describe("admin settings against the real server", () => {
 		return context.newPage();
 	}
 
+	/** The sections of the settings page are closed at first. */
+	async function openSettings(page: Page): Promise<void> {
+		await page.goto("/admin/settings");
+		await page.getByRole("button", { name: "Expand all" }).click();
+	}
+
 	test.beforeAll(async () => {
 		admin = await SmokeApi.admin();
 		stub = new SmtpStub();
@@ -38,7 +44,7 @@ test.describe("admin settings against the real server", () => {
 
 	test("an environment-forced setting is disabled with the reason", async ({ browser }) => {
 		const page = await pageFor(browser, admin);
-		await page.goto("/admin/settings");
+		await openSettings(page);
 		const field = page.getByRole("spinbutton", { name: "Finished activity history (days)" });
 		await expect(field).toBeDisabled();
 		await expect(field).toHaveValue("45");
@@ -47,7 +53,7 @@ test.describe("admin settings against the real server", () => {
 
 	test("files.max_upload_bytes persists and the upload validation follows it", async ({ browser }) => {
 		const page = await pageFor(browser, admin);
-		await page.goto("/admin/settings");
+		await openSettings(page);
 		const field = page.getByRole("spinbutton", { name: "Largest upload (bytes)" });
 		await field.fill("5");
 		await page.getByRole("button", { name: "Save changes" }).click();
@@ -87,7 +93,7 @@ test.describe("admin settings against the real server", () => {
 
 	test("SSO-only shows the lockout warning and changes nothing until confirmed", async ({ browser }) => {
 		const page = await pageFor(browser, admin);
-		await page.goto("/admin/settings");
+		await openSettings(page);
 		const zone = page.getByRole("region", { name: "Danger zone" });
 		await zone.getByRole("switch", { name: "Sign in with a provider only" }).click();
 		await zone.getByRole("button", { name: "Apply danger zone changes" }).click();

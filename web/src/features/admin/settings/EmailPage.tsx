@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { KeyValueList, SimpleTable } from "@/components/data";
-import { Section } from "@/components/layout";
+import { CollapsibleSection, PageFilterBar, PageFilterScope, usePageFilter, useSectionState } from "@/components/filter";
 import { Alert, Badge, type BadgeTone, ErrorState, Skeleton } from "@/components/ui";
 import { SmtpSettingsForm } from "@/features/email";
 import { ApiError } from "@/lib/api/errors";
@@ -24,13 +24,18 @@ function refreshStatus(): void {
 
 /** Email (SMTP) administration: the settings form with its checks, the derived status and messages that failed to send. */
 export function EmailPage({ defaultRecipient }: { defaultRecipient: string }) {
+	const filter = usePageFilter();
+	const sections = useSectionState("admin-email");
 	return (
 		<AdminPage title="Email" width="form">
-			<StatusPanel />
-			<Section title="SMTP settings">
-				<SmtpSettingsForm defaultRecipient={defaultRecipient} onVerifiedChange={(verified) => (verified ? refreshStatus() : undefined)} />
-			</Section>
-			<FailedMessages />
+			<PageFilterScope filter={filter} sections={sections}>
+				<PageFilterBar filter={filter} sections={sections} />
+				<StatusPanel />
+				<CollapsibleSection id="email-smtp" title="SMTP settings">
+					<SmtpSettingsForm defaultRecipient={defaultRecipient} onVerifiedChange={(verified) => (verified ? refreshStatus() : undefined)} />
+				</CollapsibleSection>
+				<FailedMessages />
+			</PageFilterScope>
 		</AdminPage>
 	);
 }
@@ -51,7 +56,7 @@ function StatusPanel() {
 	const { label, tone } = STATUS_TEXT[status.data.status];
 	const { queued, sent, failed } = status.data.outbox;
 	return (
-		<Section title="Delivery status">
+		<CollapsibleSection id="email-status" title="Delivery status" searchContent>
 			<KeyValueList
 				items={[
 					{ label: "Status", value: <Badge tone={tone}>{label}</Badge> },
@@ -68,7 +73,7 @@ function StatusPanel() {
 					The saved settings trust all certificates, so the relay is not verified. Paste its CA certificate instead and turn this off.
 				</Alert>
 			) : null}
-		</Section>
+		</CollapsibleSection>
 	);
 }
 
@@ -78,7 +83,7 @@ function FailedMessages() {
 		return null;
 	}
 	return (
-		<Section title="Messages that failed to send" flush>
+		<CollapsibleSection id="email-failed" title="Messages that failed to send" flush searchContent>
 			<SimpleTable
 				caption="Messages that failed to send"
 				columns={[
@@ -90,6 +95,6 @@ function FailedMessages() {
 				rows={failed.data}
 				rowKey={(entry) => String(entry.id)}
 			/>
-		</Section>
+		</CollapsibleSection>
 	);
 }

@@ -74,6 +74,12 @@ test.describe("a11y: routes", () => {
 				await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
 				expect(world.unhandled, "every request of the page has a mocked answer").toEqual([]);
 				await expectNoBlockingViolations(page, `${route.path} ${theme}`);
+				// Closed sections are not scanned, so pages that have them are scanned again with all of them open
+				const expand = page.getByRole("button", { name: "Expand all" });
+				if ((await expand.count()) > 0) {
+					await expand.click();
+					await expectNoBlockingViolations(page, `${route.path} ${theme} with every section open`);
+				}
 			});
 		}
 	}

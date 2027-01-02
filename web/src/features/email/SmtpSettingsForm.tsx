@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { MdCheckCircle, MdError, MdSkipNext } from "react-icons/md";
+import { FilterItem, useHiddenChanges } from "@/components/filter";
 import { Stack } from "@/components/layout";
 import { Alert, Button, ErrorState, FormRow, PasswordField, Select, type SelectOption, Skeleton, Switch, Text, TextArea, TextField } from "@/components/ui";
 import { ApiError } from "@/lib/api/errors";
@@ -134,91 +135,139 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange, saveVariant 
 	});
 
 	const field = (key: string): { disabled: boolean } => ({ disabled: locked.has(key) });
+	const hiddenChanges = useHiddenChanges();
+	const edited = (...keys: (keyof SmtpValues)[]): boolean => keys.some((key) => values[key] !== base[key]);
 
 	return (
 		<div className={classes.form}>
-			<TextField
-				label="SMTP server"
-				name="smtp-host"
-				autoComplete="off"
-				required
-				value={values.host}
-				onChange={(event) => edit({ host: event.target.value })}
-				{...field("host")}
-			/>
-			<FormRow>
+			<FilterItem terms={["SMTP server", "smtp.host", values.host]} changed={edited("host")}>
 				<TextField
-					label="Port"
-					name="smtp-port"
-					inputMode="numeric"
-					autoComplete="off"
-					value={values.port}
-					onChange={(event) => edit({ port: event.target.value })}
-					{...field("port")}
-				/>
-				<Select
-					label="Encryption"
-					showLabel
-					options={TLS_OPTIONS}
-					value={values.tls_mode}
-					onValueChange={(mode) => edit({ tls_mode: mode as TlsMode })}
-					disabled={locked.has("tls_mode")}
-				/>
-			</FormRow>
-			<TextField
-				label="Username"
-				name="smtp-username"
-				autoComplete="off"
-				hint="Leave empty when the server needs no sign-in."
-				value={values.username}
-				onChange={(event) => edit({ username: event.target.value })}
-				{...field("username")}
-			/>
-			<PasswordField
-				label="Password"
-				name="smtp-password"
-				autoComplete="new-password"
-				hint={passwordSet ? "A password is saved. Leave this empty to keep it." : undefined}
-				value={password}
-				onValueChange={(value) => {
-					setPassword(value);
-					setCheck(null);
-					setSent(null);
-					onVerifiedChange?.(false);
-				}}
-				{...field("password")}
-			/>
-			<FormRow>
-				<TextField
-					label="From address"
-					name="smtp-from-address"
-					type="email"
+					label="SMTP server"
+					name="smtp-host"
 					autoComplete="off"
 					required
-					value={values.from_address}
-					onChange={(event) => edit({ from_address: event.target.value })}
-					{...field("from_address")}
+					value={values.host}
+					onChange={(event) => edit({ host: event.target.value })}
+					{...field("host")}
 				/>
+			</FilterItem>
+			<FilterItem
+				terms={[
+					"Port",
+					"smtp.port",
+					values.port,
+					"Encryption",
+					"smtp.tls_mode",
+					values.tls_mode,
+					TLS_OPTIONS.find((o) => o.value === values.tls_mode)?.label,
+				]}
+				changed={edited("port", "tls_mode")}
+			>
+				<FormRow>
+					<TextField
+						label="Port"
+						name="smtp-port"
+						inputMode="numeric"
+						autoComplete="off"
+						value={values.port}
+						onChange={(event) => edit({ port: event.target.value })}
+						{...field("port")}
+					/>
+					<Select
+						label="Encryption"
+						showLabel
+						options={TLS_OPTIONS}
+						value={values.tls_mode}
+						onValueChange={(mode) => edit({ tls_mode: mode as TlsMode })}
+						disabled={locked.has("tls_mode")}
+					/>
+				</FormRow>
+			</FilterItem>
+			<FilterItem terms={["Username", "smtp.username", "Leave empty when the server needs no sign-in.", values.username]} changed={edited("username")}>
 				<TextField
-					label="From name"
-					name="smtp-from-name"
+					label="Username"
+					name="smtp-username"
 					autoComplete="off"
-					value={values.from_name}
-					onChange={(event) => edit({ from_name: event.target.value })}
-					{...field("from_name")}
+					hint="Leave empty when the server needs no sign-in."
+					value={values.username}
+					onChange={(event) => edit({ username: event.target.value })}
+					{...field("username")}
 				/>
-			</FormRow>
-			<TextArea
-				label="Relay CA certificate (optional)"
-				hint="For a relay with a private or self-signed certificate. Paste the CA certificate in PEM form; a private key is refused."
-				mono
-				spellCheck={false}
-				autoComplete="off"
-				value={values.ca_certificate}
-				disabled={locked.has("ca_certificate")}
-				onChange={(event) => edit({ ca_certificate: event.target.value })}
-			/>
-			<div className={classes.trust}>
+			</FilterItem>
+			<FilterItem
+				terms={["Password", "smtp.password", passwordSet ? "A password is saved. Leave this empty to keep it." : null]}
+				changed={password !== ""}
+			>
+				<PasswordField
+					label="Password"
+					name="smtp-password"
+					autoComplete="new-password"
+					hint={passwordSet ? "A password is saved. Leave this empty to keep it." : undefined}
+					value={password}
+					onValueChange={(value) => {
+						setPassword(value);
+						setCheck(null);
+						setSent(null);
+						onVerifiedChange?.(false);
+					}}
+					{...field("password")}
+				/>
+			</FilterItem>
+			<FilterItem
+				terms={["From address", "smtp.from_address", values.from_address, "From name", "smtp.from_name", values.from_name]}
+				changed={edited("from_address", "from_name")}
+			>
+				<FormRow>
+					<TextField
+						label="From address"
+						name="smtp-from-address"
+						type="email"
+						autoComplete="off"
+						required
+						value={values.from_address}
+						onChange={(event) => edit({ from_address: event.target.value })}
+						{...field("from_address")}
+					/>
+					<TextField
+						label="From name"
+						name="smtp-from-name"
+						autoComplete="off"
+						value={values.from_name}
+						onChange={(event) => edit({ from_name: event.target.value })}
+						{...field("from_name")}
+					/>
+				</FormRow>
+			</FilterItem>
+			<FilterItem
+				terms={[
+					"Relay CA certificate (optional)",
+					"smtp.ca_certificate",
+					"For a relay with a private or self-signed certificate. Paste the CA certificate in PEM form; a private key is refused.",
+					values.ca_certificate,
+				]}
+				changed={edited("ca_certificate")}
+			>
+				<TextArea
+					label="Relay CA certificate (optional)"
+					hint="For a relay with a private or self-signed certificate. Paste the CA certificate in PEM form; a private key is refused."
+					mono
+					spellCheck={false}
+					autoComplete="off"
+					value={values.ca_certificate}
+					disabled={locked.has("ca_certificate")}
+					onChange={(event) => edit({ ca_certificate: event.target.value })}
+				/>
+			</FilterItem>
+			<FilterItem
+				className={classes.trust}
+				terms={[
+					"Trust all certificates (no verification)",
+					"smtp.trust_all_certificates",
+					"Trusting all certificates means the relay's certificate and name are not checked",
+					values.trust_all_certificates ? "on" : "off",
+				]}
+				changed={edited("trust_all_certificates")}
+			>
 				<Switch
 					label="Trust all certificates (no verification)"
 					checked={values.trust_all_certificates}
@@ -229,7 +278,7 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange, saveVariant 
 					Trusting all certificates means the relay's certificate and name are not checked. The connection is encrypted, but anyone on the path can
 					pretend to be the relay. Prefer pasting its CA certificate above.
 				</Alert>
-			</div>
+			</FilterItem>
 
 			<Stack direction="row" gap="sm">
 				<Button variant={saveVariant} pending={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>
@@ -238,8 +287,17 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange, saveVariant 
 				<Button intent="neutral" pending={validate.isPending} disabled={values.host.trim() === ""} onClick={() => validate.mutate()}>
 					Validate
 				</Button>
+				{hiddenChanges > 0 ? (
+					<Text as="span" tone="muted">
+						Unsaved changes, {hiddenChanges} hidden
+					</Text>
+				) : null}
 			</Stack>
-			{save.isError ? <Alert tone="error">{errorText(save.error)}</Alert> : null}
+			{save.isError ? (
+				<FilterItem terms={null} error>
+					<Alert tone="error">{errorText(save.error)}</Alert>
+				</FilterItem>
+			) : null}
 			{save.isSuccess && !dirty ? (
 				<Text role="status" tone="success">
 					Saved.
@@ -248,26 +306,28 @@ function SmtpFields({ settings, defaultRecipient, onVerifiedChange, saveVariant 
 			{validate.isError ? <Alert tone="error">{errorText(validate.error)}</Alert> : null}
 			{check ? <StageList result={check} /> : null}
 
-			<FormRow
-				actions={
-					<Button
-						pending={sendTest.isPending}
-						disabled={recipient.trim() === "" || values.host.trim() === "" || values.from_address.trim() === ""}
-						onClick={() => sendTest.mutate()}
-					>
-						Send test email
-					</Button>
-				}
-			>
-				<TextField
-					label="Send test email to"
-					name="smtp-test-recipient"
-					type="email"
-					autoComplete="email"
-					value={recipient}
-					onChange={(event) => setRecipient(event.target.value)}
-				/>
-			</FormRow>
+			<FilterItem terms={["Send test email to", recipient]}>
+				<FormRow
+					actions={
+						<Button
+							pending={sendTest.isPending}
+							disabled={recipient.trim() === "" || values.host.trim() === "" || values.from_address.trim() === ""}
+							onClick={() => sendTest.mutate()}
+						>
+							Send test email
+						</Button>
+					}
+				>
+					<TextField
+						label="Send test email to"
+						name="smtp-test-recipient"
+						type="email"
+						autoComplete="email"
+						value={recipient}
+						onChange={(event) => setRecipient(event.target.value)}
+					/>
+				</FormRow>
+			</FilterItem>
 			{sendTest.isError ? <Alert tone="error">{errorText(sendTest.error)}</Alert> : null}
 			{sent ? <SendResult result={sent} /> : null}
 		</div>

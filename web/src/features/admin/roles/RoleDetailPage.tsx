@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { ActionBar, Section } from "@/components/layout";
+import { CollapsibleSection, FilterItem, PageFilterBar, PageFilterScope, useHiddenChanges, usePageFilter, useSectionState } from "@/components/filter";
+import { ActionBar } from "@/components/layout";
 import { Alert, Badge, Button, ConfirmDestructive, ErrorState, Skeleton, Switch, Text, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -27,6 +28,9 @@ function RoleEditor({ role, canManage, actorIsAdmin, actorVerbs }: Omit<RoleDeta
 	const [verbs, setVerbs] = useState<string[]>(role.verbs);
 	const [requireMfa, setRequireMfa] = useState(role.require_mfa);
 	const editable = canManage && !role.admin;
+	const filter = usePageFilter();
+	const sections = useSectionState("admin-role");
+	const hiddenChanges = useHiddenChanges(filter);
 	const save = useMutation({
 		mutationFn: () =>
 			rolesApi.update(role.id, {
@@ -59,64 +63,86 @@ function RoleEditor({ role, canManage, actorIsAdmin, actorVerbs }: Omit<RoleDeta
 				</>
 			}
 		>
-			<Section title="Details">
-				{role.admin ? <Alert role="note">The Admin role holds every permission and cannot be edited.</Alert> : null}
-				<TextField label="Name" value={name} maxLength={64} disabled={!editable || role.builtin} onChange={(event) => setName(event.target.value)} />
-				<TextField
-					label="Description"
-					value={description}
-					maxLength={256}
-					disabled={!canManage}
-					onChange={(event) => setDescription(event.target.value)}
-				/>
-				{actorIsAdmin ? (
-					<div>
-						<Switch label="Require MFA for holders of this role" checked={requireMfa} onCheckedChange={setRequireMfa} />
-						<Text tone="muted" size="sm">
-							People holding the role must enroll an authenticator app at their next request. Off by default, including for Admin.
-						</Text>
-					</div>
-				) : role.require_mfa ? (
-					<Text tone="muted" size="sm">
-						Holders of this role must enroll MFA. Only Admins change this.
-					</Text>
-				) : null}
-			</Section>
-			{role.admin ? null : (
-				<Section title="Permissions">
-					<PermissionChecklist
-						label="Permissions"
-						selected={verbs}
-						onChange={setVerbs}
-						readOnly={!editable}
-						{...(actorIsAdmin ? {} : { editableVerbs: actorVerbs })}
-					/>
-				</Section>
-			)}
-			<ActionError error={save.error ?? remove.error} />
-			{canManage ? (
-				<ActionBar sticky>
-					<Button variant="filled" pending={save.isPending} onClick={() => save.mutate()}>
-						Save
-					</Button>
-				</ActionBar>
-			) : null}
-			{canManage && !role.builtin ? (
-				<Section title="Danger zone" tone="error">
-					<Text tone="muted" size="sm">
-						Accounts holding the role lose its permissions.
-					</Text>
-					<div>
-						<ConfirmDestructive
-							targetName={role.name}
-							verb="Delete"
-							consequences="Accounts holding the role lose its permissions."
-							onConfirm={() => remove.mutateAsync()}
-							trigger={<Button intent="error">Delete role</Button>}
+			<PageFilterScope filter={filter} sections={sections}>
+				<PageFilterBar filter={filter} sections={sections} />
+				<CollapsibleSection id="role-details" title="Details">
+					{role.admin ? <Alert role="note">The Admin role holds every permission and cannot be edited.</Alert> : null}
+					<FilterItem terms={["Name", name]} changed={name !== role.name}>
+						<TextField
+							label="Name"
+							value={name}
+							maxLength={64}
+							disabled={!editable || role.builtin}
+							onChange={(event) => setName(event.target.value)}
 						/>
-					</div>
-				</Section>
-			) : null}
+					</FilterItem>
+					<FilterItem terms={["Description", description]} changed={description !== role.description}>
+						<TextField
+							label="Description"
+							value={description}
+							maxLength={256}
+							disabled={!canManage}
+							onChange={(event) => setDescription(event.target.value)}
+						/>
+					</FilterItem>
+					{actorIsAdmin ? (
+						<FilterItem
+							terms={[
+								"Require MFA for holders of this role",
+								"require_mfa",
+								"People holding the role must enroll an authenticator app at their next request",
+								requireMfa ? "on" : "off",
+							]}
+							changed={requireMfa !== role.require_mfa}
+						>
+							<Switch label="Require MFA for holders of this role" checked={requireMfa} onCheckedChange={setRequireMfa} />
+							<Text tone="muted" size="sm">
+								People holding the role must enroll an authenticator app at their next request. Off by default, including for Admin.
+							</Text>
+						</FilterItem>
+					) : role.require_mfa ? (
+						<Text tone="muted" size="sm">
+							Holders of this role must enroll MFA. Only Admins change this.
+						</Text>
+					) : null}
+				</CollapsibleSection>
+				{role.admin ? null : (
+					<CollapsibleSection id="role-permissions" title="Permissions">
+						<PermissionChecklist
+							label="Permissions"
+							savedVerbs={role.verbs}
+							selected={verbs}
+							onChange={setVerbs}
+							readOnly={!editable}
+							{...(actorIsAdmin ? {} : { editableVerbs: actorVerbs })}
+						/>
+					</CollapsibleSection>
+				)}
+				<ActionError error={save.error ?? remove.error} />
+				{canManage ? (
+					<ActionBar sticky status={hiddenChanges > 0 ? `Unsaved changes, ${hiddenChanges} hidden` : undefined}>
+						<Button variant="filled" pending={save.isPending} onClick={() => save.mutate()}>
+							Save
+						</Button>
+					</ActionBar>
+				) : null}
+				{canManage && !role.builtin ? (
+					<CollapsibleSection id="role-danger" title="Danger zone" tone="error" searchContent>
+						<Text tone="muted" size="sm">
+							Accounts holding the role lose its permissions.
+						</Text>
+						<div>
+							<ConfirmDestructive
+								targetName={role.name}
+								verb="Delete"
+								consequences="Accounts holding the role lose its permissions."
+								onConfirm={() => remove.mutateAsync()}
+								trigger={<Button intent="error">Delete role</Button>}
+							/>
+						</div>
+					</CollapsibleSection>
+				) : null}
+			</PageFilterScope>
 		</AdminPage>
 	);
 }

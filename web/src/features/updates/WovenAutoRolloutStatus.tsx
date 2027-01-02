@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { SimpleTable } from "@/components/data";
-import { Section } from "@/components/layout";
+import { CollapsibleSection } from "@/components/filter";
 import { Alert, Badge, type BadgeTone, Button, ErrorState, Skeleton, Text, useToast } from "@/components/ui";
 import { describeReason } from "@/features/hosts/wovenUpdate";
 import { api, unwrap } from "@/lib/api/client";
@@ -69,7 +69,10 @@ export function WovenAutoRolloutStatus() {
 	const eligible = view.preview.filter((host) => host.eligible);
 	const skipped = view.preview.filter((host) => !host.eligible);
 	return (
-		<Section
+		<CollapsibleSection
+			id="updates-rollout"
+			searchContent
+			error={act.isError}
 			title="Automatic Woven updates"
 			actions={<Badge tone={view.enabled ? "success" : "neutral"}>{view.enabled ? "on" : "off"}</Badge>}
 			footer={
@@ -161,6 +164,6 @@ export function WovenAutoRolloutStatus() {
 					</ul>
 				</details>
 			) : null}
-		</Section>
+		</CollapsibleSection>
 	);
 }

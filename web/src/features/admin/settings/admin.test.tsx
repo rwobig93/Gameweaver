@@ -119,11 +119,86 @@ describe("shell banners", () => {
 
 describe("SettingsForm", () => {
 	beforeEach(() => {
+		window.sessionStorage.clear();
 		vi.spyOn(adminSettingsApi, "list").mockResolvedValue(listing());
 	});
 
-	it("disables an environment-forced setting and explains why", async () => {
+	async function renderOpen(): Promise<void> {
 		await renderWithApp(<SettingsForm />);
+		await userEvent.click(await screen.findByRole("button", { name: "Expand all" }));
+	}
+
+	const filterBox = () => screen.findByRole("searchbox", { name: "Filter this page" });
+
+	it("starts with every section closed and keeps what was opened", async () => {
+		const { unmount } = await renderWithApp(<SettingsForm />);
+		const files = await screen.findByRole("button", { name: "Files" });
+		expect(files).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByRole("spinbutton", { name: "Largest upload (bytes)" })).toBeNull();
+		await userEvent.click(files);
+		expect(screen.getByRole("spinbutton", { name: "Largest upload (bytes)" })).toBeInTheDocument();
+		unmount();
+		await renderWithApp(<SettingsForm />);
+		expect(await screen.findByRole("button", { name: "Files" })).toHaveAttribute("aria-expanded", "true");
+		await userEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+		expect(screen.getByRole("button", { name: "Files" })).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it.each(["files.max_upload", "largest UPLOAD", "about files", "upload 10"])("shows a field of a closed section for %s", async (text) => {
+		await renderWithApp(<SettingsForm />);
+		await userEvent.type(await filterBox(), text);
+		expect(screen.getByRole("spinbutton", { name: "Largest upload (bytes)" })).toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: "Authentication" })).toBeNull();
+		expect(screen.queryByRole("spinbutton", { name: "Finished activity history (days)" })).toBeNull();
+		expect(screen.getAllByRole("status")[0]).toHaveTextContent("1 match");
+		await userEvent.clear(await filterBox());
+		expect(screen.getByRole("button", { name: "Files" })).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("never finds a setting by a secret value, stored or typed", async () => {
+		const settings = [entry("net.proxy_password", { type: "string", max_len: 40 }, "storedvalue", { sensitive: true })];
+		vi.spyOn(adminSettingsApi, "list").mockResolvedValue({ groups: [{ name: "all", settings }] } as unknown as SettingsListing);
+		await renderOpen();
+		await userEvent.type(screen.getByLabelText("Proxy password", { selector: "input" }), "typedvalue");
+		const box = await filterBox();
+		for (const text of ["storedvalue", "typedvalue"]) {
+			await userEvent.clear(box);
+			await userEvent.type(box, text);
+			expect(screen.getAllByRole("status")[0]).toHaveTextContent("No matches");
+		}
+	});
+
+	it("opens a closed section for a refused save and focuses the field", async () => {
+		const { SettingsRejected } = await import("./api");
+		const { ApiError } = await import("@/lib/api/errors");
+		vi.spyOn(adminSettingsApi, "save").mockRejectedValue(
+			new SettingsRejected(new ApiError(400, "validation", "refused", "r1"), { "files.max_upload_bytes": "must be between 1 and 100" }),
+		);
+		await renderOpen();
+		const field = screen.getByRole("spinbutton", { name: "Largest upload (bytes)" });
+		await userEvent.clear(field);
+		await userEvent.type(field, "500");
+		await userEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+		expect(screen.getByText("Unsaved changes, 1 hidden")).toBeInTheDocument();
+		await userEvent.type(await filterBox(), "retention");
+		await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+		await waitFor(() => expect(field).toHaveFocus());
+		expect(screen.getByRole("button", { name: "Files" })).toHaveAttribute("aria-expanded", "true");
+	});
+
+	it("keeps the danger zone open while it holds changes that are not applied", async () => {
+		await renderWithApp(<SettingsForm />);
+		const zone = await screen.findByRole("button", { name: "Danger zone" });
+		await userEvent.click(zone);
+		await userEvent.click(screen.getByRole("switch", { name: "Sign in with a provider only" }));
+		await userEvent.click(zone);
+		expect(zone).toHaveAttribute("aria-expanded", "true");
+		await userEvent.type(await filterBox(), "upload");
+		expect(screen.getByRole("switch", { name: "Sign in with a provider only" })).toBeInTheDocument();
+	});
+
+	it("disables an environment-forced setting and explains why", async () => {
+		await renderOpen();
 		const field = await screen.findByLabelText("Forced");
 		expect(field).toBeDisabled();
 		expect(screen.getByText(/set by the environment variable GW_SETTING__JOBS__FORCED/)).toBeInTheDocument();
@@ -131,7 +206,7 @@ describe("SettingsForm", () => {
 
 	it("saves only the changed regular settings", async () => {
 		const save = vi.spyOn(adminSettingsApi, "save").mockResolvedValue();
-		await renderWithApp(<SettingsForm />);
+		await renderOpen();
 		const field = await screen.findByLabelText("Largest upload (bytes)");
 		await userEvent.clear(field);
 		await userEvent.type(field, "42");
@@ -141,7 +216,7 @@ describe("SettingsForm", () => {
 
 	it("asks for confirmation with the lockout warning before enabling SSO-only", async () => {
 		const save = vi.spyOn(adminSettingsApi, "save").mockResolvedValue();
-		await renderWithApp(<SettingsForm />);
+		await renderOpen();
 		await userEvent.click(await screen.findByRole("switch", { name: "Sign in with a provider only" }));
 		await userEvent.click(screen.getByRole("button", { name: "Apply danger zone changes" }));
 		const dialog = await screen.findByRole("alertdialog");
@@ -159,7 +234,7 @@ describe("SettingsForm", () => {
 				"files.max_upload_bytes": "must be between 1 and 100",
 			}),
 		);
-		await renderWithApp(<SettingsForm />);
+		await renderOpen();
 		const field = await screen.findByLabelText("Largest upload (bytes)");
 		await userEvent.clear(field);
 		await userEvent.type(field, "500");

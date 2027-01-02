@@ -1,3 +1,4 @@
+import { filterTerms, matchesFilter } from "@/components/filter";
 import { formatDateTime } from "@/lib/format/dateTime";
 import type { IpRuleView } from "./api";
 
@@ -9,9 +10,11 @@ export interface RuleFilters {
 	action: ActionFilter;
 	source: SourceFilter;
 	status: StatusFilter;
+	/** Words that each occur in the address, reason, author, source or action. */
+	text: string;
 }
 
-export const NO_FILTERS: RuleFilters = { action: "all", source: "all", status: "all" };
+export const NO_FILTERS: RuleFilters = { action: "all", source: "all", status: "all", text: "" };
 
 /** Expiry choices of a new rule, in seconds; `never` keeps the rule until it is removed. */
 export const EXPIRY_OPTIONS: readonly { value: string; label: string; seconds: number | null }[] = [
@@ -24,8 +27,10 @@ export const EXPIRY_OPTIONS: readonly { value: string; label: string; seconds: n
 
 /** The rules matching every filter, in the server's order. */
 export function filterRules(rules: readonly IpRuleView[], filters: RuleFilters): IpRuleView[] {
+	const terms = filterTerms(filters.text);
 	return rules.filter(
 		(rule) =>
+			matchesFilter([rule.cidr, rule.reason, rule.created_by_name, rule.source === "auto" ? "Automatic" : "Manual", rule.action], terms) &&
 			(filters.action === "all" || rule.action === filters.action) &&
 			(filters.source === "all" || rule.source === filters.source) &&
 			(filters.status === "all" || (filters.status === "active") === rule.active),
@@ -48,5 +53,5 @@ export function expiryText(rule: IpRuleView): string {
 
 /** True when the filters hide some rules. */
 export function isFiltered(filters: RuleFilters): boolean {
-	return filters.action !== "all" || filters.source !== "all" || filters.status !== "all";
+	return filters.action !== "all" || filters.source !== "all" || filters.status !== "all" || filterTerms(filters.text).length > 0;
 }

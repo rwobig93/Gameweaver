@@ -1,3 +1,4 @@
+import { FilterItem, type FilterText } from "@/components/filter";
 import { Alert, Button, PasswordField, Select, Switch, Text, TextArea, TextField } from "@/components/ui";
 import classes from "../Admin.module.css";
 import { optionName, settingName } from "../labels";
@@ -23,6 +24,23 @@ function describe(entry: SettingEntry): string {
 		notes.push(`Read-only: ${entry.read_only_reason}.`);
 	}
 	return notes.join(" ");
+}
+
+/** What the page filter finds the field by: what it shows, and its value unless the setting is sensitive. */
+function searchTerms(entry: SettingEntry, value: unknown): FilterText {
+	const shown = (item: unknown): FilterText => {
+		if (typeof item === "boolean") {
+			return item ? "on" : "off";
+		}
+		if (Array.isArray(item)) {
+			return item.map(shown);
+		}
+		if (typeof item === "string") {
+			return [item, optionName(entry.key, item)];
+		}
+		return typeof item === "number" ? item : item ? JSON.stringify(item) : null;
+	};
+	return [settingName(entry.key), entry.key, describe(entry), entry.sensitive ? null : shown(value)];
 }
 
 function listText(value: unknown): string {
@@ -148,7 +166,12 @@ export function SettingField({ entry, draft, error, onChange }: SettingFieldProp
 	})();
 
 	return (
-		<div className={`${classes.block} ${kind.type === "bool" ? "" : classes.stretch}`}>
+		<FilterItem
+			className={`${classes.block} ${kind.type === "bool" ? "" : classes.stretch}`}
+			terms={searchTerms(entry, value)}
+			changed={edited}
+			error={error !== undefined}
+		>
 			{control}
 			{canReset ? (
 				<div>
@@ -162,6 +185,6 @@ export function SettingField({ entry, draft, error, onChange }: SettingFieldProp
 					The default will be restored when you save.
 				</Text>
 			) : null}
-		</div>
+		</FilterItem>
 	);
 }

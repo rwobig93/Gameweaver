@@ -1,3 +1,4 @@
+import { FilterItem } from "@/components/filter";
 import { SafeRichText } from "@/components/safe";
 import { Alert, Select, Switch, Text, TextArea } from "@/components/ui";
 import classes from "../Admin.module.css";
@@ -25,49 +26,53 @@ export function BannerEditor({ entry, title, draft, error, onChange }: BannerEdi
 	const bytes = byteLength(banner.markdown);
 	const set = (patch: Partial<BannerValue>): void => onChange(entry.key, { ...banner, ...patch });
 
+	const terms = [title, entry.key, entry.description, banner.enabled ? "on" : "off", banner.level, banner.markdown, entry.read_only_reason];
+
 	return (
-		<fieldset className={`${classes.block} ${classes.stretch}`} disabled={disabled}>
-			<legend className="gw-sr-only">{title}</legend>
-			<div className={classes.between}>
-				<Switch
-					label={`Show the ${title.toLowerCase()}`}
-					checked={banner.enabled}
-					disabled={disabled}
-					onCheckedChange={(enabled) => set({ enabled })}
-				/>
-				<Text as="span" tone="muted" size="sm" mono>
-					{entry.key}
-				</Text>
-			</div>
-			<Select
-				label={`${title} level`}
-				showLabel
-				options={LEVEL_OPTIONS}
-				value={banner.level}
-				disabled={disabled}
-				onValueChange={(level) => set({ level: level as BannerLevel })}
-			/>
-			<TextArea
-				label={`${title} text`}
-				hint={`Markdown with links, bold, italic and code. ${bytes} of ${MAX_MARKDOWN_BYTES} bytes. ${entry.read_only_reason ?? ""}`}
-				error={error}
-				mono
-				rows={3}
-				spellCheck
-				value={banner.markdown}
-				disabled={disabled}
-				onChange={(event) => set({ markdown: event.target.value })}
-			/>
-			{banner.markdown.trim() !== "" ? (
-				<>
-					<Text tone="muted" size="sm">
-						Preview
+		<FilterItem terms={terms} changed={draft !== undefined} error={error !== undefined}>
+			<fieldset className={`${classes.block} ${classes.stretch}`} disabled={disabled}>
+				<legend className="gw-sr-only">{title}</legend>
+				<div className={classes.between}>
+					<Switch
+						label={`Show the ${title.toLowerCase()}`}
+						checked={banner.enabled}
+						disabled={disabled}
+						onCheckedChange={(enabled) => set({ enabled })}
+					/>
+					<Text as="span" tone="muted" size="sm" mono>
+						{entry.key}
 					</Text>
-					<Alert tone={banner.level} role="note">
-						<SafeRichText source={banner.markdown} profile="banner" />
-					</Alert>
-				</>
-			) : null}
-		</fieldset>
+				</div>
+				<Select
+					label={`${title} level`}
+					showLabel
+					options={LEVEL_OPTIONS}
+					value={banner.level}
+					disabled={disabled}
+					onValueChange={(level) => set({ level: level as BannerLevel })}
+				/>
+				<TextArea
+					label={`${title} text`}
+					hint={`Markdown with links, bold, italic and code. ${bytes} of ${MAX_MARKDOWN_BYTES} bytes. ${entry.read_only_reason ?? ""}`}
+					error={error}
+					mono
+					rows={3}
+					spellCheck
+					value={banner.markdown}
+					disabled={disabled}
+					onChange={(event) => set({ markdown: event.target.value })}
+				/>
+				{banner.markdown.trim() !== "" ? (
+					<>
+						<Text tone="muted" size="sm">
+							Preview
+						</Text>
+						<Alert tone={banner.level} role="note">
+							<SafeRichText source={banner.markdown} profile="banner" />
+						</Alert>
+					</>
+				) : null}
+			</fieldset>
+		</FilterItem>
 	);
 }

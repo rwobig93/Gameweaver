@@ -64,6 +64,7 @@ export function ListToolbar({
 						type="search"
 						value={text}
 						autoComplete="off"
+						spellCheck={false}
 						maxLength={200}
 						onChange={(event) => onTextChange(event.target.value)}
 						adornment={<MdSearch aria-hidden="true" />}

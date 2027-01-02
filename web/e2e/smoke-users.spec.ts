@@ -75,6 +75,7 @@ test.describe("users and sessions against the real server", () => {
 		const found = await admin.call<{ items: Array<{ id: string; username: string }> }>("GET", "/api/v1/users?q=invitee");
 		const id = found.body.items.find((user) => user.username === "invitee")?.id ?? "";
 		await page.goto(`/admin/users/${id}`);
+		await page.getByRole("button", { name: "Expand all" }).click();
 		const roles = page.getByRole("group", { name: /^Roles of/ });
 		await roles.getByLabel("Operator").click();
 		await expect(roles.getByLabel("Operator")).toBeChecked();
@@ -97,6 +98,7 @@ test.describe("users and sessions against the real server", () => {
 		const adminPage = await pageFor(browser, admin);
 		await adminPage.goto(`/admin/users/${person.id}`);
 		await expect(adminPage.getByText("MFA enrolled")).toBeVisible();
+		await adminPage.getByRole("button", { name: "Expand all" }).click();
 		await adminPage.getByRole("button", { name: "Reset MFA" }).click();
 		await adminPage.getByRole("alertdialog").getByRole("button", { name: "Reset MFA" }).click();
 		await expect(adminPage.getByText("MFA enrolled")).toHaveCount(0);
@@ -127,6 +129,7 @@ test.describe("users and sessions against the real server", () => {
 
 		const adminPage = await pageFor(browser, admin);
 		await adminPage.goto(`/admin/users/${person.id}`);
+		await adminPage.getByRole("button", { name: "Expand all" }).click();
 		await adminPage.getByRole("button", { name: "Disable account" }).click();
 		await adminPage.getByRole("alertdialog").getByRole("button", { name: "Disable" }).click();
 		await expect(adminPage.getByRole("button", { name: "Enable account" })).toBeVisible();

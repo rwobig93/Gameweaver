@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { CardGrid, EntityCard } from "@/components/data";
+import { CardGrid, EntityCard, ListToolbar } from "@/components/data";
+import { filterTerms, matchesFilter } from "@/components/filter";
 import { Section } from "@/components/layout";
 import {
 	Alert,
@@ -224,6 +225,7 @@ function ChannelRow({ channel, labels, ops, scope }: { channel: Channel; labels:
  */
 export function ChannelsPage({ scope = "admin" }: { scope?: ChannelScope }) {
 	const [adding, setAdding] = useState(false);
+	const [text, setText] = useState("");
 	const ops = opsFor(scope);
 	const channels = useQuery({ queryKey: ops.key, queryFn: () => ops.list(), retry: false, staleTime: 0 });
 	const prefs = useQuery({ queryKey: queryKeys.notifications.preferences(), queryFn: () => notificationsApi.preferences(), retry: false });
@@ -237,9 +239,28 @@ export function ChannelsPage({ scope = "admin" }: { scope?: ChannelScope }) {
 	const labels = new Map(prefs.data.events.map((event) => [event.id, event.label]));
 	// Update notices are about the installation, not about anything an account owns.
 	const choices = scope === "own" ? prefs.data.events.filter((event) => event.id !== "update_available") : prefs.data.events;
+	const terms = filterTerms(text);
+	const shown = new Set(
+		channels.data
+			.filter((channel) =>
+				matchesFilter(
+					[
+						channel.name,
+						channel.kind,
+						channel.host,
+						channel.enabled ? "Enabled" : "Disabled",
+						scope === "admin" && channel.owner_id ? "Personal" : null,
+						channel.events.map((id) => labels.get(id) ?? id),
+					],
+					terms,
+				),
+			)
+			.map((channel) => channel.id),
+	);
 
 	return (
 		<>
+			{channels.data.length > 0 ? <ListToolbar searchLabel="Search channels" text={text} onTextChange={setText} /> : null}
 			{adding ? <ChannelForm events={choices} ops={ops} onDone={() => setAdding(false)} /> : null}
 			<Section
 				title="Channels"
@@ -262,10 +283,14 @@ export function ChannelsPage({ scope = "admin" }: { scope?: ChannelScope }) {
 				) : (
 					<CardGrid size="list" aria-label="Channels">
 						{channels.data.map((channel) => (
-							<ChannelRow key={channel.id} channel={channel} labels={labels} ops={ops} scope={scope} />
+							// Hidden rather than left out, so a card keeps the result of its test message
+							<div key={channel.id} hidden={!shown.has(channel.id)}>
+								<ChannelRow channel={channel} labels={labels} ops={ops} scope={scope} />
+							</div>
 						))}
 					</CardGrid>
 				)}
+				{channels.data.length > 0 && shown.size === 0 ? <Text tone="muted">No channels match</Text> : null}
 			</Section>
 		</>
 	);

@@ -41,14 +41,21 @@ const ROLES = [
 	{ id: "viewer", name: "Viewer", description: "", builtin: true, admin: false, require_mfa: false, version: 1, verbs: [] },
 ];
 
+/** The account page's sections are closed at first. */
+async function openSections(): Promise<void> {
+	await userEvent.click(await screen.findByRole("button", { name: "Expand all" }));
+}
+
 describe("UserDetailPage", () => {
 	beforeEach(() => {
+		window.sessionStorage.clear();
 		vi.spyOn(usersApi, "roles").mockResolvedValue(ROLES);
 	});
 
 	it("hides the Admin role choice and Admin-only actions from a non-Admin actor", async () => {
 		vi.spyOn(usersApi, "get").mockResolvedValue(detail({ admin: true, roles: [ADMIN_ROLE_ID] }, false));
 		await renderWithApp(<UserDetailPage userId="u2" selfId="u1" actorIsAdmin={false} smtpRequired={false} />);
+		await openSections();
 		expect(await screen.findByText(/you can look at it but not change it/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Reset password" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "Reset MFA" })).toBeNull();
@@ -59,6 +66,7 @@ describe("UserDetailPage", () => {
 	it("offers the access actions to an actor who can manage the account, but not disabling oneself", async () => {
 		const get = vi.spyOn(usersApi, "get").mockResolvedValue(detail());
 		const { unmount } = await renderWithApp(<UserDetailPage userId="u2" selfId="u1" actorIsAdmin smtpRequired={false} />);
+		await openSections();
 		expect(await screen.findByRole("button", { name: "Reset password" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Reset MFA" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Disable account" })).toBeInTheDocument();
@@ -75,6 +83,7 @@ describe("UserDetailPage", () => {
 			.spyOn(usersApi, "assignRole")
 			.mockRejectedValue(new ApiError(403, "grant_exceeds_actor", "that role has permissions you do not hold", "req-9"));
 		await renderWithApp(<UserDetailPage userId="u2" selfId="u1" actorIsAdmin smtpRequired={false} />);
+		await openSections();
 		await userEvent.click(await screen.findByRole("checkbox", { name: /Viewer/ }));
 		await waitFor(() => expect(assign).toHaveBeenCalledWith("u2", "viewer"));
 		expect(await screen.findByRole("alert")).toHaveTextContent("that role has permissions you do not hold (request id req-9)");
@@ -88,6 +97,7 @@ describe("UserDetailPage", () => {
 			expires_at: "2026-12-21T00:00:00Z",
 		});
 		await renderWithApp(<UserDetailPage userId="u2" selfId="u1" actorIsAdmin smtpRequired={false} />);
+		await openSections();
 		await userEvent.click(await screen.findByRole("button", { name: "Reset password" }));
 		const dialog = await screen.findByRole("dialog");
 		expect(within(dialog).queryByTestId("reset-link")).toBeNull();
@@ -98,6 +108,7 @@ describe("UserDetailPage", () => {
 	it("explains why the emailed reset is unavailable while email is not set up", async () => {
 		vi.spyOn(usersApi, "get").mockResolvedValue(detail());
 		await renderWithApp(<UserDetailPage userId="u2" selfId="u1" actorIsAdmin smtpRequired />);
+		await openSections();
 		await userEvent.click(await screen.findByRole("button", { name: "Reset password" }));
 		expect(await screen.findByRole("button", { name: "Email a reset link" })).toBeDisabled();
 	});

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 import { SimpleTable } from "@/components/data";
+import { CollapsibleSection, FilterItem } from "@/components/filter";
 import { Section } from "@/components/layout";
 import { Alert, Badge, Button, Checkbox, CodeBlock, ConfirmDestructive, ErrorState, FormRow, Skeleton, Text, TextField } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
@@ -67,7 +68,7 @@ export function ServiceAccountTokens({ accountId }: { accountId: string }) {
 	return (
 		<>
 			{created ? <TokenSecret created={created} onDone={() => setCreated(null)} /> : null}
-			<Section title="API tokens" flush>
+			<CollapsibleSection id="user-tokens" title="API tokens" flush searchContent error={revoke.isError}>
 				<div className={classes.block}>
 					<Text tone="muted" size="sm">
 						Prefer a few scopes over many. A token cannot carry a permission the account does not hold, and a token covering every permission acts
@@ -125,9 +126,11 @@ export function ServiceAccountTokens({ accountId }: { accountId: string }) {
 						<ActionError error={revoke.error} />
 					</div>
 				) : null}
-			</Section>
-			<Section
+			</CollapsibleSection>
+			<CollapsibleSection
+				id="user-token-issue"
 				title="Issue a token"
+				error={mint.isError}
 				footer={
 					<Button type="submit" form={formId} variant="filled" pending={mint.isPending} disabled={name.trim() === "" || scopes.length === 0}>
 						Issue token
@@ -135,14 +138,23 @@ export function ServiceAccountTokens({ accountId }: { accountId: string }) {
 				}
 			>
 				<form id={formId} onSubmit={submit} className={classes.form} aria-label="Issue a token">
-					<FormRow>
-						<TextField label="Token name" required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} />
-						<TextField label="Lifetime in days" type="number" min={1} max={365} value={days} onChange={(event) => setDays(event.target.value)} />
-					</FormRow>
+					<FilterItem terms={["Token name", name, "Lifetime in days", days]}>
+						<FormRow>
+							<TextField label="Token name" required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} />
+							<TextField
+								label="Lifetime in days"
+								type="number"
+								min={1}
+								max={365}
+								value={days}
+								onChange={(event) => setDays(event.target.value)}
+							/>
+						</FormRow>
+					</FilterItem>
 					<PermissionChecklist label="Token scopes" selected={scopes} onChange={setScopes} />
 					<ActionError error={mint.error} />
 				</form>
-			</Section>
+			</CollapsibleSection>
 		</>
 	);
 }

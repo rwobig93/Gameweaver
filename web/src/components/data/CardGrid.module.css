@@ -34,4 +34,9 @@
 	.item {
 		min-width: 0;
 	}
+
+	/* A card the page filter hides takes its list item with it */
+	.item:has(> [hidden]:only-child) {
+		display: none;
+	}
 }

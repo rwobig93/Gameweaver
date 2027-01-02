@@ -22,10 +22,18 @@ Open **Admin** to manage the server. You see only the pages your permissions all
 
 To back up Gameweaver itself, see [back up and recover](backup-and-recovery.md)
 
+## Find a setting
+
+Type in **Filter this page** at the top of a settings or admin page. Only the fields that match stay, by name, key, description or value. Passwords and other secrets are never matched by their value
+
+On pages with several sections, such as **Settings**, **Email** and **Updates**, the sections are closed at first. Select a title to open one, or choose **Expand all** or **Collapse all**. A section with an unsaved change or a failed save opens by itself
+
+The pages for roles, IP rules and notification channels have a search box for their list
+
 ## Change settings
 
 1. Open **Admin > Settings**
-2. Change the values you need
+2. Open a section, or type in the filter, and change the values you need
 3. Choose **Save changes**
 
 Nothing is applied unless every value is valid. **Restore default** resets a value on the next save. **Discard changes** drops your edits

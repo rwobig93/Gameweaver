@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { type KeyValueItem, KeyValueList } from "@/components/data";
-import { Section, Stack } from "@/components/layout";
+import { CollapsibleSection, FilterItem, type FilterText } from "@/components/filter";
+import { Stack } from "@/components/layout";
 import { Alert, AlertDialog, Badge, type BadgeTone, Button, ErrorState, Skeleton, Text, useToast } from "@/components/ui";
 import { CATALOG_JOB, type CatalogStatus, catalogApi } from "@/features/games/catalogApi";
 import { useCan } from "@/features/shell/useCan";
@@ -39,6 +40,26 @@ const WITH_REASON: readonly CatalogStatus["status"][] = ["failed", "needs_newer_
 
 function time(value: string | null): string {
 	return value ? formatDateTime(value) : "Never";
+}
+
+function statusTerms(status: CatalogStatus): FilterText {
+	const state = STATES[status.status];
+	return [
+		state.label,
+		state.text,
+		status.message,
+		"Last checked",
+		"Last successful check",
+		"Source in use",
+		"Published",
+		"Commit",
+		"Games",
+		"Sync now",
+		status.commit,
+		SITES[status.used_site ?? ""],
+		status.sites.map((site) => site.error),
+		status.skipped.map((item) => [item.entry, item.reason]),
+	];
 }
 
 function StatusFacts({ status }: { status: CatalogStatus }) {
@@ -114,13 +135,21 @@ function CatalogState({ unsaved }: { unsaved: boolean }) {
 	});
 
 	if (query.isPending) {
-		return <Skeleton shape="block" />;
+		return (
+			<div className={classes.block}>
+				<Skeleton shape="block" />
+			</div>
+		);
 	}
 	if (query.isError) {
-		return <ErrorState message={describeError(query.error).message} onRetry={() => void query.refetch()} />;
+		return (
+			<div className={classes.block}>
+				<ErrorState message={describeError(query.error).message} onRetry={() => void query.refetch()} />
+			</div>
+		);
 	}
 	return (
-		<Stack>
+		<FilterItem className={classes.block} terms={statusTerms(query.data)}>
 			<StatusFacts status={query.data} />
 			{can("jobs.manage") ? (
 				<Stack direction="row" gap="sm">
@@ -134,7 +163,7 @@ function CatalogState({ unsaved }: { unsaved: boolean }) {
 					) : null}
 				</Stack>
 			) : null}
-		</Stack>
+		</FilterItem>
 	);
 }
 
@@ -204,21 +233,23 @@ export function GameCatalogSection({ entries, draft, field, onChange }: GameCata
 	const shown = entries.filter((entry) => entry.key !== "catalog.custom_unsigned_url" && (custom || !entry.key.startsWith("catalog.custom_")));
 
 	return (
-		<Section title="Game catalog" flush>
-			<div className={classes.block}>
-				<CatalogState unsaved={entries.some((entry) => draft[entry.key] !== undefined)} />
-			</div>
+		<CollapsibleSection id="settings-game-catalog" title="Game catalog" flush>
+			<CatalogState unsaved={entries.some((entry) => draft[entry.key] !== undefined)} />
 			{shown.map(field)}
 			{custom && unsigned && url !== "" && effective("catalog.custom_minisign_pubkey") === "" ? (
-				<div className={classes.block}>
+				<FilterItem
+					className={classes.block}
+					terms={[unsigned.key, unsigned.description, url, "signature"]}
+					changed={draft[unsigned.key] !== undefined}
+				>
 					<UnsignedConfirmation
 						url={url}
 						confirmed={effective("catalog.custom_unsigned_url") === url}
 						readOnly={unsigned.read_only}
 						onChange={(value) => onChange(unsigned.key, value)}
 					/>
-				</div>
+				</FilterItem>
 			) : null}
-		</Section>
+		</CollapsibleSection>
 	);
 }

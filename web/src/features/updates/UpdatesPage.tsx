@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { type KeyValueItem, KeyValueList } from "@/components/data";
-import { Section } from "@/components/layout";
+import { CollapsibleSection, PageFilterBar, PageFilterScope, usePageFilter, useSectionState } from "@/components/filter";
+import { RowList, RowListItem } from "@/components/layout";
 import { Alert, Badge, Button, Checkbox, CodeBlock, ErrorState, Skeleton, Text } from "@/components/ui";
 import { ActionError } from "@/features/admin/ActionError";
 import classes from "@/features/admin/Admin.module.css";
@@ -27,6 +28,8 @@ function isOpen(status: UpdateStatus | undefined): boolean {
 export function UpdatesPage({ children }: { children?: ReactNode }) {
 	const queryClient = useQueryClient();
 	const [lastOpen, setLastOpen] = useState(false);
+	const filter = usePageFilter();
+	const sections = useSectionState("admin-updates");
 	const query = useQuery({
 		queryKey: queryKeys.updates.status(),
 		queryFn: () => updatesApi.status(),
@@ -66,34 +69,39 @@ export function UpdatesPage({ children }: { children?: ReactNode }) {
 	const status = query.data;
 	return (
 		<AdminPage title="Updates" width="form">
-			{status.maintenance ? (
-				<Alert tone="warning">Maintenance mode: {status.maintenance_reason ?? "an update is in progress"}. Changes are refused until it ends.</Alert>
-			) : null}
-			<Section title="This server">
-				<KeyValueList
-					items={[
-						{ label: "Version", value: `Gameweaver ${status.current_version}` },
-						{ label: "Installed as", value: <Badge tone="neutral">{status.install_kind}</Badge> },
-					]}
-				/>
-				{status.self_update.available ? null : (
-					<Text tone="muted" size="sm">
-						{status.self_update.message}
-					</Text>
+			<PageFilterScope filter={filter} sections={sections}>
+				<PageFilterBar filter={filter} sections={sections} />
+				{status.maintenance ? (
+					<Alert tone="warning">
+						Maintenance mode: {status.maintenance_reason ?? "an update is in progress"}. Changes are refused until it ends.
+					</Alert>
+				) : null}
+				<CollapsibleSection id="updates-server" title="This server" searchContent>
+					<KeyValueList
+						items={[
+							{ label: "Version", value: `Gameweaver ${status.current_version}` },
+							{ label: "Installed as", value: <Badge tone="neutral">{status.install_kind}</Badge> },
+						]}
+					/>
+					{status.self_update.available ? null : (
+						<Text tone="muted" size="sm">
+							{status.self_update.message}
+						</Text>
+					)}
+				</CollapsibleSection>
+				<CheckSection status={status} pending={check.isPending} onCheck={() => check.mutate()} error={check.error} />
+				{status.attempt && !status.attempt.terminal ? (
+					<Progress attempt={status.attempt} />
+				) : (
+					<ApplySection status={status} onStarted={() => void refresh()} />
 				)}
-			</Section>
-			<CheckSection status={status} pending={check.isPending} onCheck={() => check.mutate()} error={check.error} />
-			{status.attempt && !status.attempt.terminal ? (
-				<Progress attempt={status.attempt} />
-			) : (
-				<ApplySection status={status} onStarted={() => void refresh()} />
-			)}
-			{status.attempt?.terminal ? <Progress attempt={status.attempt} /> : null}
-			<RollbackSection rollback={status.rollback} disabled={open} onStarted={() => void refresh()} />
-			{status.restores.map((notice) => (
-				<RestoreNoticeSection key={notice.id} notice={notice} onDismissed={() => void refresh()} />
-			))}
-			{children}
+				{status.attempt?.terminal ? <Progress attempt={status.attempt} /> : null}
+				<RollbackSection rollback={status.rollback} disabled={open} onStarted={() => void refresh()} />
+				{status.restores.map((notice) => (
+					<RestoreNoticeSection key={notice.id} notice={notice} onDismissed={() => void refresh()} />
+				))}
+				{children}
+			</PageFilterScope>
 		</AdminPage>
 	);
 }
@@ -144,8 +152,12 @@ function CheckSection({ status, pending, onCheck, error }: { status: UpdateStatu
 		facts.push({ label: "Answered by", value: sourceText(check.source) });
 	}
 	return (
-		<Section
+		<CollapsibleSection
+			id="updates-check"
 			title="Update check"
+			searchContent
+			terms={["updates.check_enabled", "updates.manifest_url"]}
+			error={Boolean(error)}
 			footer={
 				<Button intent="neutral" pending={pending} disabled={!check.enabled || status.maintenance} onClick={onCheck}>
 					Check now
@@ -179,7 +191,7 @@ function CheckSection({ status, pending, onCheck, error }: { status: UpdateStatu
 					No release manifest URL is set (<code>updates.manifest_url</code>).
 				</Alert>
 			) : null}
-		</Section>
+		</CollapsibleSection>
 	);
 }
 
@@ -197,7 +209,10 @@ function ApplySection({ status, onStarted }: { status: UpdateStatus; onStarted: 
 	const { precheck } = status;
 	const blocked = (precheck.ack_required && !ack) || (status.check.previously_failed && !confirmFailed);
 	return (
-		<Section
+		<CollapsibleSection
+			id="updates-apply"
+			searchContent
+			error={apply.isError}
 			title={`Update to ${latest.version}`}
 			tone="primary"
 			footer={
@@ -231,7 +246,7 @@ function ApplySection({ status, onStarted }: { status: UpdateStatus; onStarted: 
 				</>
 			) : null}
 			<ActionError error={apply.error} />
-		</Section>
+		</CollapsibleSection>
 	);
 }
 
@@ -242,7 +257,7 @@ function Progress({ attempt }: { attempt: AttemptView }) {
 	const steps = phaseSteps(attempt.action, attempt.phase, restoresDatabase);
 	const verb = attempt.action === "rollback" ? "Rollback" : "Update";
 	return (
-		<Section title={`${verb} progress`}>
+		<CollapsibleSection id="updates-progress" title={`${verb} progress`} searchContent pinned={!attempt.terminal}>
 			<div className={classes.between}>
 				<strong>
 					{verb} from {attempt.from} to {attempt.to}
@@ -253,16 +268,21 @@ function Progress({ attempt }: { attempt: AttemptView }) {
 					<Badge tone="info">{attempt.phase}</Badge>
 				)}
 			</div>
-			<ol className={classes.list} aria-label="Steps">
+			<RowList ordered aria-label="Steps">
 				{steps.map((step) => (
-					<li key={step.key} aria-current={step.state === "current" ? "step" : undefined}>
-						<Badge tone={step.state === "done" ? "success" : step.state === "failed" ? "error" : step.state === "current" ? "info" : "neutral"}>
-							{STEP_MARK[step.state]}
-						</Badge>{" "}
+					<RowListItem
+						key={step.key}
+						aria-current={step.state === "current" ? "step" : undefined}
+						status={
+							<Badge tone={step.state === "done" ? "success" : step.state === "failed" ? "error" : step.state === "current" ? "info" : "neutral"}>
+								{STEP_MARK[step.state]}
+							</Badge>
+						}
+					>
 						{step.label}
-					</li>
+					</RowListItem>
 				))}
-			</ol>
+			</RowList>
 			{attempt.terminal ? (
 				<Alert tone={attempt.outcome === "succeeded" ? "success" : "warning"}>{outcomeText(attempt.outcome ?? null, attempt.to, attempt.from)}</Alert>
 			) : null}
@@ -281,7 +301,7 @@ function Progress({ attempt }: { attempt: AttemptView }) {
 					<CodeBlock code={attempt.log.map((line) => `${formatTime(line.at)}  ${line.message}`).join("\n")} label="update log" />
 				</div>
 			) : null}
-		</Section>
+		</CollapsibleSection>
 	);
 }
 
@@ -293,7 +313,10 @@ function RollbackSection({ rollback, disabled, onStarted }: { rollback: Rollback
 	}
 	const binaryOnly = rollback.mode === "binary_only";
 	return (
-		<Section
+		<CollapsibleSection
+			id="updates-rollback"
+			searchContent
+			error={run.isError}
 			title="Rollback"
 			tone="error"
 			footer={
@@ -318,14 +341,17 @@ function RollbackSection({ rollback, disabled, onStarted }: { rollback: Rollback
 				</Text>
 			)}
 			<ActionError error={run.error} />
-		</Section>
+		</CollapsibleSection>
 	);
 }
 
 function RestoreNoticeSection({ notice, onDismissed }: { notice: RestoreNotice; onDismissed: () => void }) {
 	const dismiss = useMutation({ mutationFn: () => updatesApi.dismissRestore(notice.id), onSuccess: onDismissed });
 	return (
-		<Section
+		<CollapsibleSection
+			id={`updates-restore-${notice.id}`}
+			searchContent
+			error={dismiss.isError}
 			title="Database restored"
 			footer={
 				<Button intent="neutral" pending={dismiss.isPending} onClick={() => dismiss.mutate()}>
@@ -351,6 +377,6 @@ function RestoreNoticeSection({ notice, onDismissed }: { notice: RestoreNotice; 
 				</>
 			) : null}
 			<ActionError error={dismiss.error} />
-		</Section>
+		</CollapsibleSection>
 	);
 }

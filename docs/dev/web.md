@@ -82,7 +82,7 @@ Plain CSS with custom properties; no Tailwind and no runtime CSS-in-JS. `web/src
 
 `--gw-ink` (black on light themes, white on dark ones) only feeds other tokens.
 
-Raw colors, shadows, radii and font sizes belong in `web/src/styles/`. `scripts/ci/check-styles.sh` (run by `check-web.sh`) fails on a literal anywhere else in `web/src`, test files apart; percentage radii and `0` pass. The script names the few files that hold color data or SVG viewBox units, with the reason.
+Raw colors, shadows, radii, font sizes and spacing belong in `web/src/styles/`. `scripts/ci/check-styles.sh` (run by `check-web.sh`) fails on a literal anywhere else in `web/src`, test files apart; percentage radii and `0` pass. `gap`, `padding` and `margin` use the `--gw-space-*` scale so that the compact density applies; `1px`, `2px` and `-1px` pass. The script names the few files that hold color data, SVG viewBox units or the fixed room of a control, with the reason.
 
 ### Custom theme derivation
 
@@ -167,10 +167,43 @@ Shared components live in `web/src/components/`. Import from the barrels (`@/com
 | `Section` | Titled surface with `actions`, `tone`, `flush` (tables and lists edge to edge) and `footer` |
 | `ActionBar` | Save and discard row, `sticky` for long forms; draws no box of its own inside a `Section` or `Dialog` unless sticky |
 | `Stack` | Column or wrapping row with a standard gap |
+| `RowList`, `RowListItem` | [Rows that line up](#rows-that-line-up): status, text and actions in shared columns |
 | `DataTable`, `ListToolbar`, `Pagination` | [List pages](#list-pages) |
 | `SimpleTable` | Short table without sorting or paging; cards below 768px; a `nowrap` column keeps short values and row actions on one line |
 | `KeyValueList` | Label and value facts |
 | `CardGrid` with `StatTile` or `EntityCard` | Figures and entity cards as a list; `columns={4}` for an even tile grid |
+
+### Rows that line up
+
+`layout/RowList` shows rows of status, text and actions (dashboard issues, server activity, update steps). The rows are subgrids of the list, so the status column is as wide as the widest status and the text of every row starts at one position, whatever the label, text size or density. On a narrow list the actions go below the text. `ordered` makes an `ol`, `framed` draws the border of a list that stands on its own. Do not build such rows as one flex row each: the text then starts where each status ends.
+
+### Page filter and collapsible sections
+
+Settings, admin, profile and configuration pages have a filter bar at the top. The shared parts are in `components/filter/`; `/__style` has a sample.
+
+```tsx
+const filter = usePageFilter();
+const sections = useSectionState("admin-email"); // leave out on a page with one section
+
+<PageFilterScope filter={filter} sections={sections}>
+	<PageFilterBar filter={filter} sections={sections} />
+	<CollapsibleSection id="email-smtp" title="SMTP settings">
+		<FilterItem terms={["SMTP server", "smtp.host", host]} changed={host !== saved} error={Boolean(hostError)}>
+			<TextField label="SMTP server" value={host} error={hostError} />
+		</FilterItem>
+	</CollapsibleSection>
+</PageFilterScope>
+```
+
+- A field is found when every typed word occurs in its `terms` or its section title, without regard to case. Name in `terms` what the field shows: name, key, description, value, chosen option, on or off, and why it is read only. Never pass the value of a sensitive setting, password or token, drafts included
+- The typed text stays in component state. Never put it in the address, storage, a log or a request
+- Fields and sections are hidden with `hidden`, never unmounted. An element with its own `display` needs a `[hidden]` rule
+- `CollapsibleSection` is a `Section` with the title as a button. `searchContent` finds a section of facts by the text it shows, `terms` adds text such as setting keys, `error` opens it for a failure that belongs to no field, `pinned` and `pinWhileChanged` keep it open. A link to `#<id>` opens it
+- Sections are closed at first; what was opened stays open for the browser session (`sessionStorage` key `gw.sections.<page>`). While something is typed, sections with matches are open and the others are hidden
+- `changed` and `error` on a `FilterItem` give its section the badges and open it; the first refused field takes the focus. `useHiddenChanges` gives the save bar the number of changed fields out of sight
+- Outside a `PageFilterScope` the section is a plain `Section` and the item adds nothing, so shared forms can use both
+- List pages use the search box of `ListToolbar` instead; `filterTerms` and `matchesFilter` apply the same rule to rows that are already loaded
+- The accessibility run scans a page with "Expand all" a second time, and tests that look for a field by role open the sections first
 
 ### Controls
 
@@ -363,5 +396,5 @@ Settings and jobs are shown under the names in `features/admin/labels.ts`; a key
 - `features/admin/roles`: role list and editor; `PermissionChecklist` renders the catalog from `GET /api/v1/permissions/catalog` grouped by `group` and is reused for service-account token scopes. `editableVerbs` disables verbs the editor does not hold
 - `features/admin/audit`: `AuditPage` keeps its filters, and the open event, in the URL (`auditSearchSchema`); dates are UTC days and `to` is inclusive. `auditCsv` writes the export: a leading apostrophe on formula starters (`=`, `+`, `-`, `@`, tab, carriage return) and quoting of separators. The export fetches at most 5,000 rows. `TroubleshootPage` looks a request id up in the audit trail
 - `features/admin/jobs`: `JobsPage` polls every 2 seconds while a job runs; `ScheduleDialog` shows the server's validation text. `features/admin/security`: step-up switches over the `auth.stepup.*` settings
-- `features/admin/ip-rules`: `IpRulesPage` (caller's address, rules table with client-side action, source and status filters, active automatic blocks), `AddRuleDialog` and `RemoveRuleButton`. A 409 `ip_rule_locks_out_caller` renders `LockoutWarning` with the server's message and the recovery commands, and only a second, explicit button resends with `confirm_lockout`. Tests: `ip-rules/ip-rules.test.tsx`, `web/e2e/admin-ip-rules.spec.ts`
+- `features/admin/ip-rules`: `IpRulesPage` (caller's address, rules table with client-side text search and action, source and status filters, active automatic blocks), `AddRuleDialog` and `RemoveRuleButton`. A 409 `ip_rule_locks_out_caller` renders `LockoutWarning` with the server's message and the recovery commands, and only a second, explicit button resends with `confirm_lockout`. Tests: `ip-rules/ip-rules.test.tsx`, `web/e2e/admin-ip-rules.spec.ts`
 - Tests: `features/admin/pages.test.tsx` (account actions and visibility, token acknowledgment, checklist, step-up switches, jobs), `guard.test.ts`, `audit/audit.test.ts`, `jobs/format.test.ts`, `roles/groups.test.ts`

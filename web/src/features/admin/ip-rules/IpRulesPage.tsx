@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { type DataColumn, DataTable, KeyValueList } from "@/components/data";
-import { Section, Stack } from "@/components/layout";
+import { type DataColumn, DataTable, KeyValueList, ListToolbar } from "@/components/data";
+import { Section } from "@/components/layout";
 import { Alert, Badge, EmptyState, ErrorState, Select, Skeleton, Text } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -111,28 +111,31 @@ export function IpRulesPage() {
 			</Section>
 
 			<Section title="Rules" flush>
-				<div className={classes.block}>
-					<Stack direction="row" gap="sm">
-						<Select
-							label="Filter by action"
-							options={ACTION_FILTERS}
-							value={filters.action}
-							onValueChange={(value) => setFilters({ ...filters, action: value as ActionFilter })}
-						/>
-						<Select
-							label="Filter by source"
-							options={SOURCE_FILTERS}
-							value={filters.source}
-							onValueChange={(value) => setFilters({ ...filters, source: value as SourceFilter })}
-						/>
-						<Select
-							label="Filter by status"
-							options={STATUS_FILTERS}
-							value={filters.status}
-							onValueChange={(value) => setFilters({ ...filters, status: value as StatusFilter })}
-						/>
-					</Stack>
-				</div>
+				<ListToolbar
+					searchLabel="Search rules"
+					text={filters.text}
+					onTextChange={(text) => setFilters({ ...filters, text })}
+					activeChildren={[filters.action, filters.source, filters.status].filter((value) => value !== "all").length}
+				>
+					<Select
+						label="Filter by action"
+						options={ACTION_FILTERS}
+						value={filters.action}
+						onValueChange={(value) => setFilters({ ...filters, action: value as ActionFilter })}
+					/>
+					<Select
+						label="Filter by source"
+						options={SOURCE_FILTERS}
+						value={filters.source}
+						onValueChange={(value) => setFilters({ ...filters, source: value as SourceFilter })}
+					/>
+					<Select
+						label="Filter by status"
+						options={STATUS_FILTERS}
+						value={filters.status}
+						onValueChange={(value) => setFilters({ ...filters, status: value as StatusFilter })}
+					/>
+				</ListToolbar>
 				<DataTable
 					label="IP rules"
 					columns={columns(refresh)}

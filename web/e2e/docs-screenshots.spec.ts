@@ -398,6 +398,7 @@ test.describe("documentation screenshots", () => {
 
 	test("admin-updates", async () => {
 		await page.goto("/admin/updates");
+		await page.getByRole("button", { name: "Expand all" }).click();
 		await expect(heading(page, "Update check", 2)).toBeVisible();
 		await studio.shoot(page, "admin-updates");
 	});
@@ -415,6 +416,7 @@ test.describe("documentation screenshots", () => {
 
 	test("admin-settings", async () => {
 		await page.goto("/admin/settings");
+		await page.getByRole("button", { name: "General", exact: true }).click();
 		await expect(heading(page, "General", 2)).toBeVisible();
 		await studio.shoot(page, "admin-settings");
 	});

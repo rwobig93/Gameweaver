@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Section } from "@/components/layout";
+import { CollapsibleSection } from "@/components/filter";
 import { Alert, Badge, type BadgeTone, ErrorState, Skeleton, Text } from "@/components/ui";
 import { formatBytes } from "@/features/metrics/format";
 import { api, unwrap } from "@/lib/api/client";
@@ -34,7 +34,12 @@ export function WovenBundleStatus() {
 	}
 	const bundle = query.data;
 	return (
-		<Section title="Woven for hosts" actions={<Badge tone={STATUS_TONE[bundle.status] ?? "neutral"}>bundle {bundle.status}</Badge>}>
+		<CollapsibleSection
+			id="updates-woven"
+			title="Woven for hosts"
+			searchContent
+			actions={<Badge tone={STATUS_TONE[bundle.status] ?? "neutral"}>bundle {bundle.status}</Badge>}
+		>
 			{bundle.fallback_hosts > 0 ? (
 				<Alert tone="warning">
 					Release fallback in use for {bundle.fallback_hosts} {bundle.fallback_hosts === 1 ? "host" : "hosts"}:{" "}
@@ -98,6 +103,6 @@ export function WovenBundleStatus() {
 					</ul>
 				</details>
 			) : null}
-		</Section>
+		</CollapsibleSection>
 	);
 }

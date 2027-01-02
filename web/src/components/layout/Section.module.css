@@ -11,6 +11,12 @@
 		box-shadow: var(--gw-elevation-raised);
 	}
 
+	.section[hidden],
+	.body[hidden],
+	.footer[hidden] {
+		display: none;
+	}
+
 	.primary {
 		border-top: 3px solid var(--gw-color-primary);
 	}
@@ -46,6 +52,40 @@
 		line-height: 1.4;
 		text-align: center;
 		overflow-wrap: anywhere;
+	}
+
+	.head:has(> * > .toggle[aria-expanded="false"]) {
+		border-bottom: 0;
+		border-radius: var(--gw-radius);
+	}
+
+	.toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--gw-space-2);
+		min-height: 32px;
+		padding: 0 var(--gw-space-2);
+		font: inherit;
+		color: inherit;
+		text-align: center;
+		cursor: pointer;
+		background: none;
+		border: 0;
+		border-radius: var(--gw-radius);
+	}
+
+	.toggle > svg {
+		flex: none;
+	}
+
+	.toggle[aria-disabled="true"] {
+		cursor: default;
+	}
+
+	@media (pointer: coarse) {
+		.toggle {
+			min-height: 44px;
+		}
 	}
 
 	.actions {
@@ -99,7 +139,7 @@
 		box-shadow: none;
 	}
 
-	.section > .flush > * + * {
+	.section > .flush > :not([hidden]) ~ :not([hidden]) {
 		border-top: 1px solid var(--gw-border-subtle);
 	}
 

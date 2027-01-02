@@ -1,4 +1,5 @@
 import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderWithApp } from "@/test/renderApp";
 import { type UpdateStatus, updatesApi } from "./api";
 import { UpdatesPage } from "./UpdatesPage";
@@ -32,7 +33,7 @@ async function renderCheck(check: Partial<UpdateStatus["check"]>) {
 		failed_versions: [],
 	});
 	await renderWithApp(<UpdatesPage />);
-	await screen.findByRole("button", { name: "Check now" });
+	await userEvent.click(await screen.findByRole("button", { name: "Expand all" }));
 }
 
 describe("UpdatesPage", () => {

@@ -100,6 +100,7 @@ const SCENES: Scene[] = [
 		variants: STATES,
 		viewportOnly: true,
 		act: async (page) => {
+			await click(page, "button", "Other");
 			await click(page, "switch", "Currency enabled");
 			await click(page, "link", "Users");
 			await expect(page.getByRole("alertdialog")).toBeVisible();

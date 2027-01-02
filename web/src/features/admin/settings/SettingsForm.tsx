@@ -1,7 +1,8 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { ActionBar, Section } from "@/components/layout";
+import { CollapsibleSection, PageFilterBar, PageFilterScope, useHiddenChanges, usePageFilter, useSectionState } from "@/components/filter";
+import { ActionBar } from "@/components/layout";
 import { Alert, AlertDialog, Button, ErrorState, Skeleton, Text, useToast } from "@/components/ui";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
@@ -57,6 +58,9 @@ function SettingsFields({ groups }: { groups: Parameters<typeof buildSections>[0
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [failure, setFailure] = useState<string | null>(null);
 	const [confirming, setConfirming] = useState(false);
+	const filter = usePageFilter();
+	const openSections = useSectionState("admin-settings");
+	const hiddenChanges = useHiddenChanges(filter);
 
 	const dangerKeys = new Set(DANGER_KEYS);
 	const regular = Object.keys(draft).filter((key) => !dangerKeys.has(key));
@@ -81,6 +85,11 @@ function SettingsFields({ groups }: { groups: Parameters<typeof buildSections>[0
 
 	const save = useMutation({
 		mutationFn: (keys: string[]) => adminSettingsApi.save(Object.fromEntries(keys.map((key) => [key, draft[key]]))),
+		// A repeated refusal counts as new, so its section opens and its field takes the focus again
+		onMutate: () => {
+			setErrors({});
+			setFailure(null);
+		},
 		onSuccess: async (_data, keys) => {
 			setDraft((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !keys.includes(key))));
 			setErrors({});
@@ -101,20 +110,21 @@ function SettingsFields({ groups }: { groups: Parameters<typeof buildSections>[0
 	const ssoOnTurningOn = draft["auth.sso_only"] === true;
 
 	return (
-		<>
+		<PageFilterScope filter={filter} sections={openSections}>
+			<PageFilterBar filter={filter} sections={openSections} />
 			<UnsavedChangesGuard dirty={Object.keys(draft).length > 0} />
 			{failure ? <Alert tone="error">{failure}</Alert> : null}
 
 			{sections.map((section) => (
-				<Section key={section.id} title={section.title} flush>
+				<CollapsibleSection key={section.id} id={`settings-${section.id}`} title={section.title} flush>
 					{section.entries.map(field)}
-				</Section>
+				</CollapsibleSection>
 			))}
 
 			{gameCatalog.length > 0 ? <GameCatalogSection entries={gameCatalog} draft={draft} field={field} onChange={change} /> : null}
 
 			{banners.length > 0 ? (
-				<Section title="Banners" flush>
+				<CollapsibleSection id="settings-banners" title="Banners" flush>
 					{banners.map((entry) => (
 						<BannerEditor
 							key={entry.key}
@@ -125,10 +135,10 @@ function SettingsFields({ groups }: { groups: Parameters<typeof buildSections>[0
 							onChange={change}
 						/>
 					))}
-				</Section>
+				</CollapsibleSection>
 			) : null}
 
-			<ActionBar sticky status={Object.keys(draft).length > 0 ? "Unsaved changes" : undefined}>
+			<ActionBar sticky status={Object.keys(draft).length > 0 ? `Unsaved changes${hiddenChanges > 0 ? `, ${hiddenChanges} hidden` : ""}` : undefined}>
 				<Button variant="filled" disabled={regular.length === 0} pending={save.isPending && !confirming} onClick={() => save.mutate(regular)}>
 					Save changes
 				</Button>
@@ -146,10 +156,12 @@ function SettingsFields({ groups }: { groups: Parameters<typeof buildSections>[0
 			</ActionBar>
 
 			{danger.length > 0 ? (
-				<Section
+				<CollapsibleSection
+					id="settings-danger"
 					title="Danger zone"
 					tone="error"
 					flush
+					pinWhileChanged
 					footer={
 						<Button intent="error" disabled={risky.length === 0} onClick={() => setConfirming(true)}>
 							Apply danger zone changes
@@ -162,7 +174,7 @@ function SettingsFields({ groups }: { groups: Parameters<typeof buildSections>[0
 						</Text>
 					</div>
 					{danger.map(field)}
-				</Section>
+				</CollapsibleSection>
 			) : null}
 
 			<AlertDialog
@@ -189,6 +201,6 @@ function SettingsFields({ groups }: { groups: Parameters<typeof buildSections>[0
 					</Alert>
 				) : null}
 			</AlertDialog>
-		</>
+		</PageFilterScope>
 	);
 }

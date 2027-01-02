@@ -50,6 +50,9 @@ describe("IP rule filters", () => {
 		expect(filterRules(rules, { ...NO_FILTERS, action: "allow" }).map((r) => r.id)).toEqual(["r2"]);
 		expect(filterRules(rules, { ...NO_FILTERS, source: "auto", status: "active" }).map((r) => r.id)).toEqual(["r3"]);
 		expect(filterRules(rules, { ...NO_FILTERS, status: "expired" }).map((r) => r.id)).toEqual(["r4"]);
+		expect(filterRules(rules, { ...NO_FILTERS, text: "  " })).toHaveLength(4);
+		expect(filterRules(rules, { ...NO_FILTERS, text: (rules[1]?.cidr ?? "").toUpperCase() }).map((r) => r.id)).toContain("r2");
+		expect(filterRules(rules, { ...NO_FILTERS, text: "no-such-rule" })).toHaveLength(0);
 	});
 
 	it("lists only automatic blocks still in force", () => {

@@ -12,7 +12,8 @@ import {
 	SimpleTable,
 	StatTile,
 } from "@/components/data";
-import { ActionBar, FloatingToolbar, OverflowMenu, PageHeader, PageLayout, Section, SectionNav, Stack } from "@/components/layout";
+import { CollapsibleSection, FilterItem, PageFilterBar, PageFilterScope, usePageFilter, useSectionState } from "@/components/filter";
+import { ActionBar, FloatingToolbar, OverflowMenu, PageHeader, PageLayout, RowList, RowListItem, Section, SectionNav, Stack } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
 import {
 	Alert,
@@ -87,6 +88,25 @@ const ACTION_COLUMNS: SimpleColumn<Sample>[] = [
 ];
 
 /** Development-only sample of every shared component; the style preview page renders it. */
+/** The page filter with sections that open and close. */
+function FilterSample() {
+	const filter = usePageFilter();
+	const sections = useSectionState("style");
+	return (
+		<PageFilterScope filter={filter} sections={sections}>
+			<PageFilterBar filter={filter} sections={sections} />
+			<CollapsibleSection id="sample-retention" title="Data retention">
+				<FilterItem terms={["Days to keep history", "history.days", 30]}>
+					<TextField label="Days to keep history" defaultValue="30" />
+				</FilterItem>
+			</CollapsibleSection>
+			<CollapsibleSection id="sample-about" title="About this install" searchContent>
+				<Text>Installed from a tarball.</Text>
+			</CollapsibleSection>
+		</PageFilterScope>
+	);
+}
+
 export function KitGallery() {
 	const [view, setView] = useState<"grid" | "table">("grid");
 	const [text, setText] = useState("");
@@ -226,6 +246,17 @@ export function KitGallery() {
 					]}
 				/>
 				<CodeBlock label="install command" code="curl -fsSL https://example.test/install.sh | sh -s -- --server https://gameweaver.example.test" />
+			</Section>
+
+			<Section title="Rows">
+				<RowList aria-label="Issues">
+					<RowListItem status={<StatusBadge state="offline" />} actions={<Button intent="neutral">View</Button>}>
+						Basement host
+					</RowListItem>
+					<RowListItem status={<StatusBadge state="error" />} actions={<Button intent="neutral">View</Button>}>
+						Survival
+					</RowListItem>
+				</RowList>
 			</Section>
 
 			<Section title="Buttons">
@@ -416,6 +447,7 @@ export function KitGallery() {
 				action={<Button variant="filled">Add your first host</Button>}
 			/>
 			<ErrorState message="The list could not be loaded" requestId="req-sample" onRetry={() => undefined} />
+			<FilterSample />
 		</PageLayout>
 	);
 }

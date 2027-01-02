@@ -17,6 +17,10 @@
 		overflow-wrap: break-word;
 	}
 
+	.block[hidden] {
+		display: none;
+	}
+
 	.block > * {
 		max-width: 100%;
 	}
@@ -33,7 +37,7 @@
 		list-style: none;
 	}
 
-	.list > li + li {
+	.list > li:not([hidden]) ~ li:not([hidden]) {
 		border-top: 1px solid var(--gw-border-subtle);
 	}
 
@@ -64,6 +68,11 @@
 
 	.permissionGroup > legend + * {
 		clear: left;
+	}
+
+	/* A group whose every permission the page filter hides */
+	.permissionGroup:not(:has(> div > :not([hidden]))) {
+		display: none;
 	}
 
 	/* Takes a whole row of the toolbar it sits in */
