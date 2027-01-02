@@ -70,11 +70,14 @@ test:rust:
     - !reference [.mr-and-protected, rules]
   script:
     - bash scripts/ci/test-rust.sh pipeline
+    # The debug server the test build already linked, for test:e2e-smoke.
+    - mkdir -p dist/e2e/debug && strip -o dist/e2e/debug/gw-server target/debug/gw-server
   artifacts:
     when: always
     expire_in: 1 week
     paths:
       - target/nextest/ci/junit-*.xml
+      - dist/e2e/
     reports:
       junit: target/nextest/ci/junit-*.xml
 
@@ -186,3 +189,60 @@ test:web:
       - web/junit.xml
     reports:
       junit: web/junit.xml
+
+# Merge requests that change the web app or the server, and web runs.
+.e2e-rules:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - web/**/*
+        - crates/**/*
+        - Cargo.toml
+        - Cargo.lock
+        - scripts/ci/e2e-smoke.sh
+        - scripts/ci/test-ui.sh
+        - scripts/lib/common.sh
+        - ci/image-pins.env
+        - .gitlab/ci/test.yml
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+# The mocked Playwright specs on the Vite dev server: no Rust and no gw-server.
+test:e2e-mocked:
+  extends: [.linux, .pnpm-cache, .interruptible]
+  stage: test
+  needs: []
+  image: $PLAYWRIGHT_IMAGE
+  timeout: 20m
+  variables:
+    # The dev server compiles each route on first visit; more browsers than this time out specs.
+    GW_UI_WORKERS: "2"
+  rules: !reference [.e2e-rules, rules]
+  script:
+    - bash scripts/ci/test-ui.sh --mocked
+  artifacts:
+    when: on_failure
+    expire_in: 1 week
+    paths:
+      - temp/playwright/
+
+# The smoke specs against a real gw-server: the binary of test:rust and the bundle of web:build,
+# so nothing is compiled here. Stage build, because it needs web:build.
+test:e2e-smoke:
+  extends: [.linux, .pnpm-cache, .interruptible]
+  stage: build
+  needs:
+    - job: test:rust
+      artifacts: true
+    - job: web:build
+      artifacts: true
+  image: $PLAYWRIGHT_IMAGE
+  timeout: 15m
+  rules: !reference [.e2e-rules, rules]
+  script:
+    - bash scripts/ci/test-ui.sh --smoke
+  # Only the traces: the data directory and the server log of the run are never uploaded.
+  artifacts:
+    when: on_failure
+    expire_in: 1 week
+    paths:
+      - temp/playwright/

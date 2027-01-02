@@ -22,7 +22,7 @@ The Windows runner, tool preflight and bumping, cache bounds and runner-side tas
 | `.config/nextest.toml` | nextest profiles; `ci` writes JUnit to `target/nextest/ci/junit.xml` |
 | `ci/tool-versions.env` | Pinned CI tool versions read by the preflight scripts |
 | `ci/image-pins.env` | Digest pins of the release job images and the browser image (see Image pinning) |
-| `scripts/ci/test-ui.sh` | Visual and accessibility specs in the browser image (see Web UI job) |
+| `scripts/ci/test-ui.sh` | Playwright specs in the browser image: visual and accessibility, mocked, smoke (see Web UI job, End-to-end jobs) |
 | `scripts/ci/linux-preflight.sh` | Presence and version check for tools in the pipeline image |
 | `scripts/ci/check-yaml.sh` | `yq` syntax check of the CI YAML (skips when `yq` is absent) |
 | `scripts/ci/check-docs.sh` | Offline link, image and anchor check of the Markdown docs, and the external link report (see Documentation links) |
@@ -111,7 +111,7 @@ Not run on every pipeline:
 | `PNPM_STORE_DIR`, `pnpm_config_store_dir` | `$CI_PROJECT_DIR/.cache/pnpm` | Project-local pnpm store so it can be cached |
 | `GIT_DEPTH` | `20` | Shallow clones; jobs that need history (versioning, commit lint) fetch more |
 | `PIPELINE_IMAGE` | `registry.gitlab.wobig.tech/public-registry/pipeline-web:latest` | Build image for MR and develop jobs |
-| `PIPELINE_IMAGE_DIGEST`, `DIND_IMAGE`, `TRIVY_IMAGE`, `FUZZ_IMAGE`, `PLAYWRIGHT_IMAGE` | `name:tag@sha256:...` | Digest pins for release jobs, the dind service, the Trivy scans, `fuzz:run` and `test:web-ui`; generated from `ci/image-pins.env` (see Image pinning) |
+| `PIPELINE_IMAGE_DIGEST`, `DIND_IMAGE`, `TRIVY_IMAGE`, `FUZZ_IMAGE`, `PLAYWRIGHT_IMAGE` | `name:tag@sha256:...` | Digest pins for release jobs, the dind service, the Trivy scans, `fuzz:run`, `test:web-ui` and the end-to-end jobs; generated from `ci/image-pins.env` (see Image pinning) |
 | `GW_GITHUB_REPOSITORY` | `rwobig93/Gameweaver` | The public mirror on GitHub (set in `release.yml`, see GitHub mirror) |
 
 No secrets are defined in YAML. Signing variables are protected, masked and scoped to the `production` environment, and only the consuming release job references them.
@@ -142,6 +142,19 @@ A job that overrides `before_script` drops the preflight; include it again with 
 - Image: `PLAYWRIGHT_IMAGE`, the official Playwright image at the version of `@playwright/test`. The pipeline image is Alpine, which Playwright's browsers do not support, and its packaged Chromium moves with the distribution, so baselines made with it would not stay stable. The image ships Node; the script installs the pnpm version of `web/package.json`
 - Runs on every `main` push and web run (the publish gate needs it there); on merge requests and `develop` pushes only when `web/`, `scripts/ci/test-ui.sh`, `ci/image-pins.env` or `test.yml` change
 - No Rust and no server: it builds the web app once and serves the bundle, with the API mocked. The difference images are artifacts of a failed run
+
+## End-to-end jobs
+
+Two required jobs (`test.yml`) run `scripts/ci/test-ui.sh` in `PLAYWRIGHT_IMAGE`, on merge requests that change `web/`, `crates/`, the Cargo manifest or lockfile, or the jobs themselves, and on web runs. A failed run keeps the Playwright traces in `temp/playwright/` for a week.
+
+| Job | Runs | Needs |
+| --- | --- | --- |
+| `test:e2e-mocked` | `test-ui.sh --mocked`: the [mocked specs](testing.md#end-to-end-specs) on the Vite dev server, 2 browsers and one retry (a spec that passed only on the retry is listed as flaky) | Nothing |
+| `test:e2e-smoke` | `test-ui.sh --smoke`: `scripts/ci/e2e-smoke.sh` without a build (`GW_SMOKE_SKIP_BUILD=1`) | `test:rust` for `gw-server`, `web:build` for `web/dist` |
+
+- `test:e2e-smoke` compiles nothing: `test:rust` hands on a stripped copy of the debug `gw-server` it builds for its tests, and `GW_WEB_DIR` points that server at the bundle. The binary is static (musl), so it runs in the browser image
+- That binary is built with the features the tests enable (`test-support`, the test release keys), unlike a shipped one
+- It starts after `test:rust`, so it ends a merge request pipeline
 
 ## Preflight
 
@@ -441,7 +454,7 @@ The `package-tests` section of `.gitlab/ci/package.yml` (stage `test`, merge req
 
 ## Image pinning
 
-Release-producing jobs, the dind service, the Trivy jobs, the fuzz job and the web UI job use images pinned by digest (`name:tag@sha256:...`, the tag is for readers). `ci/image-pins.env` is the source with six entries: `PIPELINE_IMAGE_DIGEST` (the pipeline-web release), `DIND_IMAGE`, `TRIVY_IMAGE`, `DISTROLESS_IMAGE` (the server image base), `FUZZ_IMAGE` (the glibc Rust image of `fuzz:run`) and `PLAYWRIGHT_IMAGE` (the browser image of `test:web-ui`). GitLab resolves `image:` before any script runs, so a dotenv file cannot feed it; `scripts/ci/pin-images.sh` therefore copies the values into the block between the `image-pins` markers of the root `variables:` (a root variable replaces the same name from an included file) and into the `FROM` line of `packaging/docker/Dockerfile.server`.
+Release-producing jobs, the dind service, the Trivy jobs, the fuzz job, the web UI job and the end-to-end jobs use images pinned by digest (`name:tag@sha256:...`, the tag is for readers). `ci/image-pins.env` is the source with six entries: `PIPELINE_IMAGE_DIGEST` (the pipeline-web release), `DIND_IMAGE`, `TRIVY_IMAGE`, `DISTROLESS_IMAGE` (the server image base), `FUZZ_IMAGE` (the glibc Rust image of `fuzz:run`) and `PLAYWRIGHT_IMAGE` (the browser image of `test:web-ui` and the end-to-end jobs). GitLab resolves `image:` before any script runs, so a dotenv file cannot feed it; `scripts/ci/pin-images.sh` therefore copies the values into the block between the `image-pins` markers of the root `variables:` (a root variable replaces the same name from an included file) and into the `FROM` line of `packaging/docker/Dockerfile.server`.
 
 - `bash scripts/ci/pin-images.sh check` runs in `lint:ci-config` and is offline: entries are well formed, the root block and the Dockerfile equal the env file, and in `package.yml` and `release.yml` every `image:` and service `name:` is a pinned variable or an `@sha256:` literal, and a job that extends `.linux` directly sets its own image (`release:test-scripts` is exempt)
 - `bash scripts/ci/pin-images.sh update [--dry-run] [NAME=name:tag ...]` resolves each entry with `docker buildx imagetools inspect` (or `skopeo`; nothing is pulled) and rewrites the three places. Without arguments it refreshes every entry at its current tag; `NAME=name:tag` moves one entry, for example `PIPELINE_IMAGE_DIGEST=registry.gitlab.wobig.tech/public-registry/pipeline-web:1.5.0` after a new pipeline-web release. Commit the result and check that `develop` still builds

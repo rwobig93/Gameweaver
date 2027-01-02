@@ -163,7 +163,9 @@ test.describe("game art", () => {
 		world.route("PUT", /^\/games\/[^/]+\/images\/cover$/, () => ({ json: world.games[0] }));
 		await world.install();
 		await page.goto(`/games/${IDS.game}`);
-		const file = { name: "cover.png", mimeType: "image/png", buffer: Buffer.from("89504e470d0a1a0a", "hex") };
+		// A whole 1x1 PNG: a picture the browser cannot decode is replaced by the default one
+		const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+		const file = { name: "cover.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") };
 		const dialog = page.getByRole("dialog", { name: "Edit game" });
 		const uploads = () => world.requests.filter((request) => request.method === "PUT" && request.path.endsWith("/images/cover"));
 

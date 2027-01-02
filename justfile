@@ -72,7 +72,7 @@ test-ui *args:
 
 # Build, start a real gw-server on a throwaway data directory and run the Playwright smoke specs against it
 e2e-smoke *args:
-    bash scripts/e2e-smoke.sh {{ args }}
+    bash scripts/ci/e2e-smoke.sh {{ args }}
 
 # Replace the built-in game catalog by a published one: the full id of a commit of its stable branch; review the diff (network, needs minisign 2)
 update-catalog commit *args:

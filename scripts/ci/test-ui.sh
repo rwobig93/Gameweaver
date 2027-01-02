@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# Visual and accessibility specs (web/e2e/visual.spec.ts, a11y.spec.ts) in the pinned browser image.
-# The committed baselines in web/e2e/visual/ only match that image, so nothing else may write them.
+# Playwright specs in the pinned browser image. By default the visual and accessibility specs
+# (web/e2e/visual.spec.ts, a11y.spec.ts); the committed baselines in web/e2e/visual/ only match that
+# image, so nothing else may write them.
 #
-# Usage: scripts/ci/test-ui.sh [--docker] [--update] [-- playwright args]
+# Usage: scripts/ci/test-ui.sh [--mocked | --smoke] [--docker] [--update] [-- playwright args]
 #   (none)    run inside the image, as the test:web-ui job does
+#   --mocked  the mocked specs (Playwright project "mocked") instead, as test:e2e-mocked does; one
+#             retry, and specs that passed only on it are listed as flaky
+#   --smoke   scripts/ci/e2e-smoke.sh against the built server in dist/e2e/debug/ and web/dist, as
+#             test:e2e-smoke does; runs inside the image only
 #   --docker  start PLAYWRIGHT_IMAGE of ci/image-pins.env and run there, on a copy of web/
 #   --update  rewrite the baselines; without playwright args, baselines of removed scenes are deleted
 #   Diff images and traces of a failing run land in temp/playwright/.
@@ -19,24 +24,30 @@ readonly RESULTS="temp/playwright"
 
 docker_mode=0
 update=0
+suite=ui
 while (($# > 0)); do
     case "$1" in
+        --mocked) suite=mocked ;;
+        --smoke) suite=smoke ;;
         --docker) docker_mode=1 ;;
         --update) update=1 ;;
         --)
             shift
             break
             ;;
-        *) die "usage: scripts/ci/test-ui.sh [--docker] [--update] [-- playwright args]" ;;
+        *) die "usage: scripts/ci/test-ui.sh [--mocked | --smoke] [--docker] [--update] [-- playwright args]" ;;
     esac
     shift
 done
+[[ "$suite" == ui ]] || ((!update)) || die "--update rewrites visual baselines; it takes no --$suite"
+[[ "$suite" != smoke ]] || ((!docker_mode)) || die "--smoke needs a built server; locally run scripts/ci/e2e-smoke.sh"
 
 # Runs this script in the image. The repository is mounted read-only and copied, because the host's
 # node_modules holds binaries of another platform; only results and new baselines are written back.
 run_in_docker() {
     require_cmd docker
     local image root args=() writable=()
+    [[ "$suite" == ui ]] || args+=("--$suite")
     image="$(image_pin PLAYWRIGHT_IMAGE)"
     root="$(cygpath -m "$GW_ROOT" 2>/dev/null || printf '%s' "$GW_ROOT")"
     mkdir -p "$GW_ROOT/$RESULTS" "$GW_ROOT/$BASELINES"
@@ -82,6 +93,22 @@ cd "$GW_ROOT/web"
 
 log_info "pnpm install --frozen-lockfile"
 pnpm install --frozen-lockfile
+
+if [[ "$suite" == smoke ]]; then
+    export CARGO_TARGET_DIR="$GW_ROOT/dist/e2e" GW_WEB_DIR="$GW_ROOT/web/dist"
+    [[ -x "$CARGO_TARGET_DIR/debug/gw-server" ]] || die "no gw-server in $CARGO_TARGET_DIR/debug"
+    [[ -f "$GW_WEB_DIR/index.html" ]] || die "no web build in $GW_WEB_DIR"
+    GW_SMOKE_SKIP_BUILD=1 bash "$GW_ROOT/scripts/ci/e2e-smoke.sh" --reporter=line --trace=retain-on-failure "$@"
+    exit
+fi
+
+if [[ "$suite" == mocked ]]; then
+    log_info "playwright test --project=mocked $*"
+    pnpm exec playwright test --project=mocked --workers="${GW_UI_WORKERS:-4}" --reporter=line \
+        --retries=1 --trace=retain-on-failure "$@"
+    log_ok "mocked specs passed"
+    exit
+fi
 
 args=(--project=a11y --project=visual --workers="${GW_UI_WORKERS:-4}" --reporter=line)
 if ((update)); then
