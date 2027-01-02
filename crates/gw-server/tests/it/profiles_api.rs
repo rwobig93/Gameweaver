@@ -764,6 +764,7 @@ async fn profile_routes_allow_deny_and_hide() {
             StatusCode::FORBIDDEN,
             StatusCode::NOT_FOUND,
             StatusCode::PRECONDITION_FAILED,
+            progress: gw_server::jobs::Progress::detached(),
         );
         let own = "/api/v1/profiles/{profile}";
         let clone_path = "/api/v1/profiles/{profile}/clone";

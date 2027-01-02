@@ -63,6 +63,8 @@ pub fn routes() -> Routes {
 pub struct SyncStarted {
     /// Always `started`; the last run of the job `steam.sync` holds the result or the error.
     status: &'static str,
+    /// Id of the run; `GET /api/v1/jobs/runs/{id}` tells how it goes.
+    run_id: String,
 }
 
 /// Start a run of the job `steam.sync`. The operator must have turned `steam.sync_enabled` on to
@@ -94,7 +96,7 @@ async fn start_sync(
         });
     }
     // A run of the job records its outcome, so a failure is visible with the job runs.
-    let run_id = match state.jobs()?.trigger(JOB_NAME).await {
+    let run_id = match state.jobs()?.trigger_by(JOB_NAME, authz.account_id()).await {
         Ok(run_id) => run_id,
         Err(JobError::AlreadyRunning) => {
             return Err(ApiError::Conflict("a Steam sync is running already".into()));
@@ -108,7 +110,10 @@ async fn start_sync(
     );
     Ok((
         StatusCode::ACCEPTED,
-        Json(SyncStarted { status: "started" }),
+        Json(SyncStarted {
+            status: "started",
+            run_id,
+        }),
     ))
 }
 

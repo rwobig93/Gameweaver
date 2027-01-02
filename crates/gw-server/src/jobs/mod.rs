@@ -2,15 +2,23 @@
 //!
 //! A feature implements [`Job`] and adds one line to [`registry::register`]. The
 //! [`JobScheduler`] runs each job on its schedule, never two runs of one job at once (in this
-//! process or, through a database lease, across server instances), records every run and
-//! lets operators with `jobs.manage` list, trigger, enable and reschedule jobs through the API.
+//! process or, through a database lease, across server instances, see `lease`), records every
+//! run and lets operators with `jobs.manage` list, trigger, cancel, enable and reschedule jobs
+//! through the API. A job tells how far it is through [`Progress`].
 
 pub mod builtin;
 pub mod clock;
+pub mod filter;
+mod lease;
+mod live;
+pub mod progress;
 pub mod registry;
 pub mod schedule;
 pub mod scheduler;
 pub mod store;
+#[cfg(test)]
+mod tests;
+pub mod view;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -20,10 +28,16 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 pub use clock::{Clock, SystemClock, TokioClock};
+pub use filter::TextFilter;
+pub use lease::LeaseTimes;
+pub use progress::Progress;
 pub use registry::{JobDeps, JobRegistry};
 pub use schedule::{Schedule, ScheduleError};
-pub use scheduler::{JobPatch, JobScheduler, JobView, ScheduleChange, SchedulerOptions};
+pub use scheduler::{JobPatch, JobScheduler, ScheduleChange, SchedulerOptions};
 pub use store::JobStore;
+pub use view::{JobView, RunLog, RunView};
+
+use crate::rbac::{Authz, Verb};
 
 /// Time a job may run unless it overrides [`Job::timeout`].
 pub const DEFAULT_JOB_TIMEOUT: Duration = Duration::from_mins(5);
@@ -52,10 +66,30 @@ impl JobReport {
 pub struct JobContext {
     /// Id of this run.
     pub run_id: String,
-    /// Fires on server shutdown or when the run exceeds its time limit; long jobs should stop.
+    /// Fires when the run should end: on server shutdown, past its time limit or when an operator
+    /// cancels it. A job that stops by itself soon after can still report what it did.
     pub cancel: CancellationToken,
     /// The scheduler's clock.
     pub clock: Arc<dyn Clock>,
+    /// Where the job tells how far it is.
+    pub progress: Progress,
+}
+
+/// Who may read the runs of a job besides holders of `jobs.manage`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Audience {
+    /// Nobody else.
+    Operators,
+    /// Holders of `game.manage`, for the jobs that keep the game catalog.
+    GameManagers,
+}
+
+impl Audience {
+    /// Whether `authz` may read the runs of a job with this audience.
+    pub fn includes(self, authz: &Authz) -> bool {
+        authz.authorize(Verb::JobsManage, None).is_ok()
+            || (self == Self::GameManagers && authz.authorize(Verb::GameManage, None).is_ok())
+    }
 }
 
 /// A unit of background work.
@@ -70,6 +104,10 @@ pub trait Job: Send + Sync {
     fn timeout(&self) -> Duration {
         DEFAULT_JOB_TIMEOUT
     }
+    /// Who may read its runs.
+    fn audience(&self) -> Audience {
+        Audience::Operators
+    }
     /// Do the work. Runs are never concurrent for one job.
     fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a>;
 }
@@ -83,6 +121,14 @@ pub enum JobError {
     /// The job is running already, here or on another server instance.
     #[error("the job is already running")]
     AlreadyRunning,
+    /// The run has ended.
+    #[error("the run has ended already")]
+    NotRunning,
+    /// The run belongs to another server process.
+    #[error(
+        "another server process works on this run. If that process stopped, the run ends by itself in about a minute"
+    )]
+    Elsewhere,
     /// The request is invalid.
     #[error("{0}")]
     Invalid(String),

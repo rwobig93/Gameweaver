@@ -3,7 +3,8 @@
 //! Append-only registry: a feature that publishes events adds one [`TopicSpec`] line to
 //! [`TOPICS`] (and, when it wants a typed constructor, one function to [`Topic`]) and leaves
 //! its neighbors alone. A topic key is the topic name, followed by `:` and an id for topics
-//! that have one: `server:{id}`, `host:{id}`, `jobs`, `notifications:{user_id}`, `system`.
+//! that have one: `server:{id}`, `host:{id}`, `jobs`, `job:{run_id}`, `notifications:{user_id}`,
+//! `system`.
 //!
 //! Payloads published on a topic must contain only what every permitted subscriber may see:
 //! subscribers are authorized per topic, not per field, and never receive secrets.
@@ -11,6 +12,7 @@
 use std::fmt;
 
 use super::EventError;
+use crate::jobs::Audience;
 use crate::rbac::{Authz, Principal, Scope, ScopeKind, Verb};
 
 /// Longest topic id.
@@ -31,6 +33,17 @@ pub enum Access {
     /// Whoever holds the verb on the entity named by the topic id: globally, on the entity
     /// or (for servers) on its host.
     EntityVerb(ScopeKind, Verb),
+    /// Whoever may read the job run named by the topic id ([`Audience`]).
+    JobRun,
+}
+
+/// What the lookups say about the thing a topic id names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Resolved {
+    /// An entity, with its host when it has one.
+    Entity(Scope),
+    /// A run of a job with this audience.
+    JobRun(Audience),
 }
 
 /// One kind of topic.
@@ -85,6 +98,11 @@ pub const TOPICS: &[TopicSpec] = &[
         name: "console",
         has_id: true,
         access: Access::EntityVerb(ScopeKind::Server, Verb::ServerConsoleRead),
+    },
+    TopicSpec {
+        name: "job",
+        has_id: true,
+        access: Access::JobRun,
     },
 ];
 
@@ -144,6 +162,11 @@ impl Topic {
     /// Background job activity.
     pub fn jobs() -> Self {
         Self::build("jobs", None)
+    }
+
+    /// Progress and log of one run of a background job.
+    pub fn job(run_id: &str) -> Self {
+        Self::build("job", Some(run_id))
     }
 
     /// Notifications of one account.
@@ -208,17 +231,27 @@ impl Topic {
         }
     }
 
-    /// Whether `authz` may receive the topic. `resolved` is the entity with its host as the
-    /// entity lookups report it; without it only grants on the entity itself and global
-    /// grants count, which can only deny more.
-    pub fn allows(&self, authz: &Authz, resolved: Option<&Scope>) -> bool {
+    /// The run the topic is about, when it is the topic of a job run.
+    pub fn job_run(&self) -> Option<&str> {
+        self.id()
+            .filter(|_| matches!(self.spec().access, Access::JobRun))
+    }
+
+    /// Whether `authz` may receive the topic. `resolved` is what the lookups report about the
+    /// thing the topic names; without it only grants on an entity itself and global grants
+    /// count, which can only deny more, and nobody receives the topic of a job run.
+    pub fn allows(&self, authz: &Authz, resolved: Option<&Resolved>) -> bool {
         if authz.disabled || matches!(authz.principal, Principal::Woven { .. }) {
             return false;
         }
+        let entity = match resolved {
+            Some(Resolved::Entity(scope)) => Some(scope),
+            _ => None,
+        };
         match self.spec().access {
             Access::Entity(_) => {
                 let bare = self.entity();
-                resolved
+                entity
                     .or(bare.as_ref())
                     .is_some_and(|scope| authz.can_view(scope))
             }
@@ -227,9 +260,12 @@ impl Topic {
             Access::Signed => true,
             Access::EntityVerb(_, verb) => {
                 let bare = self.entity();
-                resolved
+                entity
                     .or(bare.as_ref())
                     .is_some_and(|scope| authz.authorize(verb, Some(scope)).is_ok())
+            }
+            Access::JobRun => {
+                matches!(resolved, Some(Resolved::JobRun(audience)) if audience.includes(authz))
             }
         }
     }
@@ -303,6 +339,8 @@ mod tests {
             "server:a b",
             "server:../x",
             "jobs:1",
+            "job",
+            "job:a:b",
             "system:",
             "nope",
             "nope:1",
@@ -355,8 +393,28 @@ mod tests {
         );
         let topic = Topic::server("s");
         assert!(!topic.allows(&on_host, None));
-        assert!(topic.allows(&on_host, Some(&Scope::server("s").on_host("h"))));
-        assert!(!topic.allows(&on_host, Some(&Scope::server("s").on_host("other"))));
+        let on = |host: &str| Resolved::Entity(Scope::server("s").on_host(host));
+        assert!(topic.allows(&on_host, Some(&on("h"))));
+        assert!(!topic.allows(&on_host, Some(&on("other"))));
+    }
+
+    #[test]
+    fn a_job_run_is_for_the_audience_of_its_job() {
+        let holder = |verb| authz("u", EffectiveGrants::none().with_global([verb].into()));
+        let (operator, games) = (holder(Verb::JobsManage), holder(Verb::GameManage));
+        let topic = Topic::parse("job:run-1").unwrap();
+        assert_eq!(topic.job_run(), Some("run-1"));
+        assert_eq!(Topic::game("g").job_run(), None);
+        let run = Resolved::JobRun;
+        assert!(topic.allows(&operator, Some(&run(Audience::Operators))));
+        assert!(topic.allows(&operator, Some(&run(Audience::GameManagers))));
+        assert!(!topic.allows(&games, Some(&run(Audience::Operators))));
+        assert!(topic.allows(&games, Some(&run(Audience::GameManagers))));
+        assert!(!topic.allows(&holder(Verb::GameView), Some(&run(Audience::GameManagers))));
+        // A run that does not exist is nobody's, and the list of all runs is for operators.
+        assert!(!topic.allows(&operator, None));
+        assert!(!topic.allows(&operator, Some(&Resolved::Entity(Scope::server("run-1")))));
+        assert!(!Topic::jobs().allows(&games, None));
     }
 
     #[test]

@@ -740,6 +740,7 @@ async fn the_retention_job_prunes_old_rollups_and_the_setting_defaults_to_14_day
         let ctx = JobContext {
             run_id: "test".into(),
             cancel: tokio_util::sync::CancellationToken::new(),
+            progress: gw_server::jobs::Progress::detached(),
             clock: Arc::new(SystemClock),
         };
         let report = job.run(&ctx).await.unwrap();

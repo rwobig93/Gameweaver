@@ -30,6 +30,7 @@ mod hosts_enroll_repo;
 mod identity_links_repo;
 mod invitations_repo;
 mod ip_rules_repo;
+mod job_run_log_repo;
 mod job_runs_repo;
 mod licenses_repo;
 mod mfa_repo;

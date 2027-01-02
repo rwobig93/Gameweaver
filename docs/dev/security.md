@@ -106,11 +106,11 @@ The server refuses to start when the KEK does not wrap every stored secret, when
 
 ## Background jobs
 
-- There is no unauthenticated job dashboard: `GET /api/v1/jobs`, `POST /api/v1/jobs/{name}/run` and `PATCH /api/v1/jobs/{name}` all require the global `jobs.manage` verb.
-- Manual starts (`job.run`, including refused ones) and setting changes (`job.update`) are audited with the actor and client address.
-- Each job runs at most once at a time per process and, through a `job_locks` lease, across server instances.
+- There is no unauthenticated job dashboard: every route below `/api/v1/jobs` requires the global `jobs.manage` verb. The one exception is reading: holders of `game.manage` also see the runs and logs of the jobs that keep the game catalog (`Job::audience`), over the API and live.
+- Manual starts (`job.run`, including refused ones), cancellations (`job.cancel`) and setting changes (`job.update`) are audited with the actor and client address.
+- Each job runs at most once at a time per process and, through a `job_locks` lease, across server instances. What that guarantees, and what it cannot, is at the top of `jobs/lease.rs`.
 - Run history is pruned after 30 days by the `jobs.prune` job.
-- Run messages are single-line and capped at 500 characters; job error text is stored as-is, so jobs must not put secrets in errors.
+- Run messages and log lines are single-line, capped at 500 bytes and pass `jobs/filter.rs` before they are stored or sent: credentials, tokens, IP addresses, file paths, email addresses and the query of a link are replaced, and a text the filter cannot judge is withheld. The filter is the last line of defense; jobs still must not put secrets in errors.
 
 ## Runtime settings
 

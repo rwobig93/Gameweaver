@@ -40,7 +40,7 @@ use crate::catalog::source::{CheckFuture, SourceError, VersionInfo, VersionSourc
 use crate::catalog::systems::Systems;
 use crate::events::EventBus;
 use crate::jobs::registry::JobDeps;
-use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
+use crate::jobs::{Audience, Job, JobContext, JobFuture, JobReport, Schedule};
 use crate::notifications::{NewNotification, Notifier};
 use crate::settings::Settings;
 
@@ -1207,7 +1207,7 @@ impl VersionCheckJob {
     }
 
     /// Check one game; returns whether it found a version that somebody still has to get.
-    async fn check_one(&self, row: &VersionCheckRow) -> Result<bool, CheckError> {
+    async fn check_one(&self, row: &VersionCheckRow, run: &JobContext) -> Result<bool, CheckError> {
         let games = SqlGameRepo::new(self.db.clone());
         let game = games
             .get(&row.game_id)
@@ -1218,7 +1218,13 @@ impl VersionCheckJob {
         }
         let setup = CheckSetup::from_row(row).map_err(CheckError::Setup)?;
         self.fetcher.sync(self.settings.as_deref());
-        let found = self.fetcher.evaluate(&setup).await.into_found()?;
+        run.progress.message(&game.name);
+        let found = run
+            .cancel
+            .run_until_cancelled(self.fetcher.evaluate(&setup))
+            .await
+            .ok_or_else(|| CheckError::Setup("the check was canceled".into()))?
+            .into_found()?;
         let mut is_new = found.version != game.latest_version;
         if is_new {
             // The last upload may have been an older file for one of several systems.
@@ -1239,6 +1245,9 @@ impl VersionCheckJob {
                 .map_err(|e| CheckError::Setup(e.to_string()))?;
         }
         if is_new {
+            run.progress.count("new versions", 1);
+            run.progress
+                .info(&format!("{}: version {} is out", game.name, found.version));
             self.notify(row, &game, &found).await;
         }
         if setup.auto_fetch {
@@ -1265,28 +1274,44 @@ impl Job for VersionCheckJob {
         Duration::from_hours(2)
     }
 
+    fn audience(&self) -> Audience {
+        Audience::GameManagers
+    }
+
     fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
             let rows = SqlGameFileRepo::new(self.db.clone())
                 .enabled_checks()
                 .await?;
             let (mut checked, mut new, mut failed) = (0_u32, 0_u32, 0_u32);
+            if !rows.is_empty() {
+                ctx.progress.stage("checking versions", Some(rows.len()));
+            }
             for row in &rows {
                 if ctx.cancel.is_cancelled() {
                     break;
                 }
                 checked += 1;
-                match self.check_one(row).await {
+                match self.check_one(row, ctx).await {
                     Ok(is_new) => {
                         new += u32::from(is_new);
                         self.record(&row.game_id, "").await;
                     }
+                    Err(_) if ctx.cancel.is_cancelled() => {
+                        checked -= 1;
+                        break;
+                    }
                     Err(error) => {
                         failed += 1;
+                        let game = SqlGameRepo::new(self.db.clone()).get(&row.game_id).await;
+                        let name = game.map_or_else(|_| row.game_id.clone(), |game| game.name);
+                        ctx.progress.warn(&format!("{name}: {error}"));
+                        ctx.progress.count("failed", 1);
                         tracing::info!(game = %row.game_id, %error, "version check failed");
                         self.record(&row.game_id, &error.to_string()).await;
                     }
                 }
+                ctx.progress.advance(1);
             }
             Ok(JobReport::new(format!(
                 "{checked} checked, {new} new versions, {failed} failed"

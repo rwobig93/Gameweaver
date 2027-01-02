@@ -247,6 +247,7 @@ async fn refresh_at(app: &TestApp, settings: Option<&Settings>, now: Timestamp) 
             db: &app.db,
             settings,
             cancel: &cancel,
+            progress: &gw_server::jobs::Progress::detached(),
             now,
             deadline: Instant::now() + Duration::from_mins(1),
         })

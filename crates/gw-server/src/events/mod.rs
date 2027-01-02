@@ -16,7 +16,7 @@ pub mod bus;
 pub mod topics;
 
 pub use bus::{EventBus, Resume, Stamped, Subscription};
-pub use topics::{Access, Topic, TopicSpec};
+pub use topics::{Access, Resolved, Topic, TopicSpec};
 
 /// Failure to publish or subscribe.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

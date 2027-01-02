@@ -20,6 +20,7 @@ use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_gamedef::{Definition, Difference};
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 use utoipa::ToSchema;
 
 use super::{JOB_NAME, OVERWRITE_SETTING};
@@ -35,6 +36,7 @@ use crate::catalog::profiles::ProfileRules;
 use crate::catalog::source::GameSource;
 use crate::catalog::systems::Systems;
 use crate::error::ApiError;
+use crate::jobs::Progress;
 use crate::settings::Settings;
 
 /// Most servers a notice names.
@@ -240,6 +242,8 @@ pub struct Applied {
     pub not_kept: Vec<NotKept>,
     /// Games with an internal error.
     pub failed: Vec<Failure>,
+    /// The run was canceled before it had looked at every game.
+    pub stopped: bool,
 }
 
 impl Applied {
@@ -348,6 +352,8 @@ pub struct Applier {
     links: Links,
     auth: Arc<AuthState>,
     overwrite: bool,
+    progress: Progress,
+    cancel: CancellationToken,
 }
 
 impl Applier {
@@ -374,7 +380,17 @@ impl Applier {
             overwrite: settings
                 .and_then(|s| s.get::<bool>(OVERWRITE_SETTING).ok())
                 .unwrap_or_default(),
+            progress: Progress::detached(),
+            cancel: CancellationToken::new(),
         })
+    }
+
+    /// Report to `progress`, and end between two games once `cancel` fires.
+    #[must_use]
+    pub fn for_run(mut self, progress: &Progress, cancel: &CancellationToken) -> Self {
+        self.progress = progress.clone();
+        self.cancel = cancel.clone();
+        self
     }
 
     /// Bring every entry of `catalog` to the game that follows it, and link the games that may
@@ -398,7 +414,13 @@ impl Applier {
         let unlinked: BTreeSet<String> = self.games.unlinked().await?.into_iter().collect();
         let games = every_game(&self.games).await?;
         let licenses = SqlGameLicenseRepo::new(self.db.clone()).all().await?;
+        self.progress.stage("updating games", Some(games.len()));
         for game in &games {
+            if self.cancel.is_cancelled() {
+                applied.stopped = true;
+                return Ok(applied);
+            }
+            let (linked, updated, held) = (applied.linked, applied.updated, applied.held.len());
             let done = match managers.get(&game.id) {
                 Some(manager) if manager.managed_by == MANAGED_CATALOG => {
                     let entry = manager
@@ -451,9 +473,24 @@ impl Applier {
                     _ => Ok(()),
                 },
             };
+            let name = &game.name;
             if let Err(error) = done {
+                self.progress.error(&format!("{name}: {error:#}"));
+                self.progress.count("failed", 1);
                 applied.fail(game, &error);
+            } else if applied.linked > linked {
+                self.progress
+                    .info(&format!("{name} follows the catalog now"));
+                self.progress.count("linked", 1);
+            } else if applied.updated > updated {
+                self.progress.info(&format!("updated {name}"));
+                self.progress.count("updated", 1);
+            } else if applied.held.len() > held {
+                self.progress
+                    .warn(&format!("the update of {name} has to wait, see the game"));
+                self.progress.count("waiting", 1);
             }
+            self.progress.advance(1);
         }
         let open: BTreeSet<String> = (applied.held.iter().map(|h| h.game_id.clone()))
             .chain(applied.failed.iter().map(|f| f.game_id.clone()))

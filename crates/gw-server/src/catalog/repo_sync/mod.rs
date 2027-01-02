@@ -27,6 +27,7 @@ use gw_db::repo::catalog::{CatalogRepo, CatalogTrustRow, SqlCatalogRepo};
 use gw_protocol::browser::NotificationLevel;
 use jiff::Timestamp;
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 use self::apply::{Applied, Applier};
 use self::copy::CopyError;
@@ -40,7 +41,7 @@ use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
 use crate::auth::{AuthState, now, timestamp};
 use crate::events::EventBus;
 use crate::jobs::registry::JobDeps;
-use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
+use crate::jobs::{Audience, Job, JobContext, JobFuture, JobReport, Progress, Schedule};
 use crate::notifications::audience::Recipients;
 use crate::notifications::{NewNotification, Notifier};
 use crate::settings::{SettingDef, SettingKind, Settings, SettingsRegistry};
@@ -218,6 +219,8 @@ pub struct CatalogSync {
     builder: NetClientBuilder,
     allow: SharedAllowlist,
     endpoints: Endpoints,
+    progress: Progress,
+    cancel: CancellationToken,
 }
 
 impl CatalogSync {
@@ -238,6 +241,18 @@ impl CatalogSync {
             builder: NetClientBuilder::new(allow.clone()),
             allow,
             endpoints: Endpoints::default(),
+            progress: Progress::detached(),
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// The same sync for the run of a job: it reports to the run and ends with it.
+    #[must_use]
+    pub fn for_run(&self, progress: &Progress, cancel: &CancellationToken) -> Self {
+        Self {
+            progress: progress.clone(),
+            cancel: cancel.clone(),
+            ..self.clone()
         }
     }
 
@@ -270,7 +285,8 @@ impl CatalogSync {
 
     /// Fetch the catalog and apply it. An error means that no address gave a usable one or that
     /// games could not be updated; the entries of the catalog in use were applied to the others
-    /// all the same. Whatever happens, the next run knows what this one learned.
+    /// all the same. Whatever happens, the next run knows what this one learned, unless this one
+    /// was canceled before it had the catalog.
     pub async fn run(&self) -> anyhow::Result<SyncReport> {
         let mut state = SyncState::load(&self.db).await?;
         state.last_run_at = Some(timestamp(now()));
@@ -283,6 +299,7 @@ impl CatalogSync {
                     state.message = format!("{}; could not update {names}", report.message);
                 }
             }
+            Err(_) if self.cancel.is_cancelled() => {}
             Err(error) => {
                 tracing::error!(error = format!("{error:#}"), "the catalog sync broke off");
                 state.status = Status::Failed;
@@ -290,9 +307,15 @@ impl CatalogSync {
                     .clone_into(&mut state.message);
             }
         }
+        if result.is_err() && self.cancel.is_cancelled() {
+            return result;
+        }
         let saved = state.save(&self.db).await;
         let report = result?;
         saved?;
+        if report.applied.stopped {
+            anyhow::bail!("stopped before every game was looked at; {report}");
+        }
         if report.status == Status::Failed || !report.applied.failed.is_empty() {
             anyhow::bail!("{report}");
         }
@@ -337,6 +360,7 @@ impl CatalogSync {
             let catalog = self.store.current(&selection).await?;
             if self.applies(&selection, &catalog).await? {
                 report.applied = Applier::new(&self.db, self.settings.as_deref(), &self.auth)?
+                    .for_run(&self.progress, &self.cancel)
                     .run(&catalog)
                     .await?;
                 if report.applied.changed() > 0
@@ -344,7 +368,10 @@ impl CatalogSync {
                 {
                     images.request_run();
                 }
-                self.tell_waiting(&report.applied, state).await;
+                // A part of the games does not say which notices are out of date.
+                if !report.applied.stopped {
+                    self.tell_waiting(&report.applied, state).await;
+                }
                 for lost in &report.applied.not_kept {
                     self.tell_admins("Local changes of a game were lost", &lost.notice())
                         .await;
@@ -492,7 +519,14 @@ impl CatalogSync {
             .filter(|e| accepted.as_ref().is_none_or(|(a, _)| e.newer_than(a)))
             .map(|e| (e.clone(), e.digest.clone()))
             .or(accepted);
-        let answer = fetch::fetch(self.builder.clone(), site, url, etag.as_deref()).await;
+        self.progress.stage("fetching the catalog", None);
+        self.progress.message(&format!("asking {}", site.label()));
+        let request = fetch::fetch(self.builder.clone(), site, url, etag.as_deref());
+        let answer = self
+            .cancel
+            .run_until_cancelled(request)
+            .await
+            .ok_or_else(|| anyhow::anyhow!("stopped before the catalog was there"))?;
         let found = match answer {
             Ok(Answer::Unchanged) => {
                 let rank = keys
@@ -527,9 +561,25 @@ impl CatalogSync {
                 known.failed(&reason);
             }
         }
+        self.log_found(site, &found);
         state.sites.insert(site, known);
         self.tell_refused(site, &found, state).await;
         Ok(found)
+    }
+
+    fn log_found(&self, site: Site, found: &Found) {
+        let site = site.label();
+        match found {
+            Found::Newer(edition) => self.progress.info(&format!(
+                "{site} has a newer catalog, publish {}",
+                edition.sequence
+            )),
+            Found::Same(edition) => self.progress.info(&format!(
+                "{site} has the catalog in use, publish {}",
+                edition.sequence
+            )),
+            other => self.progress.warn(&format!("{site}: {}", other.reason())),
+        }
     }
 
     /// Check `archive` and use it when it is newer than `highest`, the highest publish known
@@ -829,7 +879,14 @@ impl Job for CatalogSyncJob {
         JOB_TIMEOUT
     }
 
-    fn run<'a>(&'a self, _ctx: &'a JobContext) -> JobFuture<'a> {
-        Box::pin(async move { Ok(JobReport::new(self.sync.run().await?.to_string())) })
+    fn audience(&self) -> Audience {
+        Audience::GameManagers
+    }
+
+    fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
+        Box::pin(async move {
+            let sync = self.sync.for_run(&ctx.progress, &ctx.cancel);
+            Ok(JobReport::new(sync.run().await?.to_string()))
+        })
     }
 }

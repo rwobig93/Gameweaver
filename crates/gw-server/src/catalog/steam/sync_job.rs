@@ -33,7 +33,7 @@ use crate::catalog::repo_sync::store::{CatalogStore, Selection};
 use crate::catalog::source::GameSource;
 use crate::catalog::systems::Systems;
 use crate::jobs::registry::JobDeps;
-use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
+use crate::jobs::{Audience, Job, JobContext, JobFuture, JobReport, Progress, Schedule};
 
 /// Name of the job.
 pub const JOB_NAME: &str = "steam.sync";
@@ -68,6 +68,8 @@ pub struct StageContext<'a> {
     pub client: &'a SteamClient,
     /// Fires when the run is stopped.
     pub cancel: &'a CancellationToken,
+    /// Where the stage counts what it looked up.
+    pub progress: &'a Progress,
 }
 
 /// What a stage hands on.
@@ -149,6 +151,7 @@ impl SyncStage for ServerInfoStage {
         Box::pin(async move {
             let mut out = StageOutput::default();
             let mut health = SourceHealth::new("api.steamcmd.net");
+            cx.progress.stage(self.name(), Some(candidates.len()));
             for mut candidate in candidates {
                 if cx.cancel.is_cancelled() {
                     anyhow::bail!("the sync was stopped");
@@ -160,7 +163,10 @@ impl SyncStage for ServerInfoStage {
                             health.answered();
                             candidate.info = info;
                         }
+                        Err(SteamError::Canceled) => anyhow::bail!("the sync was stopped"),
                         Err(error) => {
+                            cx.progress
+                                .warn(&format!("{}: {error}", candidate.known.title()));
                             out.note = health.failed(app_id, &error).map(|error| {
                                 format!(
                                     "the newest version of some games is unknown for now: {error}"
@@ -170,6 +176,7 @@ impl SyncStage for ServerInfoStage {
                     }
                 }
                 out.kept.push(candidate);
+                cx.progress.advance(1);
             }
             Ok(out)
         })
@@ -190,6 +197,7 @@ impl SyncStage for StoreDetailsStage {
         Box::pin(async move {
             let mut out = StageOutput::default();
             let mut health = SourceHealth::new("store.steampowered.com");
+            cx.progress.stage(self.name(), Some(candidates.len()));
             // `None` for a game whose lookup failed.
             let mut asked: HashMap<i64, Option<Option<StoreDetails>>> = HashMap::new();
             for mut candidate in candidates {
@@ -206,7 +214,11 @@ impl SyncStage for StoreDetailsStage {
                                 StoreLookup::Missing => None,
                             }));
                         }
+                        Err(SteamError::Canceled) => anyhow::bail!("the sync was stopped"),
                         Err(error) => {
+                            cx.progress
+                                .warn(&format!("{}: {error}", candidate.known.game_name));
+                            cx.progress.count("errors", 1);
                             slot.insert(None);
                             out.rejected.push(Rejection {
                                 app_id,
@@ -223,6 +235,7 @@ impl SyncStage for StoreDetailsStage {
                     candidate.details.clone_from(details);
                     out.kept.push(candidate);
                 }
+                cx.progress.advance(1);
             }
             Ok(out)
         })
@@ -327,9 +340,17 @@ impl SteamCatalog {
                 });
             }
         }
+        self.progress.info(&format!(
+            "{} servers on the list, {} already in the catalog, {} to look up",
+            report.listed,
+            report.existing,
+            candidates.len()
+        ));
+        let client = self.client.for_run(&self.progress, cancel);
         let cx = StageContext {
-            client: &self.client,
+            client: &client,
             cancel,
+            progress: &self.progress,
         };
         let mut stopped = None;
         for stage in &self.stages {
@@ -345,7 +366,13 @@ impl SteamCatalog {
         }
         // With the catalog off only an admin links a game.
         let off = Selection::of(self.settings.as_deref()) == Selection::Off;
+        self.progress.stage("adding games", Some(candidates.len()));
         for candidate in candidates {
+            if cancel.is_cancelled() {
+                stopped = stopped.or_else(|| Some(anyhow::anyhow!("the sync was stopped")));
+                break;
+            }
+            let title = candidate.known.title();
             let entry = catalog
                 .as_ref()
                 .filter(|_| !off)
@@ -354,15 +381,23 @@ impl SteamCatalog {
             match self.import(&repo, &candidate, entry).await {
                 Ok(()) => {
                     report.imported += 1;
+                    self.progress.count("added", 1);
+                    self.progress.info(&format!(
+                        "added {title} ({})",
+                        candidate.known.server_app_id
+                    ));
                     for id in [candidate.known.game_app_id, candidate.known.server_app_id] {
                         log.forget(id).await?;
                     }
                 }
                 Err(error) => {
                     tracing::warn!(app_id = candidate.known.server_app_id, %error, "cannot add a Steam game");
+                    self.progress.error(&format!("cannot add {title}: {error}"));
+                    self.progress.count("errors", 1);
                     report.errors += 1;
                 }
             }
+            self.progress.advance(1);
         }
         match stopped {
             Some(error) => Err(anyhow::anyhow!(
@@ -565,6 +600,10 @@ impl Job for SteamSync {
         SYNC_TIMEOUT
     }
 
+    fn audience(&self) -> Audience {
+        Audience::GameManagers
+    }
+
     fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
             let catalog = SteamCatalog::new(
@@ -576,7 +615,8 @@ impl Job for SteamSync {
                     None => super::shared_client()?,
                 },
             )
-            .with_catalog(self.store.clone());
+            .with_catalog(self.store.clone())
+            .with_progress(&ctx.progress);
             if !catalog.sync_enabled() {
                 return Ok(JobReport::new("steam.sync_enabled is off"));
             }

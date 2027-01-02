@@ -170,6 +170,26 @@ pub static EXPECTED: &[Row] = &[
         "/api/v1/jobs/{name}",
         Need::Global(&["jobs.manage"]),
     ),
+    route(
+        Method::GET,
+        "/api/v1/jobs/{name}/runs",
+        Need::Global(&["jobs.manage", "game.manage"]),
+    ),
+    route(
+        Method::GET,
+        "/api/v1/jobs/runs/{id}",
+        Need::Global(&["jobs.manage", "game.manage"]),
+    ),
+    route(
+        Method::GET,
+        "/api/v1/jobs/runs/{id}/log",
+        Need::Global(&["jobs.manage", "game.manage"]),
+    ),
+    route(
+        Method::POST,
+        "/api/v1/jobs/runs/{id}/cancel",
+        Need::Global(&["jobs.manage"]),
+    ),
     route(Method::GET, "/api/v1/audit", Need::Global(&["audit.read"])),
     route(Method::GET, "/api/v1/notifications", Need::Session),
     route(

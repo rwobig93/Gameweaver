@@ -1,32 +1,46 @@
 //! Runs registered jobs on their schedules and on demand.
 //!
 //! One task per job waits for the next due time and runs the job. Two runs of one job never
-//! overlap: a process-local guard rejects a second start, and a database lease rejects a start
-//! while another server instance runs the job. Every run is recorded.
+//! overlap: a process-local guard rejects a second start until the run before is gone, and a
+//! database lease rejects a start while another server process works on the job (see
+//! [`super::lease`]). Every run is recorded, and a task of its own stores what the job reports.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gw_db::repo::job_runs::{JobRunRow, JobSettingRow, SqlJobRunRepo, outcome, trigger};
+use futures_util::FutureExt;
+use gw_db::repo::job_runs::{
+    JobLeaseRow, JobRunQuery, JobRunRow, JobSettingRow, SqlJobRunRepo, outcome, trigger,
+};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use serde::Serialize;
-use tokio::sync::{Notify, OwnedMutexGuard};
+use tokio::sync::{Notify, OwnedMutexGuard, oneshot};
+use tokio::task::{JoinError, JoinHandle};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use super::clock::{Clock, SystemClock, stamp, until};
+use super::filter::TextFilter;
+use super::lease::{Fenced, Lease, LeaseTimes, Lost, Mark, Watch};
+use super::live::{Live, line_of};
+use super::progress::{Progress, Reporter};
 use super::registry::{self, JobDeps};
 use super::schedule::{JITTER_FRACTION, Schedule};
 use super::store::JobStore;
-use super::{Job, JobContext, JobError};
+use super::view::{JobView, RunLog, RunView};
+use super::{Audience, Job, JobContext, JobError, JobReport};
+use crate::events::EventBus;
 
-/// Margin added to a job's time limit when taking its lease.
-const LEASE_MARGIN: Duration = Duration::from_secs(30);
 /// Longest single sleep, so a changed system clock is noticed.
 const MAX_SLEEP: Duration = Duration::from_secs(60);
-/// Longest stored run message.
-const MAX_MESSAGE: usize = 500;
+/// Longest wait for the database with the last progress of a run.
+const LAST_WRITE: Duration = Duration::from_secs(10);
+/// How often the end of a run is tried to be recorded, and the pause in between.
+const RECORD_TRIES: u32 = 10;
+const RECORD_PAUSE: Duration = Duration::from_secs(2);
+/// The message of a run whose process is gone.
+const SERVER_STOPPED: &str = "the server stopped during this run";
 
 /// Tuning of a [`JobScheduler`].
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +49,14 @@ pub struct SchedulerOptions {
     pub jitter_fraction: f64,
     /// How often a disabled job checks whether it was enabled by another instance.
     pub settings_poll: Duration,
+    /// The times of the lease a run holds.
+    pub lease: LeaseTimes,
+    /// How often runs and leases of stopped processes are looked for.
+    pub sweep_every: Duration,
+    /// Time a job gets to end by itself after it was canceled or ran too long.
+    pub cancel_grace: Duration,
+    /// Shortest time between two writes of the progress of a run.
+    pub progress_every: Duration,
 }
 
 impl Default for SchedulerOptions {
@@ -42,6 +64,10 @@ impl Default for SchedulerOptions {
         Self {
             jitter_fraction: JITTER_FRACTION,
             settings_poll: Duration::from_secs(30),
+            lease: LeaseTimes::default(),
+            sweep_every: Duration::from_secs(15),
+            cancel_grace: Duration::from_secs(10),
+            progress_every: Duration::from_secs(1),
         }
     }
 }
@@ -67,78 +93,30 @@ pub enum ScheduleChange {
     Replace(String),
 }
 
-/// The last run of a job, as shown to operators.
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct RunView {
-    /// Run id.
-    pub id: String,
-    /// Start time.
-    pub started_at: String,
-    /// End time; null while running.
-    #[schema(required = true)]
-    pub finished_at: Option<String>,
-    /// `running`, `success`, `failed`, `timeout`, `canceled` or `interrupted`.
-    pub outcome: String,
-    /// Result or error summary.
-    pub message: String,
-    /// `schedule` or `manual`.
-    pub trigger: String,
-}
-
-impl From<JobRunRow> for RunView {
-    fn from(row: JobRunRow) -> Self {
-        Self {
-            id: row.id,
-            started_at: row.started_at,
-            finished_at: row.finished_at,
-            outcome: row.outcome,
-            message: row.message,
-            trigger: row.trigger_kind,
-        }
-    }
-}
-
-/// A job's state for the admin API.
-#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
-pub struct JobView {
-    /// Job name.
-    pub name: String,
-    /// What the job does.
-    pub description: String,
-    /// Whether the schedule runs the job.
-    pub enabled: bool,
-    /// The schedule in effect.
-    pub schedule: String,
-    /// The schedule the job ships with.
-    pub default_schedule: String,
-    /// An operator override is in effect.
-    pub overridden: bool,
-    /// The next scheduled run on this server instance.
-    #[schema(required = true)]
-    pub next_run: Option<String>,
-    /// A run is in progress on this server instance.
-    pub running: bool,
-    /// The most recent run.
-    #[schema(required = true)]
-    pub last_run: Option<RunView>,
-}
-
 #[derive(Debug, Default)]
-struct Live {
+struct State {
     next_run: Option<Timestamp>,
-    running: bool,
+    run: Option<Running>,
+}
+
+/// The run of a job in this process.
+#[derive(Debug, Clone)]
+struct Running {
+    id: String,
+    /// Fires when an operator cancels the run.
+    stop: CancellationToken,
 }
 
 struct Entry {
     job: Arc<dyn Job>,
     guard: Arc<tokio::sync::Mutex<()>>,
     wake: Notify,
-    live: Mutex<Live>,
+    state: Mutex<State>,
 }
 
 impl Entry {
-    fn live(&self) -> std::sync::MutexGuard<'_, Live> {
-        self.live
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -152,9 +130,17 @@ struct Effective {
 
 /// A run that has been recorded and holds the job's guard and lease.
 struct Active {
-    run_id: String,
-    _guard: OwnedMutexGuard<()>,
+    run: JobRunRow,
+    lease: Arc<Lease>,
+    stop: CancellationToken,
+    guard: OwnedMutexGuard<()>,
 }
+
+/// How the task of a job ended.
+type Finished = Result<anyhow::Result<JobReport>, JoinError>;
+
+/// The outcome and the message of a run.
+type Ending = (&'static str, String);
 
 enum Wait {
     Reached,
@@ -170,6 +156,9 @@ struct Shared {
     shutdown: CancellationToken,
     options: SchedulerOptions,
     holder: String,
+    watch: Watch,
+    filter: TextFilter,
+    live: Live,
     tracker: TaskTracker,
     /// While set (server maintenance), scheduled runs are skipped.
     paused: std::sync::atomic::AtomicBool,
@@ -199,6 +188,20 @@ impl JobScheduler {
         shutdown: CancellationToken,
         options: SchedulerOptions,
     ) -> Self {
+        let filter = TextFilter::default();
+        Self::with_filter(jobs, store, clock, tz, shutdown, options, filter)
+    }
+
+    fn with_filter(
+        jobs: Vec<Arc<dyn Job>>,
+        store: Arc<dyn JobStore>,
+        clock: Arc<dyn Clock>,
+        tz: TimeZone,
+        shutdown: CancellationToken,
+        options: SchedulerOptions,
+        filter: TextFilter,
+    ) -> Self {
+        debug_assert!(options.lease.free_after > options.lease.hold_for);
         let entries = jobs
             .into_iter()
             .map(|job| {
@@ -206,7 +209,7 @@ impl JobScheduler {
                     job,
                     guard: Arc::new(tokio::sync::Mutex::new(())),
                     wake: Notify::new(),
-                    live: Mutex::new(Live::default()),
+                    state: Mutex::default(),
                 })
             })
             .collect();
@@ -219,6 +222,9 @@ impl JobScheduler {
                 shutdown,
                 options,
                 holder: gw_db::new_id(),
+                watch: Watch::default(),
+                filter,
+                live: Live::default(),
                 tracker: TaskTracker::new(),
                 paused: std::sync::atomic::AtomicBool::new(false),
             }),
@@ -228,31 +234,31 @@ impl JobScheduler {
     /// The scheduler of the server's registered jobs over the database in `deps`.
     pub fn production(deps: &JobDeps, shutdown: CancellationToken) -> Result<Self, JobError> {
         let jobs = registry::build(deps)?;
-        Ok(Self::new(
+        let scheduler = Self::with_filter(
             jobs,
             Arc::new(SqlJobRunRepo::new(deps.db.clone())),
             Arc::new(SystemClock),
             deps.tz.clone(),
             shutdown,
             SchedulerOptions::default(),
-        ))
+            TextFilter::new([deps.config.paths.data_dir.clone()]),
+        );
+        if let Some(bus) = &deps.events {
+            scheduler.publish_to(Arc::clone(bus));
+        }
+        Ok(scheduler)
     }
 
-    /// Mark runs a stopped process left behind and start one task per job.
+    /// Tell the subscribers of `bus` about runs.
+    pub fn publish_to(&self, bus: Arc<EventBus>) {
+        self.shared.live.attach(bus);
+    }
+
+    /// Start one task per job and one that ends the runs of stopped processes.
     pub async fn start(&self) {
         let shared = &self.shared;
-        match shared
-            .store
-            .interrupt_orphans(&stamp(shared.clock.now()))
-            .await
-        {
-            Ok(0) => {}
-            Ok(count) => tracing::warn!(
-                count,
-                "job runs left running by a stopped server marked interrupted"
-            ),
-            Err(error) => tracing::warn!(%error, "cannot mark interrupted job runs"),
-        }
+        shared.sweep().await;
+        shared.tracker.spawn(Shared::sweep_loop(Arc::clone(shared)));
         for entry in &shared.entries {
             shared
                 .tracker
@@ -291,18 +297,98 @@ impl JobScheduler {
     /// Start `name` now, regardless of its schedule or whether it is enabled; returns the run
     /// id. Fails with [`JobError::AlreadyRunning`] while a run is in progress.
     pub async fn trigger(&self, name: &str) -> Result<String, JobError> {
-        let shared = &self.shared;
+        self.start_manual(name, None).await
+    }
+
+    /// Like [`Self::trigger`], for the account `account_id`.
+    pub async fn trigger_by(
+        &self,
+        name: &str,
+        account_id: Option<&str>,
+    ) -> Result<String, JobError> {
+        self.start_manual(name, account_id.map(str::to_owned)).await
+    }
+
+    async fn start_manual(
+        &self,
+        name: &str,
+        started_by: Option<String>,
+    ) -> Result<String, JobError> {
+        let shared = Arc::clone(&self.shared);
         let entry = shared.entry(name)?;
         if shared.shutdown.is_cancelled() {
             return Err(JobError::Invalid("the server is shutting down".into()));
         }
-        let active = shared.begin(&entry, trigger::MANUAL).await?;
-        let run_id = active.run_id.clone();
-        shared.tracker.spawn({
-            let shared = Arc::clone(shared);
-            async move { shared.run_active(&entry, active).await }
+        let (tell, started) = oneshot::channel();
+        // A task of its own, so a caller that goes away leaves no run that nobody works on.
+        self.shared.tracker.spawn(async move {
+            match shared.begin(&entry, trigger::MANUAL, started_by).await {
+                Ok(active) => {
+                    let _ = tell.send(Ok(active.run.id.clone()));
+                    shared.run_active(&entry, active).await;
+                }
+                Err(error) => {
+                    let _ = tell.send(Err(error));
+                }
+            }
         });
-        Ok(run_id)
+        started
+            .await
+            .unwrap_or_else(|_| Err(JobError::Invalid("the server is shutting down".into())))
+    }
+
+    /// Ask the run `id` to end; it is stopped when it does not within a short time.
+    pub async fn cancel(&self, id: &str) -> Result<RunView, JobError> {
+        let running = self.shared.entries.iter().find_map(|entry| {
+            let state = entry.state();
+            state.run.clone().filter(|run| run.id == id)
+        });
+        let run = self.run(id).await?;
+        match running {
+            Some(running) => running.stop.cancel(),
+            None if run.outcome == outcome::RUNNING => return Err(JobError::Elsewhere),
+            None => return Err(JobError::NotRunning),
+        }
+        Ok(run)
+    }
+
+    /// Who may read the runs of `name`.
+    pub fn audience(&self, name: &str) -> Result<Audience, JobError> {
+        Ok(self.shared.entry(name)?.job.audience())
+    }
+
+    /// Who may read the run `id`; `None` when there is no such run.
+    pub async fn audience_of(&self, id: &str) -> Result<Option<Audience>, JobError> {
+        Ok(self
+            .shared
+            .store
+            .get_run(id)
+            .await?
+            // The job of an old run may be gone.
+            .map(|run| self.audience(&run.job).unwrap_or(Audience::Operators)))
+    }
+
+    /// The run `id`.
+    pub async fn run(&self, id: &str) -> Result<RunView, JobError> {
+        let run = self.shared.store.get_run(id).await?;
+        run.map(RunView::from).ok_or(JobError::NotFound)
+    }
+
+    /// A page of runs and how many there are in total.
+    pub async fn runs(&self, query: &JobRunQuery) -> Result<(Vec<RunView>, u64), JobError> {
+        self.shared.entry(&query.job)?;
+        let (rows, total) = self.shared.store.find_runs(query).await?;
+        Ok((rows.into_iter().map(RunView::from).collect(), total))
+    }
+
+    /// Up to `limit` log lines of the run `id` after number `after`.
+    pub async fn log(&self, id: &str, after: i64, limit: i64) -> Result<RunLog, JobError> {
+        let rows = self.shared.store.log_lines(id, after, limit + 1).await?;
+        let limit = usize::try_from(limit).unwrap_or_default();
+        Ok(RunLog {
+            more: rows.len() > limit,
+            lines: rows.iter().take(limit).map(line_of).collect(),
+        })
     }
 
     /// Change the operator settings of `name` and wake its task so they apply at once.
@@ -376,8 +462,8 @@ impl Shared {
         let effective = self.effective(entry).await?;
         let last_run = self.store.last_run(entry.job.name()).await?;
         let (next_run, running) = {
-            let live = entry.live();
-            (live.next_run, live.running)
+            let state = entry.state();
+            (state.next_run, state.run.is_some())
         };
         Ok(JobView {
             name: entry.job.name().to_owned(),
@@ -437,7 +523,7 @@ impl Shared {
                 }
             };
             if !effective.enabled {
-                entry.live().next_run = None;
+                entry.state().next_run = None;
                 if matches!(self.pause(&entry).await, Wait::Canceled) {
                     break;
                 }
@@ -446,7 +532,7 @@ impl Shared {
             let now = self.clock.now();
             let Some(base) = effective.schedule.next_after(now) else {
                 tracing::warn!(job = name, "the schedule has no next run");
-                entry.live().next_run = None;
+                entry.state().next_run = None;
                 if matches!(self.pause(&entry).await, Wait::Canceled) {
                     break;
                 }
@@ -459,7 +545,7 @@ impl Shared {
                 .ok()
                 .and_then(|j| base.checked_add(j).ok())
                 .unwrap_or(base);
-            entry.live().next_run = Some(due);
+            entry.state().next_run = Some(due);
             match self.wait_until(&entry, due).await {
                 Wait::Canceled => break,
                 Wait::Woken => continue,
@@ -467,12 +553,12 @@ impl Shared {
             }
             self.run_scheduled(&entry).await;
         }
-        entry.live().next_run = None;
+        entry.state().next_run = None;
     }
 
     async fn run_scheduled(self: &Arc<Self>, entry: &Arc<Entry>) {
         let name = entry.job.name();
-        entry.live().next_run = None;
+        entry.state().next_run = None;
         if self.paused.load(std::sync::atomic::Ordering::SeqCst) {
             tracing::debug!(job = name, "scheduled run skipped during maintenance");
             return;
@@ -485,7 +571,7 @@ impl Shared {
                 return;
             }
         }
-        match self.begin(entry, trigger::SCHEDULE).await {
+        match self.begin(entry, trigger::SCHEDULE, None).await {
             Ok(active) => self.run_active(entry, active).await,
             Err(JobError::AlreadyRunning) => {
                 tracing::debug!(
@@ -497,97 +583,321 @@ impl Shared {
         }
     }
 
-    /// Take the guard and lease and record the start of a run.
-    async fn begin(&self, entry: &Arc<Entry>, trigger_kind: &str) -> Result<Active, JobError> {
+    /// Take the guard and the lease and record the start of a run.
+    async fn begin(
+        &self,
+        entry: &Arc<Entry>,
+        trigger_kind: &str,
+        started_by: Option<String>,
+    ) -> Result<Active, JobError> {
         let name = entry.job.name();
         let guard = Arc::clone(&entry.guard)
             .try_lock_owned()
             .map_err(|_| JobError::AlreadyRunning)?;
-        let now = self.clock.now();
-        let lease_end = jiff::SignedDuration::try_from(entry.job.timeout() + LEASE_MARGIN)
-            .ok()
-            .and_then(|d| now.checked_add(d).ok())
-            .unwrap_or(now);
-        if !self
-            .store
-            .acquire_lease(name, &self.holder, &stamp(now), &stamp(lease_end))
-            .await?
-        {
-            return Err(JobError::AlreadyRunning);
-        }
         let run = JobRunRow {
             id: gw_db::new_id(),
             job: name.to_owned(),
-            started_at: stamp(now),
-            finished_at: None,
+            started_at: stamp(self.clock.now()),
             outcome: outcome::RUNNING.to_owned(),
-            message: String::new(),
             trigger_kind: trigger_kind.to_owned(),
+            started_by,
+            counters: "{}".to_owned(),
+            ..JobRunRow::default()
         };
+        // The lease first: a run that is recorded as running always has one, and a run without
+        // one is over.
+        let mut mark = Mark::now(self.clock.as_ref());
+        let mut claimed = self.store.claim_lease(name, &self.holder, &run.id).await?;
+        if !claimed && self.drop_own_lease(name).await? {
+            mark = Mark::now(self.clock.as_ref());
+            claimed = self.store.claim_lease(name, &self.holder, &run.id).await?;
+        }
+        if !claimed {
+            return Err(JobError::AlreadyRunning);
+        }
+        let stop = CancellationToken::new();
+        entry.state().run = Some(Running {
+            id: run.id.clone(),
+            stop: stop.clone(),
+        });
         if let Err(error) = self.store.insert_run(&run).await {
-            if let Err(release) = self.store.release_lease(name, &self.holder).await {
-                tracing::warn!(job = name, error = %release, "cannot release the job lease");
-            }
+            entry.state().run = None;
+            self.release(&run).await;
             return Err(error.into());
         }
-        entry.live().running = true;
+        self.live.changed(&run);
+        let lease = Lease::new(
+            name,
+            &run.id,
+            Arc::clone(&self.clock),
+            self.options.lease,
+            mark,
+        );
         Ok(Active {
-            run_id: run.id,
-            _guard: guard,
+            run,
+            lease: Arc::new(lease),
+            stop,
+            guard,
         })
     }
 
-    /// Run the job to completion, a time limit or shutdown, and record the result.
+    /// Remove a lease of this process on `job` that is left from a failed statement. The caller
+    /// holds the guard of the job, so no run of this process uses it.
+    async fn drop_own_lease(&self, job: &str) -> Result<bool, JobError> {
+        let leases = self.store.leases().await?;
+        let own = leases
+            .iter()
+            .find(|lease| lease.job == job && lease.holder == self.holder);
+        Ok(match own {
+            Some(lease) => self.store.remove_lease(lease).await?,
+            None => false,
+        })
+    }
+
+    async fn release(&self, run: &JobRunRow) {
+        if let Err(error) = self.store.release_lease(&run.job, &run.id).await {
+            tracing::warn!(job = run.job, %error, "cannot release the job lease");
+        }
+    }
+
+    /// Run the job until it ends or has to, and record the result.
     async fn run_active(self: &Arc<Self>, entry: &Arc<Entry>, active: Active) {
+        let Active {
+            run,
+            lease,
+            stop,
+            guard,
+        } = active;
         let job = Arc::clone(&entry.job);
         let name = job.name();
         let cancel = self.shutdown.child_token();
+        let progress = Progress::new(self.filter.clone(), Arc::clone(&self.clock));
         let ctx = JobContext {
-            run_id: active.run_id.clone(),
+            run_id: run.id.clone(),
             cancel: cancel.clone(),
             clock: Arc::clone(&self.clock),
+            progress: progress.clone(),
         };
+        let reporter = Arc::new(Reporter {
+            run_id: run.id.clone(),
+            job: run.job.clone(),
+            progress: progress.clone(),
+            store: Arc::clone(&self.store),
+            live: self.live.clone(),
+            every: self.options.progress_every,
+        });
+        let quiet = CancellationToken::new();
+        let mut writer = self.tracker.spawn({
+            let (reporter, quiet) = (Arc::clone(&reporter), quiet.clone());
+            async move { reporter.run(&quiet).await }
+        });
         // The job runs in its own task so a panic is a failed run, not a dead scheduler.
-        let mut handle = self.tracker.spawn(async move { job.run(&ctx).await });
-        let (result, message) = tokio::select! {
-            () = self.shutdown.cancelled() => {
-                handle.abort();
-                (outcome::CANCELED, "stopped by server shutdown".to_owned())
+        let work = Fenced::new(async move { job.run(&ctx).await }, Arc::clone(&lease));
+        let handle = self.tracker.spawn(work);
+        let (result, message) = self.supervise(entry, &lease, &stop, &cancel, handle).await;
+        let message = progress.clean(&message);
+
+        quiet.cancel();
+        if tokio::time::timeout(LAST_WRITE, &mut writer).await.is_err() {
+            writer.abort();
+        }
+        if progress.is_used() {
+            match result {
+                outcome::SUCCESS => progress.info(&message),
+                outcome::CANCELED => progress.warn(&message),
+                _ => progress.error(&message),
             }
-            finished = tokio::time::timeout(entry.job.timeout(), &mut handle) => match finished {
-                Ok(Ok(Ok(report))) => (outcome::SUCCESS, report.message),
-                Ok(Ok(Err(error))) => (outcome::FAILED, format!("{error:#}")),
-                Ok(Err(join)) if join.is_panic() => (outcome::FAILED, "the job panicked".to_owned()),
-                Ok(Err(_)) => (outcome::CANCELED, "the job was canceled".to_owned()),
-                Err(_) => {
-                    handle.abort();
+            if !matches!(
+                tokio::time::timeout(LAST_WRITE, reporter.flush()).await,
+                Ok(true)
+            ) {
+                tracing::warn!(job = name, "cannot store the last progress of a job");
+            }
+        }
+        self.record(&run, result, &message).await;
+        self.release(&run).await;
+        entry.state().run = None;
+        drop(guard);
+        match self.store.get_run(&run.id).await {
+            Ok(Some(run)) => self.live.changed(&run),
+            Ok(None) => {}
+            Err(error) => tracing::debug!(job = name, %error, "cannot read a finished run"),
+        }
+        tracing::debug!(job = name, outcome = result, "job run finished");
+    }
+
+    /// Wait for the end of the job and see to it that there is one. Returns only when the task
+    /// of the job is gone, and keeps the lease until then if it can.
+    async fn supervise(
+        &self,
+        entry: &Entry,
+        lease: &Lease,
+        stop: &CancellationToken,
+        cancel: &CancellationToken,
+        mut handle: JoinHandle<anyhow::Result<JobReport>>,
+    ) -> Ending {
+        // Fused, because the loss of the lease is looked at again after the job was stopped.
+        let lost = lease.keep(self.store.as_ref()).fuse();
+        tokio::pin!(lost);
+        let limit = tokio::time::sleep(entry.job.timeout());
+        tokio::pin!(limit);
+        let mut stopping: Option<(Ending, Instant)> = None;
+        let ending = loop {
+            let asked = stopping.is_some();
+            let end_of_grace = stopping.as_ref().map(|(_, end)| *end);
+            let reason = tokio::select! {
+                biased;
+                finished = &mut handle => {
+                    return ending_of(finished, stopping.map(|(ending, _)| ending));
+                }
+                () = self.shutdown.cancelled() => {
+                    break (outcome::CANCELED, "stopped by server shutdown".to_owned());
+                }
+                why = &mut lost => break (outcome::CANCELED, match why {
+                    Lost::Taken => "stopped: another server process took the job over",
+                    Lost::Unconfirmed => "stopped: the database did not answer in time",
+                }.to_owned()),
+                () = stop.cancelled(), if !asked => {
+                    (outcome::CANCELED, "canceled by an operator".to_owned())
+                }
+                () = &mut limit, if !asked => {
                     (outcome::TIMEOUT, "exceeded the time limit".to_owned())
                 }
-            },
+                () = sleep_until(end_of_grace), if asked => {
+                    match stopping.take() {
+                        Some((ending, _)) => break ending,
+                        None => continue,
+                    }
+                }
+            };
+            cancel.cancel();
+            stopping = Some((reason, Instant::now() + self.options.cancel_grace));
         };
         cancel.cancel();
-        let message = truncate(&message);
-        if let Err(error) = self
-            .store
-            .finish_run(&active.run_id, &stamp(self.clock.now()), result, &message)
-            .await
-        {
-            tracing::warn!(job = name, %error, "cannot record the job result");
+        handle.abort();
+        let finished = loop {
+            tokio::select! {
+                biased;
+                finished = &mut handle => break finished,
+                _ = &mut lost => {}
+            }
+        };
+        ending_of(finished, Some(ending))
+    }
+
+    /// Record how a run ended. Tried for a while, because the run counts as running until then.
+    async fn record(&self, run: &JobRunRow, result: &str, message: &str) {
+        let finished_at = stamp(self.clock.now());
+        for attempt in 1..=RECORD_TRIES {
+            let recorded = self
+                .store
+                .finish_run(&run.id, &finished_at, result, message)
+                .await;
+            match recorded {
+                Ok(true) => return,
+                Ok(false) => {
+                    tracing::debug!(job = run.job, "the run was ended by another process");
+                    return;
+                }
+                Err(error) => {
+                    tracing::warn!(job = run.job, %error, "cannot record the job result");
+                }
+            }
+            if attempt == RECORD_TRIES || self.shutdown.is_cancelled() {
+                return;
+            }
+            tokio::time::sleep(RECORD_PAUSE).await;
         }
-        if let Err(error) = self.store.release_lease(name, &self.holder).await {
-            tracing::warn!(job = name, %error, "cannot release the job lease");
+    }
+
+    async fn sweep_loop(self: Arc<Self>) {
+        loop {
+            tokio::select! {
+                biased;
+                () = self.shutdown.cancelled() => return,
+                () = tokio::time::sleep(self.options.sweep_every) => self.sweep().await,
+            }
         }
-        entry.live().running = false;
-        tracing::debug!(job = name, outcome = result, "job run finished");
+    }
+
+    /// Remove the leases of stopped processes and mark their runs interrupted.
+    async fn sweep(&self) {
+        if let Err(error) = self.try_sweep().await {
+            tracing::warn!(%error, "cannot look for interrupted job runs");
+        }
+    }
+
+    async fn try_sweep(&self) -> Result<(), JobError> {
+        let asked = Instant::now();
+        let leases = self.store.leases().await?;
+        self.watch.retain(&leases);
+        for lease in leases {
+            self.sweep_lease(&lease, asked).await?;
+        }
+        for run in self.store.running_without_lease().await? {
+            let ours = self.entries.iter().any(|entry| {
+                let state = entry.state();
+                state.run.as_ref().is_some_and(|active| active.id == run.id)
+            });
+            let at = stamp(self.clock.now());
+            if ours || !self.store.interrupt(&run.id, &at, SERVER_STOPPED).await? {
+                continue;
+            }
+            tracing::warn!(
+                job = run.job,
+                run = run.id,
+                "a run of a stopped server is marked interrupted"
+            );
+            if let Some(run) = self.store.get_run(&run.id).await? {
+                self.live.changed(&run);
+            }
+        }
+        Ok(())
+    }
+
+    async fn sweep_lease(&self, lease: &JobLeaseRow, asked: Instant) -> Result<(), JobError> {
+        if lease.holder == self.holder {
+            // A run that is going on holds the guard.
+            if let Ok(entry) = self.entry(&lease.job)
+                && let Ok(_guard) = entry.guard.try_lock()
+            {
+                self.store.remove_lease(lease).await?;
+            }
+            return Ok(());
+        }
+        let dead = self
+            .watch
+            .is_dead(lease, asked, self.options.lease.free_after);
+        if dead && self.store.remove_lease(lease).await? {
+            tracing::warn!(
+                job = lease.job,
+                "removed the job lease of a server that stopped"
+            );
+        }
+        Ok(())
     }
 }
 
-fn truncate(text: &str) -> String {
-    let flat: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    flat.chars().take(MAX_MESSAGE).collect()
+/// How a run ended whose task is `finished`. `stopped` is the reason it was asked or made to end.
+fn ending_of(finished: Finished, stopped: Option<Ending>) -> Ending {
+    match (finished, stopped) {
+        (Ok(Ok(report)), None) => (outcome::SUCCESS, report.message),
+        (Ok(Ok(report)), Some((result, why))) if !report.message.is_empty() => {
+            (result, format!("{why}; {}", report.message))
+        }
+        (Ok(Err(error)), None) => (outcome::FAILED, format!("{error:#}")),
+        (Ok(Err(error)), Some((result, why))) => (result, format!("{why}; {error:#}")),
+        (Err(join), _) if join.is_panic() => (outcome::FAILED, "the job panicked".to_owned()),
+        (Err(_), None) => (outcome::CANCELED, "the job was canceled".to_owned()),
+        (_, Some(ending)) => ending,
+    }
+}
+
+async fn sleep_until(end: Option<Instant>) {
+    match end {
+        Some(end) => tokio::time::sleep_until(end).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// A random value in `[0, 1]`; the midpoint if the system generator fails, since jitter is
@@ -669,7 +979,7 @@ mod tests {
         let clock = Arc::new(TokioClock::starting_at(START.parse().unwrap()));
         let options = SchedulerOptions {
             jitter_fraction: 0.0,
-            settings_poll: Duration::from_secs(30),
+            ..SchedulerOptions::default()
         };
         JobScheduler::new(
             jobs.iter()
@@ -803,34 +1113,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn another_instance_holding_the_lease_blocks_the_run() {
-        let probe = Arc::new(Probe::new(
-            "leased",
-            Schedule::Interval(Duration::from_secs(60)),
-        ));
-        let store = Arc::new(MemoryStore::default());
-        store.leases.lock().unwrap().insert(
-            "leased".into(),
-            ("other".into(), "2027-03-13T01:00:00.000Z".into()),
-        );
-        let shutdown = CancellationToken::new();
-        let sched = scheduler(&[Arc::clone(&probe)], Arc::clone(&store), shutdown.clone());
-        sched.start().await;
-        settle().await;
-        assert!(matches!(
-            sched.trigger("leased").await,
-            Err(JobError::AlreadyRunning)
-        ));
-        advance(Duration::from_secs(300)).await;
-        assert_eq!(probe.runs.load(Ordering::SeqCst), 0);
-        // After the other holder's lease ends the job runs.
-        advance_in(Duration::from_hours(1), Duration::from_secs(60)).await;
-        assert!(probe.runs.load(Ordering::SeqCst) >= 1);
-        shutdown.cancel();
-        sched.join().await;
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn timeouts_and_failures_are_recorded() {
         let mut slow = Probe::new("slow", Schedule::Interval(Duration::from_secs(3600)));
         slow.work = Duration::from_secs(100);
@@ -850,7 +1132,8 @@ mod tests {
         sched.trigger("slow").await.unwrap();
         sched.trigger("failing").await.unwrap();
         settle().await;
-        advance(Duration::from_secs(11)).await;
+        // The slow job does not look at the request to end, so it is stopped after a while.
+        advance(Duration::from_secs(22)).await;
         let view = sched.get("slow").await.unwrap();
         assert_eq!(view.last_run.unwrap().outcome, outcome::TIMEOUT);
         let view = sched.get("failing").await.unwrap();

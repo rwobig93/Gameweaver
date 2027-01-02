@@ -22,6 +22,7 @@ use gw_db::Db;
 use crate::app::AppState;
 use crate::error::ApiError;
 use crate::events::EventBus;
+use crate::jobs::Progress;
 use crate::settings::Settings;
 
 use client::{SteamClient, SteamError};
@@ -57,6 +58,7 @@ pub struct SteamCatalog {
     pub(crate) matcher: Option<Matcher>,
     pub(crate) servers: Option<ServerList>,
     pub(crate) store: Option<Arc<CatalogStore>>,
+    pub(crate) progress: Progress,
 }
 
 impl std::fmt::Debug for SteamCatalog {
@@ -82,7 +84,15 @@ impl SteamCatalog {
             matcher: None,
             servers: None,
             store: None,
+            progress: Progress::detached(),
         }
+    }
+
+    /// Report to `progress` what the sync and the version check do.
+    #[must_use]
+    pub fn with_progress(mut self, progress: &Progress) -> Self {
+        self.progress = progress.clone();
+        self
     }
 
     /// The catalog of a running server, over the shared client.

@@ -1,25 +1,24 @@
 //! `JobRunRepo` conformance on every available backend.
 #![allow(clippy::expect_used)]
 
+use gw_db::new_id;
 use gw_db::repo::job_runs::{
-    JobRunRepo, JobRunRow, JobSettingRow, SqlJobRunRepo, outcome, trigger,
+    JobLeaseRow, JobRunQuery, JobRunRepo, JobRunRow, JobSettingRow, SqlJobRunRepo, outcome, trigger,
 };
-use gw_db::{DbError, new_id};
 
 const T0: &str = "2026-01-01T00:00:00.000Z";
 const T1: &str = "2026-01-01T01:00:00.000Z";
 const T2: &str = "2026-01-01T02:00:00.000Z";
-const T3: &str = "2026-01-01T03:00:00.000Z";
 
 fn run(job: &str, started: &str) -> JobRunRow {
     JobRunRow {
         id: new_id(),
         job: job.to_owned(),
         started_at: started.to_owned(),
-        finished_at: None,
         outcome: outcome::RUNNING.to_owned(),
-        message: String::new(),
         trigger_kind: trigger::SCHEDULE.to_owned(),
+        counters: "{}".to_owned(),
+        ..JobRunRow::default()
     }
 }
 
@@ -37,9 +36,18 @@ repo_suite!(
             repo.last_run("a.job").await.expect("last"),
             Some(mid.clone())
         );
-        repo.finish_run(&mid.id, T2, outcome::FAILED, "boom")
-            .await
-            .expect("finish");
+        assert!(
+            repo.finish_run(&mid.id, T2, outcome::FAILED, "boom")
+                .await
+                .expect("finish")
+        );
+        // A run ends once.
+        assert!(
+            !repo
+                .finish_run(&mid.id, T2, outcome::SUCCESS, "late")
+                .await
+                .expect("finish again")
+        );
         let last = repo.last_run("a.job").await.expect("last").expect("row");
         assert_eq!(
             (
@@ -56,10 +64,27 @@ repo_suite!(
         );
         assert_eq!(repo.list_runs("a.job", 1).await.expect("list").len(), 1);
         assert_eq!(repo.last_run("none").await.expect("last"), None);
-        assert!(matches!(
-            repo.finish_run("missing", T2, outcome::SUCCESS, "").await,
-            Err(DbError::NotFound)
-        ));
+        assert!(
+            !repo
+                .finish_run("missing", T2, outcome::SUCCESS, "")
+                .await
+                .expect("finish nothing")
+        );
+        assert_eq!(repo.get_run(&other.id).await.expect("get"), Some(other));
+        assert_eq!(repo.get_run("missing").await.expect("get"), None);
+
+        let mut query = JobRunQuery {
+            job: "a.job".to_owned(),
+            outcome: None,
+            offset: 1,
+            limit: 1,
+        };
+        let (rows, total) = repo.find_runs(&query).await.expect("find");
+        assert_eq!((rows, total), (vec![old.clone()], 2));
+        query.outcome = Some(outcome::FAILED.to_owned());
+        query.offset = 0;
+        let (rows, total) = repo.find_runs(&query).await.expect("find");
+        assert_eq!((rows, total), (vec![last], 1));
 
         assert_eq!(repo.prune_runs(T1).await.expect("prune"), 1);
         assert_eq!(repo.list_runs("a.job", 10).await.expect("list").len(), 1);
@@ -96,57 +121,78 @@ repo_suite!(
 );
 
 repo_suite!(
-    a_lease_admits_one_holder_until_it_ends,
+    a_lease_belongs_to_one_run_until_it_is_removed,
     |db: gw_db::Db| async move {
         let repo = SqlJobRunRepo::new(db);
+        let lease = |beat| JobLeaseRow {
+            job: "a.job".to_owned(),
+            holder: "one".to_owned(),
+            run_id: "run-1".to_owned(),
+            beat,
+        };
         assert!(
-            repo.acquire_lease("a.job", "one", T0, T2)
+            repo.claim_lease("a.job", "one", "run-1")
                 .await
-                .expect("acquire")
+                .expect("claim")
         );
-        // Another holder is refused while the lease runs, a different job is independent.
+        // Nobody gets it twice, not even its holder; another job is independent.
+        for (holder, run) in [("one", "run-2"), ("two", "run-3")] {
+            assert!(!repo.claim_lease("a.job", holder, run).await.expect("claim"));
+        }
+        assert!(
+            repo.claim_lease("b.job", "two", "run-3")
+                .await
+                .expect("claim")
+        );
+        let leases = repo.leases().await.expect("leases");
+        assert_eq!((leases.len(), &leases[0]), (2, &lease(0)));
+
+        assert!(repo.renew_lease("a.job", "run-1").await.expect("renew"));
+        assert!(!repo.renew_lease("a.job", "run-2").await.expect("renew"));
+        assert_eq!(repo.leases().await.expect("leases")[0], lease(1));
+
+        // What was seen before the renewal says nothing about the lease now.
+        assert!(!repo.remove_lease(&lease(0)).await.expect("remove"));
+        assert!(repo.remove_lease(&lease(1)).await.expect("remove"));
+        assert!(!repo.renew_lease("a.job", "run-1").await.expect("renew"));
+
+        assert!(
+            repo.claim_lease("a.job", "two", "run-4")
+                .await
+                .expect("claim")
+        );
+        // Only its run gives it up.
+        repo.release_lease("a.job", "run-1").await.expect("release");
         assert!(
             !repo
-                .acquire_lease("a.job", "two", T1, T3)
+                .claim_lease("a.job", "one", "run-5")
                 .await
-                .expect("acquire")
+                .expect("claim")
         );
+        repo.release_lease("a.job", "run-4").await.expect("release");
         assert!(
-            repo.acquire_lease("b.job", "two", T1, T3)
+            repo.claim_lease("a.job", "one", "run-5")
                 .await
-                .expect("acquire")
-        );
-        // The holder renews its own lease.
-        assert!(
-            repo.acquire_lease("a.job", "one", T1, T3)
-                .await
-                .expect("renew")
-        );
-        // After the lease ended another holder takes over.
-        assert!(
-            repo.acquire_lease("a.job", "two", T3, "2026-01-01T04:00:00.000Z")
-                .await
-                .expect("take over")
-        );
-        // Only the holder releases.
-        repo.release_lease("a.job", "one").await.expect("release");
-        assert!(
-            !repo
-                .acquire_lease("a.job", "one", T3, T3)
-                .await
-                .expect("still held")
-        );
-        repo.release_lease("a.job", "two").await.expect("release");
-        assert!(
-            repo.acquire_lease("a.job", "one", T3, T3)
-                .await
-                .expect("free")
+                .expect("claim")
         );
     }
 );
 
+repo_suite!(one_of_many_claims_wins, |db: gw_db::Db| async move {
+    let claims = (0..16).map(|n| {
+        let repo = SqlJobRunRepo::new(db.clone());
+        async move {
+            repo.claim_lease("a.job", "holder", &format!("run-{n}"))
+                .await
+                .expect("claim")
+        }
+    });
+    let won = claims.collect::<tokio::task::JoinSet<_>>().join_all().await;
+    assert_eq!(won.iter().filter(|won| **won).count(), 1);
+});
+
 repo_suite!(
-    orphaned_runs_are_interrupted_unless_leased,
+    running_runs_without_a_lease_are_found,
     |db: gw_db::Db| async move {
         let repo = SqlJobRunRepo::new(db);
         let orphan = run("a.job", T0);
@@ -159,19 +205,24 @@ repo_suite!(
             .await
             .expect("finish");
         assert!(
-            repo.acquire_lease("b.job", "other", T0, T3)
+            repo.claim_lease("b.job", "other", &leased.id)
                 .await
-                .expect("acquire")
+                .expect("claim")
         );
-        assert_eq!(repo.interrupt_orphans(T2).await.expect("interrupt"), 1);
-        let orphan = repo.last_run("a.job").await.expect("last").expect("row");
         assert_eq!(
-            (orphan.outcome.as_str(), orphan.finished_at.as_deref()),
-            (outcome::INTERRUPTED, Some(T2))
+            repo.running_without_lease().await.expect("find"),
+            vec![orphan.clone()]
         );
-        let leased = repo.last_run("b.job").await.expect("last").expect("row");
-        assert_eq!(leased.outcome, outcome::RUNNING);
-        let done = repo.last_run("c.job").await.expect("last").expect("row");
-        assert_eq!(done.outcome, outcome::SUCCESS);
+        // The lease of a later run of the same job does not stand for an earlier one.
+        repo.release_lease("b.job", &leased.id)
+            .await
+            .expect("release");
+        assert!(
+            repo.claim_lease("b.job", "other", "later")
+                .await
+                .expect("claim")
+        );
+        let found = repo.running_without_lease().await.expect("find");
+        assert_eq!(found.len(), 2);
     }
 );

@@ -97,7 +97,7 @@ LIST
 ALLOW="$(
     grep -v '^#' <<'LIST'
 # Methods of tokio_util's CancellationToken and tokio's JoinError
-^crates/ \.(is_)?cancelled(_owned)?\(|CancellationToken::is_cancelled
+^crates/ \.(is_|run_until_)?cancelled(_owned)?\(|CancellationToken::is_cancelled
 # The ARIA attribute aria-labelledby
 ^(web|docs)/ [lL]abelled[bB]y
 # Game names as their publishers write them

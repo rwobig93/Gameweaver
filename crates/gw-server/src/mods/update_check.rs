@@ -18,7 +18,7 @@ use super::{is_newer, manual};
 use crate::auth::{now, timestamp};
 use crate::events::EventBus;
 use crate::jobs::registry::JobDeps;
-use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
+use crate::jobs::{Job, JobContext, JobFuture, JobReport, Progress, Schedule};
 use crate::notifications::{NewNotification, Notifier};
 
 /// Time between checks unless an operator reschedules the job.
@@ -42,12 +42,24 @@ pub struct UpdateReport {
 pub struct UpdateChecker {
     db: Db,
     events: Arc<EventBus>,
+    progress: Progress,
 }
 
 impl UpdateChecker {
     /// The checker over `db`, publishing notifications on `events`.
     pub fn new(db: Db, events: Arc<EventBus>) -> Self {
-        Self { db, events }
+        Self {
+            db,
+            events,
+            progress: Progress::detached(),
+        }
+    }
+
+    /// Report to `progress` what the check does.
+    #[must_use]
+    pub fn with_progress(mut self, progress: &Progress) -> Self {
+        self.progress = progress.clone();
+        self
     }
 
     /// Check every mod in use: workshop items through `workshop`, manual mods through the
@@ -65,20 +77,28 @@ impl UpdateChecker {
         let workshop_mods = repo.in_use(SOURCE_WORKSHOP).await?;
         if !workshop_mods.is_empty() {
             report.checked += workshop_mods.len();
+            self.progress
+                .stage("mods from the workshop", Some(workshop_mods.len()));
             match workshop {
                 Some(client) => {
                     let ids: Vec<u64> = workshop_mods
                         .iter()
                         .filter_map(|m| parse_item(&m.external_id))
                         .collect();
-                    match client.details(&ids).await {
-                        Ok(items) => {
+                    match cancel.run_until_cancelled(client.details(&ids)).await {
+                        None => report.checked = 0,
+                        Some(Ok(items)) => {
                             let times: BTreeMap<u64, u64> =
                                 items.iter().map(|i| (i.item_id, i.time_updated)).collect();
                             for row in workshop_mods {
                                 let found = parse_item(&row.external_id)
                                     .and_then(|id| times.get(&id).copied());
+                                self.progress.advance(1);
                                 let Some(time) = found else {
+                                    self.progress.warn(&format!(
+                                        "{}: the workshop does not know it",
+                                        row.name
+                                    ));
                                     report.failed += 1;
                                     continue;
                                 };
@@ -88,6 +108,7 @@ impl UpdateChecker {
                                 {
                                     repo.set_latest(&row.id, &latest, None, &at).await?;
                                     if !row.latest_version.is_empty() {
+                                        self.found(&row.name);
                                         newer.push(ModRow {
                                             latest_version: latest,
                                             ..row
@@ -96,7 +117,8 @@ impl UpdateChecker {
                                 }
                             }
                         }
-                        Err(error) => {
+                        Some(Err(error)) => {
+                            self.progress.error(&format!("the workshop: {error}"));
                             tracing::warn!(%error, "workshop update check failed");
                             report.failed += workshop_mods.len();
                         }
@@ -106,15 +128,23 @@ impl UpdateChecker {
             }
         }
 
-        for row in repo.in_use(SOURCE_MANUAL).await? {
+        let manual_mods = repo.in_use(SOURCE_MANUAL).await?;
+        if !manual_mods.is_empty() {
+            self.progress
+                .stage("mods from uploaded files", Some(manual_mods.len()));
+        }
+        for row in manual_mods {
+            // The owners still hear of what was found before, because it is found only once.
             if cancel.is_cancelled() {
                 break;
             }
+            self.progress.advance(1);
             report.checked += 1;
             let file = match manual::newest(&self.db, &row.game_id, &row.external_id).await {
                 Ok(Some(file)) => file,
                 Ok(None) => continue,
                 Err(error) => {
+                    self.progress.warn(&format!("{}: {error}", row.name));
                     tracing::warn!(%error, "manual mod update check failed");
                     report.failed += 1;
                     continue;
@@ -126,6 +156,7 @@ impl UpdateChecker {
                 repo.set_latest(&row.id, &file.version, Some(&file.id), &at)
                     .await?;
                 if is_newer(SOURCE_MANUAL, &row.latest_version, &file.version) {
+                    self.found(&row.name);
                     newer.push(ModRow {
                         latest_version: file.version.clone(),
                         file_id: Some(file.id.clone()),
@@ -138,6 +169,12 @@ impl UpdateChecker {
         report.updated = newer.len();
         report.notified = self.notify(&newer).await?;
         Ok(report)
+    }
+
+    fn found(&self, name: &str) {
+        self.progress.count("updated", 1);
+        self.progress
+            .info(&format!("{name}: a newer version is available"));
     }
 
     /// Tell the owner of each server whose installed version is older than the new one.
@@ -234,6 +271,7 @@ impl Job for ModUpdateCheck {
                 tracing::warn!(%error, "the workshop client cannot be built");
             }
             let report = UpdateChecker::new(self.db.clone(), Arc::clone(&self.events))
+                .with_progress(&ctx.progress)
                 .check(client.ok().as_deref(), &ctx.cancel)
                 .await?;
             Ok(JobReport::new(format!(

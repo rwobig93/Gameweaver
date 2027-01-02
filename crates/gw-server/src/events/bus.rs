@@ -186,6 +186,22 @@ impl EventBus {
         Ok(seq)
     }
 
+    /// Publish `payload` on `topic` only when somebody subscribed to it before, and then also
+    /// while nobody does, so a client that reconnects learns what it missed.
+    ///
+    /// For topics of short life that hardly anybody looks at: each topic with an event holds a
+    /// buffer for a while.
+    pub fn publish_known(
+        &self,
+        topic: &Topic,
+        payload: EventPayload,
+    ) -> Result<Option<u64>, EventError> {
+        if !self.channels().contains_key(topic.key()) {
+            return Ok(None);
+        }
+        self.publish(topic, payload).map(Some)
+    }
+
     /// Subscribe to `topic`. With `since`, the client has processed the topic up to that
     /// sequence number and [`Subscription::resume`] says how to catch it up.
     pub fn subscribe(&self, topic: &Topic, since: Option<u64>) -> Result<Subscription, EventError> {
@@ -319,6 +335,21 @@ mod tests {
             Err(EventError::PayloadTooLarge)
         ));
         assert_eq!(bus.subscribe(&Topic::system(), None).unwrap().seq, 0);
+    }
+
+    #[test]
+    fn a_topic_nobody_asked_for_holds_no_buffer() {
+        let bus = EventBus::new();
+        let topic = Topic::job("run");
+        assert_eq!(bus.publish_known(&topic, note("1")).unwrap(), None);
+        let sub = bus.subscribe(&topic, None).unwrap();
+        assert_eq!(sub.seq, 0);
+        assert_eq!(bus.publish_known(&topic, note("2")).unwrap(), Some(1));
+        drop(sub);
+        // The client is away for a moment and resumes.
+        assert_eq!(bus.publish_known(&topic, note("3")).unwrap(), Some(2));
+        let resumed = bus.subscribe(&topic, Some(1)).unwrap();
+        assert!(matches!(resumed.resume, Resume::Replay(events) if events.len() == 1));
     }
 
     #[test]

@@ -701,11 +701,22 @@ impl BackupService {
         Ok(stored)
     }
 
-    /// Take the backups whose schedule is due at `at`; returns how many were queued.
-    pub async fn run_due(&self, servers: &ServerService, at: Timestamp) -> Result<u32, DbError> {
+    /// Take the backups whose schedule is due for the run `job`; returns how many were queued.
+    /// The ones that are left when the run is canceled stay due.
+    pub async fn run_due(&self, servers: &ServerService, job: &JobContext) -> Result<u32, DbError> {
+        let at = job.clock.now();
         let due = self.repo.due(&stamp(at)).await?;
+        if due.is_empty() {
+            return Ok(0);
+        }
+        let progress = &job.progress;
+        progress.stage("queueing backups", Some(due.len()));
         let mut queued = 0;
         for schedule in due {
+            if job.cancel.is_cancelled() {
+                break;
+            }
+            progress.advance(1);
             let next = schedule
                 .cron
                 .as_deref()
@@ -720,8 +731,12 @@ impl BackupService {
                 .create(servers, None, &row, BackupKind::Scheduled, "", None)
                 .await
             {
-                Ok(_) => queued += 1,
+                Ok(_) => {
+                    queued += 1;
+                    progress.info(&format!("queued a backup of {}", row.name));
+                }
                 Err(error) => {
+                    progress.warn(&format!("no backup of {}: {error}", row.name));
                     tracing::warn!(%error, server = %row.id, "a scheduled backup was not queued");
                 }
             }
@@ -1156,7 +1171,7 @@ impl Job for ScheduledBackups {
         Box::pin(async move {
             let mut queued = 0;
             for (backups, servers) in self.services() {
-                queued += backups.run_due(&servers, ctx.clock.now()).await?;
+                queued += backups.run_due(&servers, ctx).await?;
             }
             Ok(JobReport::new(format!("{queued} scheduled backups queued")))
         })

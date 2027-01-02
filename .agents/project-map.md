@@ -56,7 +56,7 @@ Keep it current: one line per significant area, `path - what lives here / when t
 - crates/gw-protocol/src/discovery.rs, crates/gw-woven/src/files/scan.rs - discovery_scan wire types and the read-only host scan; web/src/features/profiles/DiscoveryReview.tsx, discoveryApi.ts - review panel on the default profile page
 - crates/gw-server/src/api/jobs_activity.rs - /api/v1/activity list, detail, cancel and steam-guard routes
 - crates/gw-server/src/rbac/ - central authorization: verb catalog (append-only catalog.rs), route policy table and guard, Authz extractors, ceiling, grant cache, role and grant management
-- crates/gw-server/src/jobs/ - Job trait, Schedule, JobScheduler, store and clock; registry.rs is the append-only job list
+- crates/gw-server/src/jobs/ - Job trait, Schedule, JobScheduler, store and clock; registry.rs is the append-only job list, lease.rs the one-run-at-a-time guarantee, progress.rs what jobs report, filter.rs the free-text filter for logs and errors
 - crates/gw-server/src/events/ - in-process event bus (bus.rs), topic registry and per-topic access rules (topics.rs, append-only)
 - crates/gw-server/src/ws/ - browser WebSocket GET /api/ws (browser.rs) and connection limits (mod.rs)
 - crates/gw-server/src/notifications/ - Notifier, validation, retention job; Dispatcher (dispatch.rs), channels.rs, delivery.rs worker, webhook.rs, templates.rs, email_channel.rs, preferences.rs, event.rs (event types), audience.rs (owner + watcher recipients); api/notification_channels.rs; api/watches.rs and repo/watches.rs (server and host watches); web WatchToggle.tsx; web/src/features/notifications/ (bell, center, preferences, channels page, job toasts)

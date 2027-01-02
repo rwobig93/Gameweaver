@@ -42,9 +42,9 @@ use crate::auth::mfa::{self, MfaState};
 use crate::auth::session::{SessionKey, SessionRevoked, Sessions};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
-use crate::events::{EventBus, Resume, Stamped, Topic};
+use crate::events::{EventBus, Resolved, Resume, Stamped, Topic};
 use crate::rbac::cache::Invalidation;
-use crate::rbac::{Authz, Policy, Principal, Routes, Scope};
+use crate::rbac::{Authz, Policy, Principal, Routes};
 
 /// Close code for a server-side failure (RFC 6455).
 const INTERNAL_ERROR: u16 = 1011;
@@ -198,8 +198,8 @@ enum ForwardedItem {
 struct Sub {
     id: u64,
     topic: Topic,
-    /// The entity with its host as the lookups report it, for entity topics.
-    scope: Option<Scope>,
+    /// What the lookups report about the thing the topic names.
+    scope: Option<Resolved>,
     task: AbortHandle,
 }
 
@@ -318,10 +318,19 @@ impl Identity {
         done(Flow::Continue, user, verdicts)
     }
 
-    async fn resolve_scope(&self, topic: &Topic) -> Option<Scope> {
+    async fn resolve_scope(&self, topic: &Topic) -> Option<Resolved> {
+        if let Some(run) = topic.job_run() {
+            return match self.state.jobs.as_ref()?.audience_of(run).await {
+                Ok(audience) => audience.map(Resolved::JobRun),
+                Err(error) => {
+                    tracing::warn!(%error, "cannot look up a job run for a websocket");
+                    None
+                }
+            };
+        }
         let bare = topic.entity()?;
         match self.state.rbac.entities.find(bare.kind(), bare.id()).await {
-            Ok(found) => found,
+            Ok(found) => found.map(Resolved::Entity),
             Err(error) => {
                 tracing::warn!(%error, "cannot look up an entity for a websocket");
                 None
@@ -334,7 +343,7 @@ impl Identity {
 struct Verdict {
     key: Arc<str>,
     id: u64,
-    scope: Option<Scope>,
+    scope: Option<Resolved>,
     allowed: bool,
 }
 

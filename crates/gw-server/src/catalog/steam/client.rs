@@ -6,6 +6,7 @@
 //! small typed structures; text from Steam is cleaned and clipped before it is used.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::time::Duration;
 
 use gw_common::net::{
@@ -15,6 +16,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use crate::jobs::Progress;
 
 /// Time one request may take.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -56,6 +60,9 @@ pub enum SteamError {
     /// Steam answered with an unexpected status.
     #[error("Steam answered HTTP {0}")]
     Status(u16),
+    /// The run that needed the answer was canceled.
+    #[error("the run was canceled")]
+    Canceled,
     /// Steam kept answering 429 after every pause.
     #[error("Steam kept rate limiting the requests")]
     RateLimited,
@@ -196,7 +203,9 @@ impl Pacer {
 pub struct SteamClient {
     net: NetClient,
     endpoints: SteamEndpoints,
-    pacer: Pacer,
+    pacer: Arc<Pacer>,
+    progress: Progress,
+    cancel: CancellationToken,
 }
 
 impl SteamClient {
@@ -213,14 +222,29 @@ impl SteamClient {
         Self {
             net,
             endpoints,
-            pacer: Pacer::new(REQUEST_INTERVAL),
+            pacer: Arc::new(Pacer::new(REQUEST_INTERVAL)),
+            progress: Progress::detached(),
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// The same client, with the same pace, for a run of a job: pauses show in the log of the
+    /// run and `cancel` ends a request with [`SteamError::Canceled`].
+    #[must_use]
+    pub fn for_run(&self, progress: &Progress, cancel: &CancellationToken) -> Self {
+        Self {
+            net: self.net.clone(),
+            endpoints: self.endpoints.clone(),
+            pacer: Arc::clone(&self.pacer),
+            progress: progress.clone(),
+            cancel: cancel.clone(),
         }
     }
 
     /// The same client pacing requests `interval` apart.
     #[must_use]
     pub fn with_interval(mut self, interval: Duration) -> Self {
-        self.pacer = Pacer::new(interval);
+        self.pacer = Arc::new(Pacer::new(interval));
         self
     }
 
@@ -235,6 +259,13 @@ impl SteamClient {
 
     /// GET `url` through the pacer; a 429 pauses and retries.
     async fn fetch(&self, url: &str, cap: usize) -> Result<Vec<u8>, SteamError> {
+        self.cancel
+            .run_until_cancelled(self.request(url, cap))
+            .await
+            .unwrap_or(Err(SteamError::Canceled))
+    }
+
+    async fn request(&self, url: &str, cap: usize) -> Result<Vec<u8>, SteamError> {
         let mut attempt = 0;
         loop {
             self.pacer.wait().await;
@@ -246,7 +277,12 @@ impl SteamClient {
                         return Err(SteamError::RateLimited);
                     }
                     tracing::warn!(attempt, "Steam rate limited the request; pausing");
-                    tokio::time::sleep(backoff_after(attempt)).await;
+                    let pause = backoff_after(attempt);
+                    self.progress.warn(&format!(
+                        "Steam asks for fewer requests; waiting {} seconds",
+                        pause.as_secs()
+                    ));
+                    tokio::time::sleep(pause).await;
                     attempt += 1;
                 }
                 other => return Err(SteamError::Status(other.as_u16())),

@@ -22,6 +22,7 @@ use gw_db::repo::users::{SqlUserRepo, UserKind, UserRepo};
 use gw_protocol::browser::NotificationLevel;
 use minisign_verify::{Error, PublicKey, Signature};
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 use super::export::{
     DEFAULT_MAX_IMPORT_BYTES, ImportReport, Importer, MAX_IMPORT_SETTING, RawBundle, clip,
@@ -32,7 +33,7 @@ use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
 use crate::auth::{AuthState, hex, sha256};
 use crate::events::EventBus;
 use crate::jobs::registry::JobDeps;
-use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
+use crate::jobs::{Audience, Job, JobContext, JobFuture, JobReport, Progress, Schedule};
 use crate::notifications::{NewNotification, Notifier};
 use crate::settings::{SettingDef, SettingKind, Settings, SettingsRegistry};
 
@@ -172,6 +173,9 @@ pub enum UpstreamError {
     /// The bundle or the import was refused.
     #[error("the upstream bundle was refused: {0}")]
     Refused(String),
+    /// The run was canceled before anything was imported.
+    #[error("the run was canceled before anything was imported")]
+    Canceled,
     /// The settings hold an unusable value.
     #[error("{0}")]
     Config(String),
@@ -191,6 +195,8 @@ pub struct UpstreamSync {
     events: Arc<EventBus>,
     builder: NetClientBuilder,
     allow: SharedAllowlist,
+    progress: Progress,
+    cancel: CancellationToken,
 }
 
 impl UpstreamSync {
@@ -221,6 +227,18 @@ impl UpstreamSync {
             events,
             builder,
             allow,
+            progress: Progress::detached(),
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// The same sync for the run of a job: it reports to the run and ends with it.
+    #[must_use]
+    fn for_run(&self, ctx: &JobContext) -> Self {
+        Self {
+            progress: ctx.progress.clone(),
+            cancel: ctx.cancel.clone(),
+            ..self.clone()
         }
     }
 
@@ -279,7 +297,16 @@ impl UpstreamSync {
         key: Option<&MinisignKey>,
         since: &str,
     ) -> Result<ImportReport, UpstreamError> {
-        let result = self.fetch_verified(base, key, since).await;
+        // Only the requests can be canceled. The import is one transaction that takes a moment.
+        let fetched = self
+            .cancel
+            .run_until_cancelled(self.fetch_verified(base, key, since))
+            .await
+            .unwrap_or(Err(UpstreamError::Canceled));
+        let result = match fetched {
+            Ok(bundle) => self.import(bundle).await,
+            Err(error) => Err(error),
+        };
         if matches!(result, Err(UpstreamError::BadSignature(_))) {
             self.alert_admins(
                 "Catalog upstream refused",
@@ -295,7 +322,8 @@ impl UpstreamSync {
         base: &str,
         key: Option<&MinisignKey>,
         since: &str,
-    ) -> Result<ImportReport, UpstreamError> {
+    ) -> Result<RawBundle, UpstreamError> {
+        self.progress.stage("reading the shared catalog", None);
         let parsed = Url::parse(base).map_err(|_| UpstreamError::Config("invalid URL".into()))?;
         let host = parsed
             .host_str()
@@ -335,13 +363,31 @@ impl UpstreamSync {
             key.verify(&body.body, &text)
                 .map_err(UpstreamError::BadSignature)?;
         }
-        let bundle = RawBundle::parse(&body.body, self.cap() as u64)
-            .map_err(|e| UpstreamError::Refused(e.to_string()))?;
-        Importer::from_settings(self.db.clone(), self.settings.as_deref(), false)
+        RawBundle::parse(&body.body, self.cap() as u64)
+            .map_err(|e| UpstreamError::Refused(e.to_string()))
+    }
+
+    async fn import(&self, bundle: RawBundle) -> Result<ImportReport, UpstreamError> {
+        self.progress.stage("adding the games", None);
+        let report = Importer::from_settings(self.db.clone(), self.settings.as_deref(), false)
             .upstream()
             .import(bundle, false)
             .await
-            .map_err(|e| UpstreamError::Refused(e.to_string()))
+            .map_err(|e| UpstreamError::Refused(e.to_string()))?;
+        for (what, entries) in [("added", &report.new), ("updated", &report.updated)] {
+            self.progress.count(what, entries.len());
+            for entry in entries {
+                self.progress.info(&format!("{what} {}", entry.name));
+            }
+        }
+        for entry in report.held() {
+            self.progress.warn(&format!(
+                "held back the default profile of {}: {}",
+                entry.name,
+                entry.held.join("; ")
+            ));
+        }
+        Ok(report)
     }
 
     /// Tell every enabled Admin that the upstream could not be trusted.
@@ -473,13 +519,18 @@ impl Job for UpstreamImport {
         JOB_TIMEOUT
     }
 
-    fn run<'a>(&'a self, _ctx: &'a JobContext) -> JobFuture<'a> {
+    fn audience(&self) -> Audience {
+        Audience::GameManagers
+    }
+
+    fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
             if !self.sync.configured() {
                 return Ok(JobReport::new("no upstream catalog configured"));
             }
             let runs = self.runs().await;
-            match self.sync.sync(&Self::since(&runs)).await {
+            let sync = self.sync.for_run(ctx);
+            match sync.sync(&Self::since(&runs)).await {
                 Ok(report) => {
                     if !report.new.is_empty() || !report.updated.is_empty() {
                         self.auth.audit(
@@ -536,7 +587,7 @@ mod tests {
             finished_at: None,
             outcome: outcome::SUCCESS.to_owned(),
             message,
-            trigger_kind: String::new(),
+            ..JobRunRow::default()
         };
         let took = |at| run(at, format!("{REPORT_PREFIX}1 new"));
         let held = |at| run(at, format!("{mark}{REPORT_PREFIX}1 new"));

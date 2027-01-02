@@ -661,6 +661,7 @@ async fn a_started_sync_that_fails_shows_why_in_the_job_runs() {
             .build();
         let reply = world.app.send(start).await;
         assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.body);
+        let run_id = reply.body["run_id"].clone();
 
         let run = tokio::time::timeout(Duration::from_secs(60), async {
             loop {
@@ -676,6 +677,21 @@ async fn a_started_sync_that_fails_shows_why_in_the_job_runs() {
         .unwrap();
         assert_eq!(run["outcome"], "failed", "{run}");
         assert_eq!(run["trigger"], "manual");
+        assert_eq!(run["id"], run_id);
+        assert_eq!(run["stage"], "adding games");
+        let log = scheduler
+            .log(run_id.as_str().unwrap(), 0, 1000)
+            .await
+            .unwrap();
+        for part in [
+            "servers on the list",
+            "server info: ",
+            "store details: ",
+            ": Steam answered HTTP 500",
+        ] {
+            let found = log.lines.iter().any(|line| line.text.contains(part));
+            assert!(found, "{part}: {log:?}");
+        }
         let message = run["message"].as_str().unwrap();
         for part in ["store.steampowered.com", "HTTP 500", "added before that: 0"] {
             assert!(message.contains(part), "{message}");

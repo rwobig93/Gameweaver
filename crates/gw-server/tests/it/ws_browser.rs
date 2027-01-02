@@ -12,6 +12,7 @@ use authz::{Who, World};
 use axum::http::{Method, StatusCode};
 use gw_db::Db;
 use gw_db::repo::ip_rules::{IpRuleRepo, IpRuleRow, SqlIpRuleRepo};
+use gw_db::repo::job_runs::SqlJobRunRepo;
 use gw_db::repo::roles::{RoleRepo, SqlRoleRepo, USER_ROLE_ID};
 use gw_db::repo::sessions::{SessionRepo, SqlSessionRepo};
 use gw_protocol::browser::{
@@ -22,12 +23,17 @@ use gw_server::auth::OpaqueToken;
 use gw_server::auth::session::{SessionKey, SessionRevoked, Sessions};
 use gw_server::client_ip::{ClientIpResolver, IpNet};
 use gw_server::events::{EventBus, Topic};
+use gw_server::jobs::{
+    Audience, Job, JobContext, JobFuture, JobReport, JobScheduler, Schedule, SchedulerOptions,
+    SystemClock,
+};
 use gw_server::notifications::NewNotification;
 use gw_server::rbac::cache::{GrantCache, Invalidation};
-use gw_server::rbac::{EntityLookups, RbacState};
+use gw_server::rbac::{EntityLookups, RbacState, Verb};
 use gw_server::ws::{SocketHub, SocketLimits};
 use harness::with_each_backend;
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 use ws_support::{Client, Incoming, Live, PATIENCE, PERIODIC_PATIENCE};
 
 fn note(text: &str) -> EventPayload {
@@ -175,6 +181,113 @@ async fn the_origin_must_equal_the_configured_public_url() {
     .await;
 }
 
+/// Reports a line and waits until it is canceled.
+struct Reporting(&'static str, Audience);
+
+impl Job for Reporting {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+    fn description(&self) -> &'static str {
+        "test"
+    }
+    fn schedule(&self) -> Schedule {
+        Schedule::Interval(Duration::from_hours(1))
+    }
+    fn audience(&self) -> Audience {
+        self.1
+    }
+    fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
+        Box::pin(async {
+            ctx.cancel.cancelled().await;
+            ctx.progress.info("stopping");
+            Ok(JobReport::default())
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_run_is_live_for_the_people_who_may_read_it() {
+    with_each_backend(|db, _| async move {
+        let mut world = World::new(db.clone()).await;
+        for (name, verb) in [("jobs", Verb::JobsManage), ("games", Verb::GameManage)] {
+            world.add_user(name, &[USER_ROLE_ID], &[verb]).await;
+        }
+        let bus = EventBus::new();
+        let state = world
+            .app
+            .state
+            .clone()
+            .with_realtime(bus, SocketHub::new(SocketLimits::default()));
+        let token = CancellationToken::new();
+        let jobs = Arc::new(JobScheduler::new(
+            vec![
+                Arc::new(Reporting("test.games", Audience::GameManagers)),
+                Arc::new(Reporting("test.server", Audience::Operators)),
+            ],
+            Arc::new(SqlJobRunRepo::new(db)),
+            Arc::new(SystemClock),
+            jiff::tz::TimeZone::UTC,
+            token.clone(),
+            SchedulerOptions::default(),
+        ));
+        jobs.publish_to(Arc::clone(&state.events));
+        world.app.state = state.with_jobs(Arc::clone(&jobs));
+        let live = Live::start(world.app.state.clone()).await;
+
+        let of_games = jobs.trigger("test.games").await.unwrap();
+        let of_server = jobs.trigger("test.server").await.unwrap();
+        let topic = |run: &str| format!("job:{run}");
+        let missing = topic("missing");
+
+        let mut operator = live
+            .connect(&cookie(&world, Who::Named("jobs")).await)
+            .await;
+        for topic in [topic(&of_games), topic(&of_server)] {
+            operator.subscribe(&topic).await;
+            assert!(is_subscribed(&operator.expect_message().await, &topic));
+        }
+        operator.subscribe(&missing).await;
+        assert_eq!(operator.expect_message().await, forbidden(&missing));
+
+        let mut games = live
+            .connect(&cookie(&world, Who::Named("games")).await)
+            .await;
+        for topic in [topic(&of_server), missing, "jobs".to_owned()] {
+            games.subscribe(&topic).await;
+            assert_eq!(games.expect_message().await, forbidden(&topic));
+        }
+        let run = topic(&of_games);
+        games.subscribe(&run).await;
+        assert!(is_subscribed(&games.expect_message().await, &run));
+        let mut stranger = live.connect(&cookie(&world, Who::Unrelated).await).await;
+        stranger.subscribe(&run).await;
+        assert_eq!(stranger.expect_message().await, forbidden(&run));
+
+        jobs.cancel(&of_games).await.unwrap();
+        let mut lines = Vec::new();
+        loop {
+            match games.expect_message().await {
+                ServerMessage::Event {
+                    payload: EventPayload::JobLog { lines: new },
+                    ..
+                } => lines.extend(new.into_iter().map(|line| line.text)),
+                ServerMessage::Event {
+                    payload: EventPayload::JobRun { run },
+                    ..
+                } if run.outcome == "canceled" => break,
+                ServerMessage::Event { .. } => {}
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(lines, ["stopping", "canceled by an operator"]);
+        token.cancel();
+        jobs.join().await;
+        live.stop().await;
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn subscriptions_follow_the_topics_access_rules() {
     with_each_backend(|db, _| async move {
@@ -244,6 +357,11 @@ async fn subscriptions_follow_the_topics_access_rules() {
         let private = format!("notifications:{}", me(Who::Owner));
         admin.subscribe(&private).await;
         assert_eq!(admin.expect_message().await, forbidden(&private));
+
+        // The runs of a job are for operators. Without a job scheduler no run is known.
+        let run = format!("job:{}", gw_db::new_id());
+        admin.subscribe(&run).await;
+        assert_eq!(admin.expect_message().await, forbidden(&run));
 
         // Malformed and unknown topics are validation errors.
         for topic in ["", "server", "server:", "nope:1", "jobs:1", "server:../x"] {

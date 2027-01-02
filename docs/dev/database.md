@@ -105,7 +105,7 @@ Each migration file adds the tables of one feature; `crates/gw-db/migrations/sql
 | Schema and secrets | `schema_meta`, `secrets`, `secret_kek` |
 | Accounts and sessions | `users`, `sessions`, `password_reset_tokens`, `setup_claim`, `user_mfa`, `recovery_codes`, `email_tokens`, `invitations`, `invitation_roles`, `pending_registrations`, `api_tokens`, `api_token_scopes`, `identity_providers`, `identity_provider_roles`, `identity_links`, `oidc_preauth`, `user_preferences`, `user_avatars` |
 | Authorization | `roles`, `role_permissions`, `user_roles`, `grants` |
-| Platform | `audit_events`, `job_runs`, `job_settings`, `job_locks`, `notifications`, `notification_channels`, `notification_deliveries`, `notification_subscriptions`, `server_watches`, `host_watches`, `settings`, `email_outbox`, `email_status`, `ip_rules` |
+| Platform | `audit_events`, `job_runs`, `job_run_log`, `job_settings`, `job_locks`, `notifications`, `notification_channels`, `notification_deliveries`, `notification_subscriptions`, `server_watches`, `host_watches`, `settings`, `email_outbox`, `email_status`, `ip_rules` |
 | Self-update | `update_db_restores`, `update_carried_audit`, `woven_restore_notices`, `woven_auto_rollouts`, `woven_auto_rollout_hosts` |
 | Hosts and Woven | `hosts`, `enroll_tokens`, `enroll_token_downloads`, `woven_ca`, `woven_certs`, `commands`, `command_secrets`, `host_metrics_1m` |
 | Catalog | `games`, `game_metadata`, `game_versions`, `game_images`, `game_image_uploads`, `game_files`, `game_version_checks`, `game_steam_branches`, `game_licenses`, `profiles`, `steam_import_failures`, `discovery_reports`, `catalog_trust`, `catalog_sync`, `game_catalog` |
@@ -113,6 +113,8 @@ Each migration file adds the tables of one feature; `crates/gw-db/migrations/sql
 | Servers | `game_servers`, `favorites`, `port_allocations`, `steam_accounts`, `server_steam_accounts`, `backups`, `backup_schedules`, `server_metrics_1m`, `mods`, `server_mods`, `server_schedules`, `server_schedule_runs`, `idempotency_keys` |
 
 <!-- /sync:tables -->
+
+Background jobs: a row of `job_runs` says when a run started, how it ended, who started it (`started_by`, for a manual run) and how far it is: `stage`, `done` of `total`, `message`, `counters` (a JSON object of numbers). `job_run_log` holds its log, at most 1,000 lines: the first 100 and the last 900, so `log_lines` is the number of the last line and `log_dropped` how many are missing in between. A log goes with its run after 30 days. `job_locks` names the run that has a job to itself. `beat` rises with every renewal and the row holds no time: another process removes it after the counter stood still for a minute, and a run that is `running` without a row is marked `interrupted` (`repo/job_runs.rs`, `repo/job_run_log.rs`, `gw-server/src/jobs/lease.rs`).
 
 Game images: `game_images` has one row per game, `kind` (`cover` or `header`) and `source` (`steam` or `custom`). `origin` says what the copy was made for (`app:<id>`, `server:<id>` or the admin's link); a row that no longer matches its game is ignored and removed by the next run. `sha256` names the file `game-images/<sha256>.jpg` in the data directory and is empty while there is no copy; `failures` and `next_attempt_at` control the next attempt. `games.cover_image_url` and `header_image_url` hold links set by an admin only. `gw-server backup` holds the rows but not the files: the `games.images` job, which also runs at server start, fetches missing files again (`repo/game_images.rs`, `catalog/images/`).
 

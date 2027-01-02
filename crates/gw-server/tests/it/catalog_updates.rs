@@ -31,7 +31,9 @@ use gw_server::catalog::repo_sync::apply::{Applier, Attempt, HeldReason};
 use gw_server::catalog::repo_sync::fetch::Site;
 use gw_server::catalog::repo_sync::state::{Status, SyncState};
 use gw_server::error::ApiError;
+use gw_server::jobs::Progress;
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// The default profile and version check as v0.1.0 and v0.2.0 added them.
@@ -662,6 +664,49 @@ async fn a_game_that_cannot_be_updated_does_not_hold_the_others_back() {
         let report = source.run().await;
         assert_eq!(report.applied.held.len(), 1, "{report}");
         assert_eq!(source.notices().await.len(), 1, "told once");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_canceled_run_leaves_the_games_it_did_not_reach_as_they_are() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let host = source.world.entities.host_own.clone();
+        insert_server(&db, &host, &plain(), None).await;
+        let moves = |entry: &mut Value| {
+            for path in ["path_linux", "path_windows"] {
+                entry["definition"]["resources"][4][path] = json!("data/world");
+            }
+        };
+        source.publish("github", &changed(2, moves));
+        assert_eq!(source.run().await.applied.held.len(), 1);
+        let before = SyncState::load(&db).await.unwrap();
+
+        let canceled = CancellationToken::new();
+        canceled.cancel();
+        let progress = Progress::detached();
+        source.publish("github", &Publish::new(3));
+        let sync = source.sync().for_run(&progress, &canceled);
+        sync.run().await.unwrap_err();
+        let state = SyncState::load(&db).await.unwrap();
+        assert_eq!(
+            (state.status, &state.message),
+            (before.status, &before.message)
+        );
+        assert_eq!(state.sites[&Site::Github].sequence, 2);
+
+        let app = &source.world.app.state;
+        let applied = Applier::new(&db, app.settings.as_deref(), &app.auth)
+            .unwrap()
+            .for_run(&progress, &canceled)
+            .run(&*source.catalog().await)
+            .await
+            .unwrap();
+        assert!(applied.stopped && applied.held.is_empty(), "{applied:?}");
+        let records = SqlCatalogRepo::new(db.clone());
+        let row = records.game(GAME).await.unwrap().unwrap();
+        assert!(!row.held_digest.is_empty(), "it still waits");
     })
     .await;
 }

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::GameImages;
 use super::refresh::RefreshRun;
 use crate::jobs::registry::JobDeps;
-use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
+use crate::jobs::{Audience, Job, JobContext, JobFuture, JobReport, Schedule};
 use crate::settings::Settings;
 
 /// Name of the job.
@@ -52,6 +52,10 @@ impl Job for RefreshGameImages {
         TIMEOUT
     }
 
+    fn audience(&self) -> Audience {
+        Audience::GameManagers
+    }
+
     fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
             let Some(images) = &self.images else {
@@ -62,6 +66,7 @@ impl Job for RefreshGameImages {
                     db: &self.db,
                     settings: self.settings.as_deref(),
                     cancel: &ctx.cancel,
+                    progress: &ctx.progress,
                     now: ctx.clock.now(),
                     deadline: Instant::now() + WORK_TIME,
                 })

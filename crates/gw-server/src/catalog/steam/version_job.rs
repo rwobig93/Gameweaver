@@ -19,7 +19,7 @@ use crate::catalog::games::GameUsages;
 use crate::catalog::source::{CheckFuture, GameSource, SourceError, VersionInfo, VersionSource};
 use crate::events::Topic;
 use crate::jobs::registry::JobDeps;
-use crate::jobs::{Job, JobContext, JobFuture, JobReport, Schedule};
+use crate::jobs::{Audience, Job, JobContext, JobFuture, JobReport, Schedule};
 use crate::notifications::{NewNotification, Notifier};
 
 /// Time between version checks unless an operator reschedules the job.
@@ -119,6 +119,23 @@ pub enum CheckOutcome {
     /// The default branch is at the same build; other branches the servers use have a newer one,
     /// and the owners were told.
     BranchUpdated(Vec<BranchBuild>),
+}
+
+impl CheckOutcome {
+    /// What is new, when the owners of servers were told of something.
+    fn news(&self) -> Option<String> {
+        match self {
+            Self::NoBuild | Self::Unchanged | Self::First(_) => None,
+            Self::Updated { from, to } => Some(format!("build {from} -> {to}")),
+            Self::BranchUpdated(news) => {
+                let builds: Vec<String> = news
+                    .iter()
+                    .map(|n| format!("build {} -> {} on branch {}", n.from, n.to, n.branch))
+                    .collect();
+                Some(builds.join(", "))
+            }
+        }
+    }
 }
 
 /// Counts of one version check run.
@@ -264,30 +281,46 @@ impl SteamCatalog {
     ) -> anyhow::Result<CheckReport> {
         let repo = SqlGameRepo::new(self.db.clone());
         let mut report = CheckReport::default();
-        for game in self.steam_games(&repo).await? {
+        let mut games = self.steam_games(&repo).await?;
+        games.retain(|game| with_servers.contains(&game.id));
+        if games.is_empty() {
+            return Ok(report);
+        }
+        let progress = &self.progress;
+        let this = Self {
+            client: Arc::new(self.client.for_run(progress, cancel)),
+            ..self.clone()
+        };
+        progress.stage("checking builds", Some(games.len()));
+        for game in games {
             if cancel.is_cancelled() {
                 break;
             }
-            if !with_servers.contains(&game.id) {
-                continue;
-            }
             report.checked += 1;
-            match self.check_game(&game, owners).await {
-                Ok(CheckOutcome::Updated { .. } | CheckOutcome::BranchUpdated(_)) => {
-                    report.updated += 1;
+            match this.check_game(&game, owners).await {
+                Ok(outcome) => {
+                    if let Some(news) = outcome.news() {
+                        report.updated += 1;
+                        progress.count("updated", 1);
+                        progress.info(&format!("{}: {news}", game.name));
+                    }
                 }
-                Ok(_) => {}
                 Err(error) => {
-                    if matches!(
-                        error.downcast_ref::<SteamError>(),
-                        Some(SteamError::RateLimited)
-                    ) {
+                    let steam = error.downcast_ref::<SteamError>();
+                    if matches!(steam, Some(SteamError::Canceled)) {
+                        report.checked -= 1;
+                        break;
+                    }
+                    progress.count("failed", 1);
+                    progress.warn(&format!("{}: {error:#}", game.name));
+                    if matches!(steam, Some(SteamError::RateLimited)) {
                         return Err(error);
                     }
                     tracing::warn!(game = %game.id, %error, "Steam version check failed");
                     report.failed += 1;
                 }
             }
+            progress.advance(1);
         }
         Ok(report)
     }
@@ -324,6 +357,10 @@ impl Job for SteamVersionCheck {
         Schedule::Interval(CHECK_INTERVAL)
     }
 
+    fn audience(&self) -> Audience {
+        Audience::GameManagers
+    }
+
     fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
             let with_servers = GameUsages::with_servers().await?;
@@ -335,7 +372,8 @@ impl Job for SteamVersionCheck {
                 self.settings.clone(),
                 Arc::clone(&self.events),
                 super::shared_client()?,
-            );
+            )
+            .with_progress(&ctx.progress);
             let report = catalog
                 .check_versions(&with_servers, &ServerOwnerSources::all(), &ctx.cancel)
                 .await?;

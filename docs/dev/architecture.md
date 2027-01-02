@@ -223,7 +223,7 @@ The signing key is the only secret that decides what clients install. It reaches
 | `auth` | Local accounts with Argon2id passwords; sessions with hashed session ids, idle and absolute expiry and rotation; CSRF middleware as the innermost router layer; `CurrentSession` and `MaybeSession` extractors; `SessionHub` broadcasts `SessionRevoked` events when sessions end. MFA lives in `auth/mfa.rs` (TOTP, recovery codes, a gate run by the route guard on every request and socket) and `auth/stepup.rs` (fresh MFA within 10 minutes for sensitive groups). API tokens live in `auth/tokens.rs`: `Authz::resolve` accepts `Authorization: Bearer gw_...` as the token's owner with grants from the cache intersected with the token's scopes. Identity-provider sign-in lives in `auth/oidc/` and creates sessions through the same MFA gate. |
 | `account emails` | `auth::{password_reset,email_verification,invitations}` queue mail through `EmailService` with sealed tokens, answer requests before any lookup and require verified SMTP; routes in `api/account_email.rs` |
 | `audit` | Audit events: AuditSink API, database sink with a bounded queue and batch writer, change diffs with secret redaction, retention job |
-| `jobs` | Background job scheduler: interval, daily and cron schedules in the configured time zone, one run per job via a database lease, run history |
+| `jobs` | Background job scheduler: interval, daily and cron schedules in the configured time zone, one run per job via a database lease, run history with progress and log |
 | `events` | In-process event bus with per-topic sequence numbers and access rules |
 | `ws` | Browser WebSocket at /api/ws: session-bound, origin-checked, bounded |
 | `notifications` | In-app notifications and their retention; `Dispatcher` fans an event out to in-app, email (through the email outbox) and webhook and Discord channels, instance-wide or personal (`channels.rs`, `dispatch.rs`, `email_channel.rs`, `templates.rs`); `audience.rs` resolves the entity owner plus the accounts watching it (`server_watches`, `host_watches`, set through `api/watches.rs`) that can still view it, so administrators are told only about what they own or watch, and the producers are the crash handler in `servers/events.rs`, backup settlement in `servers/backups.rs` and the host presence watcher `hosts/offline.rs` (data flow: a state change in Woven or the hub -> producer -> `Audience` (owner + watchers) -> `Dispatcher` -> bell, email outbox, delivery queue); `delivery.rs` is the supervised worker that sends queued channel deliveries through the SSRF-guarded client with retries and per-channel rate limits; `webhook.rs` signs and sends: [realtime.md](realtime.md#notification-channels) |
@@ -286,7 +286,15 @@ The tarball install (`install.sh`, ADR 0004 for the helper) puts the binaries in
 
 ## Background jobs
 
-`jobs::registry::register` is the append-only job list. The scheduler runs each job once across processes through a database lease and records run history (`GET /api/v1/jobs`). Jobs by area:
+`jobs::registry::register` is the append-only job list. The scheduler runs each job once across processes through a database lease and records run history (`GET /api/v1/jobs`, `/api/v1/jobs/{name}/runs`).
+
+- Lease: the run raises a counter in `job_locks` every 10 seconds and takes no further step when the last confirmed renewal is 45 seconds old. Another process removes the row only after it watched the counter stand still for 60 seconds on its own steady clock, so a changed clock or a paused process never leads to two runs at once. The run of a stopped server is marked `interrupted` and its job is free again after about a minute (`jobs/lease.rs`)
+- Progress: a job reports through `ctx.progress` (`stage`, `advance`, `message`, `count`, `info`, `warn`, `error`). The calls change memory only, so a job may report inside a transaction; a task of its own stores and publishes what is new at most once a second. Report only when there is something to do: a run that reports nothing writes no progress and no log
+- Text filter: every log line, message and error goes through `jobs/filter.rs`, which hides secrets, sign-in data and queries of web addresses, IP addresses and paths, and hides when in doubt. Write versions as `version 1.2.3.4`, otherwise four numbers count as an address
+- Cancel: `POST /api/v1/jobs/runs/{id}/cancel` fires `ctx.cancel`, as a shutdown and the time limit do. A job that ends within 10 seconds still reports what it did; any other is stopped
+- Access: runs need `jobs.manage`; `Job::audience` opens the runs of catalog jobs to holders of `game.manage`, for reading only
+
+Jobs by area:
 
 | Area | Jobs |
 | --- | --- |
@@ -300,7 +308,7 @@ The dispatcher, the Woven listener, the settings refresher, the email outbox wor
 
 ## Realtime
 
-The browser holds one WebSocket (`/api/ws`) per tab. Features publish typed events on topics (`server:{id}`, `host:{id}`, `console:{id}[:{step}]`, `game:{id}`, `jobs`, `settings`, `notifications:{user}`, `system`) on an in-process bus, with a sequence number per topic. A subscriber that falls behind, or reconnects past the replay window or across a server restart, receives `resync_required` and refetches over REST. Details: [realtime.md](realtime.md).
+The browser holds one WebSocket (`/api/ws`) per tab. Features publish typed events on topics (`server:{id}`, `host:{id}`, `console:{id}[:{step}]`, `game:{id}`, `jobs`, `job:{run_id}`, `settings`, `notifications:{user}`, `system`) on an in-process bus, with a sequence number per topic. A subscriber that falls behind, or reconnects past the replay window or across a server restart, receives `resync_required` and refetches over REST. Details: [realtime.md](realtime.md).
 
 ## Web feature map
 

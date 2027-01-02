@@ -7,8 +7,10 @@
 //! into `web/src/lib/protocol/gen/browser/` by `cargo test -p gw-protocol`.
 //!
 //! Topic keys: `server:{id}`, `console:{id}` (a server's console), `host:{id}`, `jobs`,
-//! `notifications:{user_id}` and `system`;
+//! `job:{run_id}` (one run of a background job), `notifications:{user_id}` and `system`;
 //! the server owns the list and the access rule of each.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -293,6 +295,103 @@ pub enum EventPayload {
         /// The phase, such as `download`, `applied`, `confirmed` or `rolled_back`.
         phase: String,
     },
+    /// A run of a background job started, went on to another stage or ended (on `jobs`), or got
+    /// further in any way (on `job:{run_id}`).
+    JobRun {
+        /// The run as it is now.
+        run: Box<JobRunEvent>,
+    },
+    /// New lines in the log of the topic's run (`job:{run_id}`).
+    JobLog {
+        /// The lines, oldest first. A gap in their numbers means that lines were left out.
+        lines: Vec<JobLogLine>,
+    },
+}
+
+/// The state of a run of a background job, as published on `jobs` and `job:{run_id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "browser/")]
+pub struct JobRunEvent {
+    /// Run id.
+    pub run_id: String,
+    /// Job name, such as `steam.sync`.
+    pub job: String,
+    /// `running`, `success`, `failed`, `timeout`, `canceled` or `interrupted`.
+    pub outcome: String,
+    /// What the run is busy with; empty when the job reports no stages.
+    pub stage: String,
+    /// Items of the stage that are done.
+    #[ts(type = "number")]
+    pub done: u64,
+    /// Items of the stage, when the job knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub total: Option<u64>,
+    /// What the job does now, or the result once it ended.
+    pub message: String,
+    /// Counts the job reports, by name.
+    #[ts(type = "Record<string, number>")]
+    pub counters: BTreeMap<String, u64>,
+    /// Number of the last log line.
+    #[ts(type = "number")]
+    pub log_lines: u64,
+    /// Lines that were left out of the middle of the log.
+    #[ts(type = "number")]
+    pub log_dropped: u64,
+    /// When this was the state, RFC 3339 UTC.
+    pub at: String,
+}
+
+/// Severity of a log line of a job run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "browser/")]
+pub enum JobLogLevel {
+    /// Something happened.
+    Info,
+    /// Something went wrong and the run goes on.
+    Warning,
+    /// Something failed.
+    Error,
+}
+
+impl JobLogLevel {
+    /// Stored and wire form.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        }
+    }
+
+    /// Parse the stored form.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "info" => Some(Self::Info),
+            "warning" => Some(Self::Warning),
+            "error" => Some(Self::Error),
+            _ => None,
+        }
+    }
+}
+
+/// One line in the log of a job run. The text is for people and may quote names from other
+/// services: render it as text, never as HTML.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[ts(export, export_to = "browser/")]
+pub struct JobLogLine {
+    /// Number within the run, from 1.
+    #[ts(type = "number")]
+    pub seq: u64,
+    /// When the job reported it, RFC 3339 UTC.
+    pub at: String,
+    /// Severity.
+    pub level: JobLogLevel,
+    /// The text, without secrets.
+    pub text: String,
 }
 
 /// The live part of an activity, as published on `server:{id}` and `jobs`.

@@ -977,6 +977,7 @@ pub async fn run(job: &VersionCheckJob) -> String {
     let ctx = JobContext {
         run_id: "test".into(),
         cancel: CancellationToken::new(),
+        progress: gw_server::jobs::Progress::detached(),
         clock: Arc::new(SystemClock),
     };
     job.run(&ctx).await.unwrap().message

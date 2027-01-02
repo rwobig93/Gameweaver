@@ -19,9 +19,9 @@ use tokio_util::sync::CancellationToken;
 use super::fetch::ImageError;
 use super::{GameImages, ImageKind, ImageSource, REFRESH_AFTER, Target, later};
 use crate::catalog::games::GameUsages;
-use crate::catalog::steam::client::{IMAGE_BATCH, StoreImages};
+use crate::catalog::steam::client::{IMAGE_BATCH, SteamError, StoreImages};
 use crate::catalog::steam::settings::IMAGES_ENABLED_SETTING;
-use crate::jobs::clock::stamp;
+use crate::jobs::{self, clock::stamp};
 use crate::settings::Settings;
 
 /// Downloads at once.
@@ -38,8 +38,10 @@ pub struct RefreshRun<'a> {
     pub db: &'a Db,
     /// Runtime settings; defaults apply without them.
     pub settings: Option<&'a Settings>,
-    /// Stops the run between two downloads.
+    /// Stops the run.
     pub cancel: &'a CancellationToken,
+    /// Where the run counts the images.
+    pub progress: &'a jobs::Progress,
     /// The current time.
     pub now: Timestamp,
     /// When the run stops by itself; the rest waits for the next run.
@@ -99,11 +101,26 @@ struct Progress {
     mirror_down: bool,
     silent: usize,
     full: bool,
+    /// Where the run reports, when it is the run of a job.
+    log: Option<jobs::Progress>,
+    /// The names of the games by id.
+    names: HashMap<String, String>,
 }
 
 impl Progress {
     fn trouble(&mut self, text: String) {
+        if let Some(log) = &self.log {
+            log.warn(&text);
+        }
         self.report.trouble.get_or_insert(text);
+    }
+
+    /// Count `n` images as done with the result `key`.
+    fn done(&self, key: &'static str, n: usize) {
+        if let Some(log) = &self.log {
+            log.count(key, n);
+            log.advance(n);
+        }
     }
 }
 
@@ -121,7 +138,14 @@ impl GameImages {
         let games = all_games(run.db).await?;
         let first = GameUsages::with_servers().await?;
         let repo = SqlGameImageRepo::new(run.db.clone());
-        let mut progress = Progress::default();
+        let mut progress = Progress {
+            log: Some(run.progress.clone()),
+            names: games
+                .iter()
+                .map(|(id, game)| (id.clone(), game.name.clone()))
+                .collect(),
+            ..Progress::default()
+        };
 
         let mut rows = Vec::new();
         for row in repo.all().await? {
@@ -140,8 +164,23 @@ impl GameImages {
 
         let (served, others): (Vec<&GameRow>, Vec<&GameRow>) =
             games.values().partition(|game| first.contains(&game.id));
-        for group in [served, others] {
-            let custom = due(&group, ImageSource::Custom, &rows, &files, run.now)
+        let groups = [
+            ("images of games with servers", served),
+            ("images of other games", others),
+        ];
+        for (stage, group) in groups {
+            let custom = due(&group, ImageSource::Custom, &rows, &files, run.now);
+            let steam = if run.steam_enabled() {
+                due(&group, ImageSource::Steam, &rows, &files, run.now)
+            } else {
+                Vec::new()
+            };
+            let total = custom.len() + steam.len();
+            if total == 0 || run.stopped() {
+                continue;
+            }
+            run.progress.stage(stage, Some(total));
+            let custom = custom
                 .into_iter()
                 .map(|target| Download {
                     url: target.origin.clone(),
@@ -150,9 +189,8 @@ impl GameImages {
                 })
                 .collect();
             self.download(run, custom, &mut progress).await?;
-            if run.steam_enabled() {
-                let targets = due(&group, ImageSource::Steam, &rows, &files, run.now);
-                self.refresh_steam(run, &games, targets, &files, &mut progress)
+            if !steam.is_empty() {
+                self.refresh_steam(run, &games, steam, &files, &mut progress)
                     .await?;
             }
         }
@@ -209,7 +247,10 @@ impl GameImages {
                 break;
             }
             let answer = match self.steam_client() {
-                Ok(client) => client.app_info(server).await,
+                Ok(client) => {
+                    let client = client.for_run(run.progress, run.cancel);
+                    client.app_info(server).await
+                }
                 Err(error) => Err(error),
             };
             match answer {
@@ -217,6 +258,7 @@ impl GameImages {
                     Some(parent) => parents.push((parent, targets)),
                     None => self.absent(run, targets, progress).await?,
                 },
+                Err(SteamError::Canceled) => break,
                 Err(error) => {
                     progress.mirror_down = true;
                     progress.trouble(format!("cannot look up the game of a server app: {error}"));
@@ -243,11 +285,15 @@ impl GameImages {
         let ids: BTreeSet<i64> = batch.iter().map(|(id, _)| *id).collect();
         let ids: Vec<i64> = ids.into_iter().collect();
         let answer = match self.steam_client() {
-            Ok(client) => client.store_images(&ids).await,
+            Ok(client) => {
+                let client = client.for_run(run.progress, run.cancel);
+                client.store_images(&ids).await
+            }
             Err(error) => Err(error),
         };
         let found = match answer {
             Ok(found) => found,
+            Err(SteamError::Canceled) => return Ok(()),
             Err(error) => {
                 progress.steam_down = true;
                 progress.trouble(format!("cannot look up images at Steam: {error}"));
@@ -273,6 +319,7 @@ impl GameImages {
                     row.next_attempt_at = later(run.now, REFRESH_AFTER);
                     self.confirm(run.db, &target, &row).await?;
                     progress.report.unchanged += 1;
+                    progress.done("unchanged", 1);
                 } else {
                     downloads.push(Download { target, url, crop });
                 }
@@ -292,6 +339,7 @@ impl GameImages {
             let gone = Err(ImageError::Status(404));
             let _ = self.record(run.db, &target, "", gone, run.now).await?;
             progress.report.absent += 1;
+            progress.done("not available", 1);
         }
         Ok(())
     }
@@ -323,19 +371,30 @@ impl GameImages {
                     (item.target, done)
                 });
             }
-            let Some((target, done)) = active.next().await else {
+            let next = run.cancel.run_until_cancelled(active.next()).await;
+            let Some((target, done)) = next.flatten() else {
                 return Ok(());
             };
             let steam = target.source == ImageSource::Steam;
             match done? {
                 Ok(()) => {
                     progress.report.stored += 1;
+                    progress.done("stored", 1);
                     if steam {
                         progress.silent = 0;
                     }
                 }
                 Err(error) => {
                     progress.report.failed += 1;
+                    progress.done("failed", 1);
+                    run.progress.warn(&format!(
+                        "the {} image of {}: {error}",
+                        target.kind.as_str(),
+                        progress
+                            .names
+                            .get(&target.game_id)
+                            .unwrap_or(&target.game_id)
+                    ));
                     tracing::debug!(
                         game = target.game_id,
                         kind = target.kind.as_str(),
