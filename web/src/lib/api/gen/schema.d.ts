@@ -588,6 +588,28 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/catalog/builtins/add-all": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Add every game of the catalog that this server does not have, as a run of the job
+		 *     `catalog.add_all`. Games that are here stay as they are, and a license is never accepted. While
+		 *     the catalog is synced, the run waits for the end of that. 409 while such a run goes on. Needs
+		 *     `game.manage`.
+		 */
+		post: operations["builtins_add_all"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/catalog/builtins/{id}": {
 		parameters: {
 			query?: never;
@@ -872,7 +894,10 @@ export interface paths {
 		get: operations["games_get"];
 		put?: never;
 		post?: never;
-		/** Remove a game. Refused with 409 while servers use it. Needs `game.manage`. */
+		/**
+		 * Remove a game. Refused with 409 while servers use it. No sync adds it again until somebody
+		 *     does. Needs `game.manage`.
+		 */
 		delete: operations["games_delete"];
 		options?: never;
 		head?: never;
@@ -2400,8 +2425,9 @@ export interface paths {
 		put?: never;
 		post?: never;
 		/**
-		 * Remove a profile. Refused with 409 `profile_in_use` while servers use it. Needs
-		 *     `profile.edit` on the profile, or `game.manage` for a default profile.
+		 * Remove a profile. Refused with 409 `game_linked` for the default profile of a game that
+		 *     follows a catalog, and with 409 `profile_in_use` while servers use it. Needs `profile.edit`
+		 *     on the profile, or `game.manage` for a default profile.
 		 */
 		delete: operations["profiles_delete"];
 		options?: never;
@@ -4146,6 +4172,18 @@ export interface components {
 			/** @description Last change. */
 			updated_at: string;
 		};
+		/** @description What to add. */
+		AddAllRequest: {
+			/** @description Add the games too that somebody removed here. */
+			include_removed?: boolean;
+		};
+		/** @description Answer of a started run. */
+		AddAllStarted: {
+			/** @description Id of the run; `GET /api/v1/jobs/runs/{id}` tells how it goes. */
+			run_id: string;
+			/** @description Always `started`; the run holds the result or the error. */
+			status: string;
+		};
 		/** @description A host's allotment and what is in use. */
 		AllotmentView: {
 			/**
@@ -4323,6 +4361,8 @@ export interface components {
 			min_woven_version: string;
 			/** @description Name shown in the UI. */
 			name: string;
+			/** @description Somebody removed the game, so no sync adds it again. */
+			removed: boolean;
 			/** @description Slug the game gets. */
 			slug: string;
 			/** @description `steam` or `manual`. */
@@ -11285,6 +11325,66 @@ export interface operations {
 			};
 			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
 			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	builtins_add_all: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["AddAllRequest"];
+			};
+		};
+		responses: {
+			/** @description The run started */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["AddAllStarted"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
 				headers: {
 					[name: string]: unknown;
 				};

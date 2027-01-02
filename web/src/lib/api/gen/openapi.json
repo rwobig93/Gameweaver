@@ -2187,6 +2187,83 @@
 				]
 			}
 		},
+		"/api/v1/catalog/builtins/add-all": {
+			"post": {
+				"tags": ["games"],
+				"summary": "Add every game of the catalog that this server does not have, as a run of the job\n`catalog.add_all`. Games that are here stay as they are, and a license is never accepted. While\nthe catalog is synced, the run waits for the end of that. 409 while such a run goes on. Needs\n`game.manage`.",
+				"operationId": "builtins_add_all",
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/AddAllRequest"
+							}
+						}
+					},
+					"required": true
+				},
+				"responses": {
+					"202": {
+						"description": "The run started",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AddAllStarted"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/catalog/builtins/{id}": {
 			"post": {
 				"tags": ["games"],
@@ -3236,7 +3313,7 @@
 			},
 			"delete": {
 				"tags": ["games"],
-				"summary": "Remove a game. Refused with 409 while servers use it. Needs `game.manage`.",
+				"summary": "Remove a game. Refused with 409 while servers use it. No sync adds it again until somebody\ndoes. Needs `game.manage`.",
 				"operationId": "games_delete",
 				"parameters": [
 					{
@@ -10798,7 +10875,7 @@
 			},
 			"delete": {
 				"tags": ["profiles"],
-				"summary": "Remove a profile. Refused with 409 `profile_in_use` while servers use it. Needs\n`profile.edit` on the profile, or `game.manage` for a default profile.",
+				"summary": "Remove a profile. Refused with 409 `game_linked` for the default profile of a game that\nfollows a catalog, and with 409 `profile_in_use` while servers use it. Needs `profile.edit`\non the profile, or `game.manage` for a default profile.",
 				"operationId": "profiles_delete",
 				"parameters": [
 					{
@@ -19653,6 +19730,32 @@
 					}
 				}
 			},
+			"AddAllRequest": {
+				"type": "object",
+				"description": "What to add.",
+				"properties": {
+					"include_removed": {
+						"type": "boolean",
+						"description": "Add the games too that somebody removed here."
+					}
+				},
+				"additionalProperties": false
+			},
+			"AddAllStarted": {
+				"type": "object",
+				"description": "Answer of a started run.",
+				"required": ["status", "run_id"],
+				"properties": {
+					"run_id": {
+						"type": "string",
+						"description": "Id of the run; `GET /api/v1/jobs/runs/{id}` tells how it goes."
+					},
+					"status": {
+						"type": "string",
+						"description": "Always `started`; the run holds the result or the error."
+					}
+				}
+			},
 			"AllotmentView": {
 				"type": "object",
 				"description": "A host's allotment and what is in use.",
@@ -19964,6 +20067,7 @@
 					"added",
 					"game_id",
 					"linked",
+					"removed",
 					"java_min_major",
 					"eula_url"
 				],
@@ -20005,6 +20109,10 @@
 					"name": {
 						"type": "string",
 						"description": "Name shown in the UI."
+					},
+					"removed": {
+						"type": "boolean",
+						"description": "Somebody removed the game, so no sync adds it again."
 					},
 					"slug": {
 						"type": "string",
