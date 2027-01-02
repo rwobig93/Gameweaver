@@ -1,4 +1,4 @@
-/* Reduced motion: no infinite animations and a static background frame. Active when the OS asks for it
+/* Reduced motion: no infinite animations, no transitions and a static background frame. Active when the OS asks for it
    (unless the user forced full motion) or when the user chose reduced motion in the app.
    Pseudo-elements cannot sit inside :is(), so each selector is spelled out. */
 @layer reduced-motion {
@@ -6,6 +6,7 @@
 	:root[data-motion="reduced"] *::before,
 	:root[data-motion="reduced"] *::after {
 		animation: none;
+		transition: none;
 	}
 
 	@media (prefers-reduced-motion: reduce) {
@@ -13,6 +14,7 @@
 		:root:not([data-motion="full"]) *::before,
 		:root:not([data-motion="full"]) *::after {
 			animation: none;
+			transition: none;
 		}
 	}
 

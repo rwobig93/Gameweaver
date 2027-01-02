@@ -24,18 +24,15 @@ export function NavLinks({ items, collapsed = false, onNavigate }: NavLinksProps
 						onClick={onNavigate}
 					>
 						<item.icon aria-hidden="true" className={classes.navIcon} />
-						{collapsed ? null : <span className={classes.navLabel}>{item.label}</span>}
+						<span className={classes.navLabel}>{item.label}</span>
 					</Link>
 				);
+				// The link keeps its place in the tree when the rail opens, or its label could not stay while the rail closes
 				return (
 					<li key={item.id}>
-						{collapsed ? (
-							<Tooltip content={item.label} side="right" delayDuration={200}>
-								{link}
-							</Tooltip>
-						) : (
-							link
-						)}
+						<Tooltip content={item.label} side="right" delayDuration={200} disabled={!collapsed}>
+							{link}
+						</Tooltip>
 					</li>
 				);
 			})}

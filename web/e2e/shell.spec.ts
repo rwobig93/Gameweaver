@@ -216,6 +216,125 @@ test.describe("app shell", () => {
 		});
 	});
 
+	test.describe("navigation rail animation", () => {
+		const rail = (page: Page) => page.getByRole("navigation", { name: "Main" });
+		const toggle = (page: Page) => page.getByRole("button", { name: /^(Expand|Collapse) navigation$/ });
+		const width = async (page: Page) => (await rail(page).boundingBox())?.width;
+		const icons = (page: Page) =>
+			rail(page)
+				.locator("svg")
+				.evaluateAll((list) => list.map((icon) => `${icon.getBoundingClientRect().x},${icon.getBoundingClientRect().y}`));
+		const transitions = (page: Page) => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition).length);
+
+		/** Stops the width transition halfway, so the moving rail can be inspected. */
+		const holdHalfway = (page: Page) =>
+			rail(page).evaluate((element) => {
+				const [transition] = element.getAnimations();
+				if (!transition) {
+					throw new Error("the rail has no transition");
+				}
+				transition.pause();
+				transition.currentTime = 100;
+			});
+		const finish = (page: Page) =>
+			page.evaluate(() => {
+				for (const animation of document.getAnimations()) {
+					if (animation instanceof CSSTransition) {
+						animation.finish();
+					}
+				}
+			});
+
+		async function open(page: Page): Promise<void> {
+			await signedIn(page);
+			await page.setViewportSize({ width: 1280, height: 800 });
+			await page.goto("/");
+			await expect(rail(page)).toBeVisible();
+		}
+
+		test("the rail grows and shrinks over 225 ms, uncovering labels beside icons that stay put", async ({ page }) => {
+			await open(page);
+			await expect(rail(page)).toHaveCSS("transition", "width 0.225s cubic-bezier(0, 0, 0.2, 1)");
+			const before = await icons(page);
+			const main = page.locator("#main-content");
+			const start = (await main.boundingBox())?.x ?? 0;
+			const label = rail(page).getByText("Dashboard", { exact: true });
+			await expect(label).toBeHidden();
+
+			await toggle(page).click();
+			await holdHalfway(page);
+			const halfway = (await width(page)) ?? 0;
+			expect(halfway).toBeGreaterThan(58);
+			expect(halfway).toBeLessThan(220);
+			await expect(label).toBeVisible();
+			expect((await label.boundingBox())?.height).toBeLessThan(30);
+			expect(await icons(page)).toEqual(before);
+			expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+			await finish(page);
+			await expect.poll(() => width(page)).toBe(220);
+			expect(await icons(page)).toEqual(before);
+			await expect(toggle(page)).toBeFocused();
+			await expect(rail(page).getByRole("link", { name: "Dashboard" })).toBeVisible();
+
+			await toggle(page).click();
+			await holdHalfway(page);
+			await expect(label).toBeVisible();
+			expect(await icons(page)).toEqual(before);
+			await finish(page);
+			await expect(label).toBeHidden();
+			expect(await width(page)).toBe(58);
+			expect((await main.boundingBox())?.x).toBe(start);
+			await expect(rail(page).getByRole("link", { name: "Dashboard" })).toBeVisible();
+			await rail(page).getByRole("link", { name: "Servers" }).focus();
+			await expect(page.getByRole("tooltip")).toHaveText("Servers");
+		});
+
+		test("nothing moves on the first load, on a page change or across the narrow width", async ({ page }) => {
+			await open(page);
+			await toggle(page).click();
+			await finish(page);
+			await page.addInitScript(() => {
+				document.addEventListener("transitionrun", (event) => {
+					if (event.propertyName === "width" || event.propertyName === "visibility") {
+						document.documentElement.dataset.moved = "yes";
+					}
+				});
+			});
+			await page.reload();
+			await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
+			expect(await width(page)).toBe(220);
+			await rail(page).getByRole("link", { name: "Servers" }).click();
+			await expect(page.getByRole("heading", { name: "Servers", level: 1 })).toBeVisible();
+			await page.setViewportSize({ width: 375, height: 700 });
+			await expect(rail(page)).toHaveCount(0);
+			await page.setViewportSize({ width: 1280, height: 800 });
+			await expect(rail(page)).toBeVisible();
+			expect(await width(page)).toBe(220);
+			await expect(page.locator("html")).not.toHaveAttribute("data-moved", "yes");
+		});
+
+		for (const source of ["the system", "the app"]) {
+			test(`reduced motion from ${source} moves the rail at once`, async ({ page }) => {
+				if (source === "the system") {
+					await page.emulateMedia({ reducedMotion: "reduce" });
+				} else {
+					await page.addInitScript(() => window.localStorage.setItem("gw.motion", "reduced"));
+				}
+				await open(page);
+				await toggle(page).click();
+				expect(await transitions(page)).toBe(0);
+				expect(await width(page)).toBe(220);
+			});
+		}
+
+		test("full motion chosen in the app keeps the animation under OS reduced motion", async ({ page }) => {
+			await page.emulateMedia({ reducedMotion: "reduce" });
+			await page.addInitScript(() => window.localStorage.setItem("gw.motion", "full"));
+			await open(page);
+			await expect(rail(page)).toHaveCSS("transition-duration", "0.225s");
+		});
+	});
+
 	test("has no horizontal scroll at 320px", async ({ page }) => {
 		await signedIn(page);
 		await page.setViewportSize({ width: 320, height: 640 });

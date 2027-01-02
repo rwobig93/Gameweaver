@@ -116,6 +116,7 @@
 		color: var(--gw-drawer-text);
 		background: var(--gw-drawer-bg);
 		border-right: 1px solid var(--gw-border);
+		transition: width 225ms cubic-bezier(0, 0, 0.2, 1);
 	}
 
 	.railExpanded {
@@ -166,6 +167,22 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	/* The label is laid out for the open rail all along, so the growing rail uncovers it and nothing reflows */
+	.rail .navLink {
+		overflow: hidden;
+	}
+
+	.rail .navLabel {
+		flex: none;
+		max-width: calc(219px - 24px - 3 * var(--gw-space-4));
+	}
+
+	/* Hidden only once the closing rail has covered it; until then it is being cut off */
+	.rail:not(.railExpanded) .navLabel {
+		visibility: hidden;
+		transition: visibility 0s 225ms;
 	}
 
 	.content {
