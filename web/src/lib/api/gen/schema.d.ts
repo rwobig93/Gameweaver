@@ -4343,7 +4343,7 @@ export interface components {
 		BuiltinView: {
 			/**
 			 * @description Whether this server has the game: one with this slug or Steam server app, or one that
-			 *     follows the entry.
+			 *     follows the entry or did so until somebody unlinked it.
 			 */
 			added: boolean;
 			/** @description Free text. */
@@ -12419,7 +12419,10 @@ export interface operations {
 	games_catalog_link_preview: {
 		parameters: {
 			query?: {
-				/** @description Catalog entry; by default the one with the game's Steam server app or slug. */
+				/**
+				 * @description Catalog entry; by default the one the game followed until it was unlinked, else the one
+				 *     with its Steam server app or slug.
+				 */
 				entry_id?: string;
 			};
 			header?: never;

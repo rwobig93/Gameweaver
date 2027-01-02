@@ -3663,7 +3663,7 @@
 					{
 						"name": "entry_id",
 						"in": "query",
-						"description": "Catalog entry; by default the one with the game's Steam server app or slug.",
+						"description": "Catalog entry; by default the one the game followed until it was unlinked, else the one\nwith its Steam server app or slug.",
 						"required": false,
 						"schema": {
 							"type": "string"
@@ -20074,7 +20074,7 @@
 				"properties": {
 					"added": {
 						"type": "boolean",
-						"description": "Whether this server has the game: one with this slug or Steam server app, or one that\nfollows the entry."
+						"description": "Whether this server has the game: one with this slug or Steam server app, or one that\nfollows the entry or did so until somebody unlinked it."
 					},
 					"description": {
 						"type": "string",
