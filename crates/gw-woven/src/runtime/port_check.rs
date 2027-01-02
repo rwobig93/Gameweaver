@@ -187,10 +187,21 @@ mod tests {
         assert!(check(&SocketTable, &needs, true).is_ok());
     }
 
+    /// A UDP socket whose number is free for TCP. The system picks UDP numbers without looking at
+    /// TCP, where connections that other programs closed a moment ago still hold many of them.
+    fn udp_socket_with_free_tcp() -> (UdpSocket, u16) {
+        (0..200)
+            .find_map(|_| {
+                let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+                let port = socket.local_addr().unwrap().port();
+                can_bind(port, PortTransport::Tcp).then_some((socket, port))
+            })
+            .expect("a number that is free for TCP")
+    }
+
     #[test]
     fn a_udp_socket_is_found_for_a_spec_with_both_transports() {
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
-        let port = socket.local_addr().unwrap().port();
+        let (_socket, port) = udp_socket_with_free_tcp();
         let needs = [need(port, PortProtocol::Both)];
         let found = check(&SocketTable, &needs, true).unwrap_err();
         assert_eq!(found.transport, PortTransport::Udp);
@@ -203,10 +214,8 @@ mod tests {
 
     #[test]
     fn a_free_port_passes() {
-        let free = {
-            let probe = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
-            probe.local_addr().unwrap().port()
-        };
+        let (socket, free) = udp_socket_with_free_tcp();
+        drop(socket);
         assert!(check(&SocketTable, &[need(free, PortProtocol::Both)], true).is_ok());
     }
 }
