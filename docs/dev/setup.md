@@ -104,7 +104,7 @@ This builds the rustdoc of every workspace crate into `target/doc/`. The pipelin
 | `just`: command not found | `just` is installed by the setup script itself | Run `cargo install --locked just` once |
 | Setup stops on the Node version | Node is below the `engines` minimum in `web/package.json` | Install the version in `.node-version`; a newer major only warns |
 | A test aborts with a message about running in its own process | The log-capturing tests refuse `cargo test` | Run them with `cargo nextest run`: [testing.md](testing.md#integration-test-layout) |
-| `just e2e-smoke` cannot find the Playwright browser (Windows) | The recipe was started from `pwsh` | Run `bash scripts/e2e-smoke.sh` from Git Bash |
+| `just e2e-smoke` cannot find the Playwright browser (Windows) | The recipe was started from `pwsh` | Run `bash scripts/ci/e2e-smoke.sh` from Git Bash |
 | `git commit` is rejected | `.githooks/commit-msg` checks conventional commits | Fix the subject as described in [CONTRIBUTING.md](../../CONTRIBUTING.md), or run `just hooks` if the hook is missing |
 | PostgreSQL tests are skipped | `GW_TEST_PG_URL` is unset | Export it: [testing.md](testing.md#postgresql-tests) |
 

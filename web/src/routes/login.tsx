@@ -1,5 +1,5 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
-import { AuthPage, authApi, LoginForm, ProviderButtons } from "@/features/auth";
+import { AddressHint, AuthPage, authApi, LoginForm, ProviderButtons } from "@/features/auth";
 import { cleanReturnTo, sessionClient } from "@/features/shell";
 
 interface LoginSearch {
@@ -36,6 +36,7 @@ function LoginPage() {
 	const showLocal = !ssoOnly || search.local === true || providers.length === 0;
 	return (
 		<AuthPage heading="Sign in">
+			<AddressHint />
 			<ProviderButtons providers={providers} returnTo={returnTo} />
 			{showLocal ? (
 				<>

@@ -642,3 +642,44 @@ async fn expired_sessions_are_swept() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn setup_status_says_whether_the_browser_address_and_cookie_work() {
+    with_each_backend(|db, _| async move {
+        let uri = |origin: &str| format!("/api/v1/setup?origin={origin}");
+        let app = TestApp::with_config(db.clone(), |c| {
+            c.http.public_url = Some("http://games.lan:8080".into());
+        });
+        let own = app
+            .send(Call::get(&uri("http://games.lan:8080")).build())
+            .await;
+        assert_eq!(own.body["origin_allowed"], true);
+        assert_eq!(own.body["secure_cookie"], false);
+        for other in [
+            "http://192.0.2.7:8080",
+            "https://games.lan:8080",
+            "null",
+            "",
+        ] {
+            let reply = app.send(Call::get(&uri(other)).build()).await;
+            assert_eq!(reply.body["origin_allowed"], false, "{other}");
+            // The configured address is not disclosed.
+            assert!(!reply.body.to_string().contains("games.lan"));
+        }
+        let plain = app.send(Call::get("/api/v1/setup").build()).await;
+        assert_eq!(plain.body["origin_allowed"], true);
+
+        let app = TestApp::with_config(db, |c| {
+            c.http.public_url = None;
+            c.security.cookie_secure = true;
+        });
+        let mut request = Call::get(&uri("http://games.lan:8080")).build();
+        request
+            .headers_mut()
+            .insert(header::HOST, "games.lan:8080".parse().unwrap());
+        let reply = app.send(request).await;
+        assert_eq!(reply.body["origin_allowed"], true);
+        assert_eq!(reply.body["secure_cookie"], true);
+    })
+    .await;
+}

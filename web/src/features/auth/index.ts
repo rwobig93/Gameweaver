@@ -1,4 +1,5 @@
 export { AcceptInvitationForm } from "./AcceptInvitationForm";
+export { AddressHint } from "./AddressHint";
 export { AuthPage } from "./AuthPage";
 export { authApi } from "./api";
 export { ForgotPasswordForm } from "./ForgotPasswordForm";

@@ -1,7 +1,7 @@
 //! Sign-in, sessions, first-run setup and password routes under `/api/v1`.
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequest, Path, Request, State};
+use axum::extract::{FromRequest, Path, Query, Request, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -11,7 +11,7 @@ use gw_db::repo::users::UserRow;
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use utoipa::{OpenApi, ToSchema};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, RateLimited, Unauthorized};
 use crate::app::AppState;
@@ -161,6 +161,17 @@ impl SignedIn {
 struct SetupStatus {
     /// No account exists yet.
     required: bool,
+    /// Changes and live updates are accepted from the `origin` in the query; `true` without one.
+    origin_allowed: bool,
+    /// The session cookie is `Secure`, so a browser keeps it only in a secure context.
+    secure_cookie: bool,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct SetupStatusQuery {
+    /// Origin of the page that asks, such as `https://gameweaver.example.com`.
+    origin: Option<String>,
 }
 
 /// Whether first-run setup is still needed.
@@ -169,11 +180,23 @@ struct SetupStatus {
     path = "/api/v1/setup",
     operation_id = "auth_setup_status",
     tag = "auth",
+    params(SetupStatusQuery),
     responses((status = 200, description = "Setup state", body = SetupStatus)),
 )]
-async fn setup_status(State(state): State<AppState>) -> Result<Json<SetupStatus>, ApiError> {
+async fn setup_status(
+    State(state): State<AppState>,
+    Query(query): Query<SetupStatusQuery>,
+    headers: HeaderMap,
+) -> Result<Json<SetupStatus>, ApiError> {
     let required = Setup::new(state.db()?, &state.auth).required().await?;
-    Ok(Json(SetupStatus { required }))
+    let origin_allowed = query
+        .origin
+        .is_none_or(|origin| state.auth.csrf.accepts_origin(&origin, &headers));
+    Ok(Json(SetupStatus {
+        required,
+        origin_allowed,
+        secure_cookie: state.auth.sessions.cookie.secure(),
+    }))
 }
 
 /// Create the first Admin with the setup token and sign them in.

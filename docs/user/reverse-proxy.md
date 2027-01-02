@@ -30,7 +30,7 @@ cert_file = "/etc/gameweaver/tls/fullchain.pem"
 key_file = "/etc/gameweaver/tls/privkey.pem"
 ```
 
-Never expose the plain-HTTP listener to a network you do not control; the server logs a warning at start-up when it does.
+Never expose the plain-HTTP listener to a network you do not control; the server logs a warning at start-up when it does. On a network you trust, see [use Gameweaver over plain HTTP](getting-started.md#use-gameweaver-over-plain-http).
 
 ## Server settings
 

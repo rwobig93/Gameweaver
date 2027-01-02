@@ -28,7 +28,7 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 | Section and key | Default | Meaning |
 | --- | --- | --- |
 | `http.bind` | `127.0.0.1:8080` | Listener for the web UI and API |
-| `http.public_url` | unset | External URL, `http://` or `https://` |
+| `http.public_url` | unset | The address people type to open Gameweaver, `http://` or `https://`; changes and live updates from other addresses are refused. See [plain HTTP](getting-started.md#use-gameweaver-over-plain-http) |
 | `http.trusted_proxies` | `[]` | Proxy addresses or CIDR ranges whose `X-Forwarded-For` and `Forwarded` headers are trusted |
 | `http.body_limit_bytes` | `2097152` | Largest accepted request body; profile create, update and preview requests use `profiles.max_file_bytes` and catalog and portable imports use `catalog.max_import_bytes` instead when those are larger, and game file uploads use `files.max_upload_bytes` |
 | `http.request_timeout_secs` | `30` | Per-request timeout |

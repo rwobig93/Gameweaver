@@ -4,6 +4,7 @@ import type { components } from "@/lib/api/gen/schema";
 import { queryKeys } from "@/lib/api/keys";
 import { queryClient } from "@/lib/api/queryClient";
 
+export type SetupStatus = components["schemas"]["SetupStatus"];
 export type SignedIn = components["schemas"]["SignedIn"];
 export type LoginBody = components["schemas"]["LoginRequest"];
 export type SetupBody = components["schemas"]["SetupRequest"];
@@ -23,14 +24,21 @@ export const REAUTH_REQUIRED_CODE = "reauth_required";
 /** Calls behind the sign-in and first-run pages. */
 export class AuthApi {
 	// #region Setup
-	/** Whether the server still waits for its first admin; never served from the cache so a finished setup is seen at once. */
+	/** Whether the server still waits for its first admin, and whether it works with the address of this page. */
+	public async setupStatus(): Promise<SetupStatus> {
+		return unwrap(await api.GET("/api/v1/setup", { params: { query: { origin: window.location.origin } } }));
+	}
+
+	/** Never served from the cache, so a finished setup is seen at once. */
 	public isSetupRequired(): Promise<boolean> {
-		return queryClient.fetchQuery({
-			queryKey: queryKeys.auth.setup(),
-			queryFn: async () => unwrap(await api.GET("/api/v1/setup")).required,
-			staleTime: 0,
-			retry: false,
-		});
+		return queryClient
+			.fetchQuery({
+				queryKey: queryKeys.auth.setup(),
+				queryFn: () => this.setupStatus(),
+				staleTime: 0,
+				retry: false,
+			})
+			.then((status) => status.required);
 	}
 
 	public async completeSetup(body: SetupBody): Promise<SignedIn> {
@@ -108,6 +116,14 @@ export class AuthApi {
 }
 
 export const authApi = new AuthApi();
+
+/**
+ * Whether a sign-in from this page cannot work: the server refuses changes from its address, or the session cookie is
+ * for secure contexts only and this page is not one.
+ */
+export function blocksSignIn(status: SetupStatus, secureContext: boolean): boolean {
+	return status.origin_allowed === false || (status.secure_cookie === true && !secureContext);
+}
 
 /** The text shown for a failed sign-in; wrong user and wrong password read the same so accounts cannot be probed. */
 export function loginErrorMessage(error: unknown): string {

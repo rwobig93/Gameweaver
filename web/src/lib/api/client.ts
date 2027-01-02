@@ -2,6 +2,7 @@ import createClient from "openapi-fetch";
 import { BUILD_ID } from "@/app/buildId";
 import type { paths } from "@/lib/api/gen/schema";
 import { Observable } from "@/lib/Observable";
+import { randomUuid } from "@/lib/uuid";
 import { ApiError, ErrorCodes } from "./errors";
 
 const BUILD_HEADER = "x-gw-build";
@@ -72,11 +73,11 @@ export class ApiTransport {
 		if (!SAFE_METHODS.has(request.method.toUpperCase())) {
 			request.headers.set(CSRF_HEADER, "1");
 		}
-		request.headers.set(REQUEST_ID_HEADER, crypto.randomUUID());
+		request.headers.set(REQUEST_ID_HEADER, randomUuid());
 		const retry = request.clone();
 		const response = await globalThis.fetch(request);
 		return this.#settle(path, response, () => {
-			retry.headers.set(REQUEST_ID_HEADER, crypto.randomUUID());
+			retry.headers.set(REQUEST_ID_HEADER, randomUuid());
 			return globalThis.fetch(retry);
 		});
 	};
@@ -97,7 +98,7 @@ export class ApiTransport {
 			request.open("POST", path);
 			request.withCredentials = true;
 			request.setRequestHeader(CSRF_HEADER, "1");
-			request.setRequestHeader(REQUEST_ID_HEADER, crypto.randomUUID());
+			request.setRequestHeader(REQUEST_ID_HEADER, randomUuid());
 			request.upload.onprogress = (event) => {
 				if (event.lengthComputable && event.total > 0) {
 					onProgress?.(event.loaded / event.total);

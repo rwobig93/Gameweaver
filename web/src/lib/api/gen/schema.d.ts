@@ -8453,8 +8453,12 @@ export interface components {
 		};
 		/** @description Whether first-run setup is still open. */
 		SetupStatus: {
+			/** @description Changes and live updates are accepted from the `origin` in the query; `true` without one. */
+			origin_allowed: boolean;
 			/** @description No account exists yet. */
 			required: boolean;
+			/** @description The session cookie is `Secure`, so a browser keeps it only in a secure context. */
+			secure_cookie: boolean;
 		};
 		/** @description A shared profile an import added. */
 		SharedProfileEntry: {
@@ -8481,8 +8485,8 @@ export interface components {
 			/** @description Path relative to the server directory. */
 			path: string;
 			/**
-			 * @description `link`, `hard_linked`, `foreign_owner`, `not_regular`, `invalid_name`, `too_deep`,
-			 *     `missing` or `changed_while_read`.
+			 * @description `link`, `deduplicated`, `hard_linked`, `foreign_owner`, `not_regular`, `invalid_name`,
+			 *     `too_deep`, `missing` or `changed_while_read`.
 			 */
 			reason: string;
 		};
@@ -22115,7 +22119,10 @@ export interface operations {
 	};
 	auth_setup_status: {
 		parameters: {
-			query?: never;
+			query?: {
+				/** @description Origin of the page that asks, such as `https://gameweaver.example.com`. */
+				origin?: string;
+			};
 			header?: never;
 			path?: never;
 			cookie?: never;

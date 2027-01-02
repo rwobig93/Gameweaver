@@ -24,7 +24,7 @@ const refuse = (route: Route, code: string, message: string, status = 403) => ro
 
 async function mockProviders(page: Page, providers: unknown[], ssoOnly = false, registrationEnabled = false): Promise<void> {
 	await page.route("**/api/v1/auth/providers", (route) => respond(route, { providers, sso_only: ssoOnly, registration_enabled: registrationEnabled }));
-	await page.route("**/api/v1/setup", (route) => respond(route, { required: false }));
+	await page.route("**/api/v1/setup*", (route) => respond(route, { required: false }));
 }
 
 const CORP = { slug: "corp", display_name: "Corp SSO", kind: "oidc" };
@@ -179,7 +179,7 @@ test.describe("second factor", () => {
 test.describe("first-run email step", () => {
 	async function reachEmailStep(page: Page): Promise<void> {
 		let signedIn = false;
-		await page.route("**/api/v1/setup", (route) => {
+		await page.route("**/api/v1/setup*", (route) => {
 			if (route.request().method() === "POST") {
 				signedIn = true;
 				return respond(route, SIGNED_IN, 201);

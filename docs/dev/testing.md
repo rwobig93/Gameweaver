@@ -16,7 +16,7 @@ CI runs the same scripts as local development, so a green local run predicts a g
 | `just verify` | `just lint` then `just test` |
 | `just ci-ready` | `scripts/ci/ci-ready.sh`: the fast pre-push check of what changed (see below); `--full` is the one-off worst case |
 | `just test-ui` | `scripts/ci/test-ui.sh`: the visual and accessibility specs in the pinned browser image (Docker); `--update` rewrites the baselines (see [Visual baselines](#visual-baselines)) |
-| `just e2e-smoke` | `scripts/e2e-smoke.sh`: builds `web/dist` and a debug `gw-server`, starts it on a throwaway data directory and runs the Playwright smoke specs (see [web.md](web.md#sign-in-and-setup-pages)) |
+| `just e2e-smoke` | `scripts/ci/e2e-smoke.sh`: builds `web/dist` and a debug `gw-server`, starts two servers on throwaway data directories (one reached by a host name over plain HTTP) and runs the Playwright smoke specs (see [web.md](web.md#sign-in-and-setup-pages)) |
 
 ## Test pyramid
 
@@ -28,12 +28,12 @@ CI runs the same scripts as local development, so a green local run predicts a g
 | Woven and shim | The fake Woven of `gw-testkit` against the real server listener, and Woven against the real server | `test:rust` | [Woven and shim tests](#woven-and-shim-tests) |
 | Packaging and install scripts | Shell and PowerShell tests of the install scripts, NSIS, nfpm packages and release scripts | Pipeline: `test:install-scripts`, `test:nfpm-keys`, `test:nfpm-build`, `test:nfpm-deb`, `test:nfpm-rpm`, `test:windows-packaging`, `test:ci-script-fixtures`, `release:test-scripts` (version and release notes scripts only), `release:test-publish`, `package:nsis-woven` (NSIS tests). Locally: `scripts/ci/test-install-scripts.sh`, `scripts/ci/test-nfpm-packages.sh` (usage in its header), `just test-windows-packaging` | [Linux](#linux-packaging-tests) and [Windows](#windows-packaging-tests) packaging tests |
 | Property and fuzz | `crates/<crate>/tests/it/prop_<area>.rs` (proptest) and `fuzz/` (cargo-fuzz) over every parser of untrusted input | Property tests: `just test`, `test:rust`. Fuzz targets: `fuzz:run`, schedule only | [Fuzzing and property tests](#fuzzing-and-property-tests) |
-| Playwright end to end | `web/e2e/`: mocked specs on the Vite dev server, real-server smoke specs | Locally: `pnpm test:e2e`, `just e2e-smoke` | [End-to-end specs](#end-to-end-specs) |
+| Playwright end to end | `web/e2e/`: mocked specs on the Vite dev server, real-server smoke specs | Pipeline: `test:e2e-mocked`, `test:e2e-smoke`. Locally: `pnpm test:e2e`, `just e2e-smoke` | [End-to-end specs](#end-to-end-specs) |
 | Visual | `web/e2e/visual.spec.ts`: screenshots of the main screens compared with committed baselines | Pipeline: `test:web-ui`. Locally: `just test-ui` | [Visual baselines](#visual-baselines) |
 | Accessibility | `web/e2e/a11y.spec.ts`: axe over every route and theme, and the keyboard pass | Pipeline: `test:web-ui`. Locally: `pnpm test:e2e`, `just test-ui` | [accessibility.md](accessibility.md) |
 | Screenshots | `web/e2e/docs-screenshots.spec.ts` over seeded demo data | Locally: `just screenshots` | [Documentation screenshots](#documentation-screenshots) |
 
-Only the visual and accessibility specs are a pipeline job (`test:web-ui`); run the other Playwright layers before a merge request that changes pages. A test never needs network access or secrets.
+The documentation screenshots are the only Playwright layer without a pipeline job. A test never needs network access or secrets.
 
 ## Integration test layout
 
@@ -235,7 +235,11 @@ async fn start_allow_deny_and_hide() {
 
 ## Windows packaging tests
 
-`just test-windows-packaging` runs `scripts/ci/test-windows-packaging.ps1` on Windows without elevation: the install script helpers, the zip packaging against a fake release and, when `openssl` is available, the pinned HTTPS client against a local TLS 1.3 server. The `test:windows-packaging` job runs it on merge requests and protected branches with `GW_REQUIRE_TLS_CASES=1`, so a runner without openssl fails the job instead of skipping the pinned client cases. See [windows-packaging.md](windows-packaging.md). Service registration, ACLs and real installs have no automated test because they need an elevated session.
+`just test-windows-packaging` runs `scripts/ci/test-windows-packaging.ps1` on Windows without elevation: the install script helpers, the zip packaging against a fake release and, when `openssl` is available, the pinned HTTPS client against a local TLS 1.3 server. The `test:windows-packaging` job runs it on merge requests and protected branches with `GW_REQUIRE_TLS_CASES=1`, so a runner without openssl fails the job instead of skipping the pinned client cases. See [windows-packaging.md](windows-packaging.md).
+
+Service registration has one test per crate (`service::windows::tests`): it creates a service with the access rights `service install` asks for, configures it and reads the recovery actions back. It needs an account that may create services and is skipped without one; `test:rust-windows` sets `GW_REQUIRE_SERVICE_TEST=1`, which makes missing rights a failure. The service starts on demand only, names a program that does not exist, is never started and is deleted at the end. Services with the same name prefix from canceled jobs are deleted first.
+
+Real installs are tested by hand with `scripts/ci/test-windows-install.ps1` on a fresh Windows machine that is thrown away afterward ([how to run it](windows-packaging.md#install-test-on-a-throwaway-machine)). It must never run in the pipeline, because the runner is kept between jobs.
 
 ## Linux packaging tests
 
@@ -257,9 +261,9 @@ async fn start_allow_deny_and_hide() {
 Two kinds of Playwright spec live in `web/e2e/`:
 
 - Mocked specs (projects `mocked` and `a11y`, Vite dev server): `fixtures/session.ts` answers the session and `fixtures/world.ts` (`World`) is an in-memory Gameweaver that serves the REST routes and the `/api/ws` socket the S5 pages use (dashboard, servers, console, hosts, games, profiles). No Woven can enroll against the smoke server, so host-backed flows (a crash, a start, console lines, a host arriving) are driven by the test: change the world, then `world.emit(topic, payload)`. Override or add a route with `world.route(method, pattern, handler)`; `world.unhandled` lists requests no route answered. These specs check the browser side only, the server side of the same flows is covered by the Rust tests. `fixtures/showcase.ts` puts something on every page (game pictures are drawn SVG from `fixtures/art.ts`) and `fixtures/appearance.ts` sets the theme; the accessibility and visual specs share them.
-- Real-server specs (`smoke-*.spec.ts`, `bash scripts/e2e-smoke.sh`): `fixtures/smoke.ts` creates or signs in the shared admin (`SmokeApi`), runs a plain SMTP listener (`SmtpStub`) so invitations arrive, creates people through the invitation flow and computes TOTP codes. Sign-ins are limited to five in a burst and then one every twelve seconds per address, so specs sign in once per person through `SmokeApi.signIn` and hand the session to a browser with `browserContext`; the script forces `commands.retention_days` through `GW_SETTING__COMMANDS__RETENTION_DAYS` so the settings page can be checked for a read-only field, and turns `steam.images_enabled` off (the screenshot server does the same) so no result depends on Steam. The ten minute step-up freshness window cannot elapse in a test, so the step-up spec injects the first refusal and runs the real code verification.
+- Real-server specs (`smoke-*.spec.ts`, `bash scripts/ci/e2e-smoke.sh`): `fixtures/smoke.ts` creates or signs in the shared admin (`SmokeApi`), runs a plain SMTP listener (`SmtpStub`) so invitations arrive, creates people through the invitation flow and computes TOTP codes. Sign-ins are limited to five in a burst and then one every twelve seconds per address, so specs sign in once per person through `SmokeApi.signIn` and hand the session to a browser with `browserContext`; the script forces `commands.retention_days` through `GW_SETTING__COMMANDS__RETENTION_DAYS` so the settings page can be checked for a read-only field, and turns `steam.images_enabled` off (the screenshot server does the same) so no result depends on Steam. The ten minute step-up freshness window cannot elapse in a test, so the step-up spec injects the first refusal and runs the real code verification.
 
-Run the mocked specs with `pnpm test:e2e` and the real-server specs from Git Bash with `bash scripts/e2e-smoke.sh` (`just e2e-smoke` fails from pwsh); pass a spec name to run one file. Both configs use long timeouts because the dev server compiles routes on first visit and the debug server hashes passwords slowly. Specs wait on conditions with bounded deadlines, never fixed sleeps.
+Run the mocked specs with `pnpm test:e2e` and the real-server specs from Git Bash with `bash scripts/ci/e2e-smoke.sh` (`just e2e-smoke` fails from pwsh); pass a spec name to run one file. Both configs use long timeouts because the dev server compiles routes on first visit and the debug server hashes passwords slowly. Specs wait on conditions with bounded deadlines, never fixed sleeps.
 
 ### Visual baselines
 
@@ -353,6 +357,7 @@ bash scripts/ci/fuzz.sh repro csr_parse fuzz/artifacts/csr_parse/crash-<hash>
 | `test:rust` | Merge requests, `main` and `develop` | Doc tests, then JUnit per run in the merge request test widget: `junit-sqlite.xml` (not on `develop`) and `junit-postgres.xml` (merge requests targeting `develop`, `develop`; names prefixed `postgres/`) |
 | `test:web` | Merge requests, `main` and `develop` | JUnit in the merge request test widget |
 | `test:web-ui` | `main` pushes and web runs; merge requests and `develop` pushes that change `web/` or the job | Difference images in `temp/playwright/` on failure |
+| `test:e2e-mocked`, `test:e2e-smoke` | Merge requests that change `web/` or the server, and web runs ([ci.md](ci.md#end-to-end-jobs)) | Playwright traces in `temp/playwright/` on failure |
 | `test:rust-coverage` | scheduled pipelines only | Cobertura coverage of the SQLite run; a second, instrumented build kept out of push and merge request pipelines |
 | `test:postgres-oldest` | scheduled pipelines only | `junit-postgres.xml` of the gw-db tests on the oldest supported PostgreSQL |
 | `fuzz:run` | Schedule only | `fuzz/work/logs/` and, when a target crashes, `fuzz/artifacts/` (one week); see [Fuzzing and property tests](#fuzzing-and-property-tests) |

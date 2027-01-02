@@ -5,6 +5,7 @@ import { ActionBar, Section, Stack } from "@/components/layout";
 import { Alert, Button, EmptyState, ErrorState, Skeleton, useToast } from "@/components/ui";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
+import { randomUuid } from "@/lib/uuid";
 import { type CreateBody, type PortRole, wizardApi } from "./api";
 import {
 	EMPTY_VALUES,
@@ -147,7 +148,7 @@ export function CreateWizard({ userId }: CreateWizardProps) {
 			const body = buildBody(values, context.variables);
 			const signature = JSON.stringify(body);
 			if (attempt.current?.signature !== signature) {
-				attempt.current = { signature, key: crypto.randomUUID() };
+				attempt.current = { signature, key: randomUuid() };
 			}
 			const created = await wizardApi.create(body, attempt.current.key);
 			const notes: string[] = [];

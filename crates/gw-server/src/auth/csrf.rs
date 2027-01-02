@@ -131,13 +131,20 @@ impl CsrfPolicy {
         }
     }
 
-    fn origin_allowed(&self, origin: &header::HeaderValue, headers: &HeaderMap) -> bool {
-        let origin = origin.to_str().ok().and_then(origin_of);
-        match (&self.expected_origin, origin) {
+    /// Whether changes and live updates from a page at `origin` are accepted; the `Host` in
+    /// `headers` stands in when there is no `public_url`.
+    pub fn accepts_origin(&self, origin: &str, headers: &HeaderMap) -> bool {
+        match (&self.expected_origin, origin_of(origin)) {
             (Some(expected), Some(origin)) => *expected == origin,
             (None, Some(origin)) => host_matches(&origin, headers),
             (_, None) => false,
         }
+    }
+
+    fn origin_allowed(&self, origin: &header::HeaderValue, headers: &HeaderMap) -> bool {
+        origin
+            .to_str()
+            .is_ok_and(|origin| self.accepts_origin(origin, headers))
     }
 }
 

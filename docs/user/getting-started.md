@@ -46,6 +46,20 @@ If your session expires while you work, a window asks you to sign in again and y
 
 While the server allows only identity providers, password sign-in works only from the sign-in address with `?local=1` added (see [sso](sso.md)).
 
+## Use Gameweaver over plain HTTP
+
+A new server listens on the server machine only. To open it from other machines without a [reverse proxy](reverse-proxy.md), set both keys in `server.toml` and restart the server:
+
+```toml
+[http]
+bind = "0.0.0.0:8080"
+public_url = "http://192.0.2.10:8080"
+```
+
+`public_url` is exactly the address you type in the browser: the same scheme, name or IP address and port. If it does not match, the sign-in and setup pages say so.
+
+Plain HTTP sends passwords and session cookies unencrypted, so use it only on a network you trust. For anything else, use HTTPS.
+
 ## Next steps
 
 1. Put the server behind a [reverse proxy](reverse-proxy.md) with TLS if you have not yet

@@ -13,7 +13,7 @@ export const ADMIN_EMAIL = "smoke-admin@example.test";
 /** The admin password of this run: generated once, kept next to the data directory so every spec file signs in as the same account. */
 export function adminPassword(): string {
 	if (!DATA_DIR) {
-		throw new Error("GW_SMOKE_DATA_DIR must point at the server data directory; run `bash scripts/e2e-smoke.sh`");
+		throw new Error("GW_SMOKE_DATA_DIR must point at the server data directory; run `bash scripts/ci/e2e-smoke.sh`");
 	}
 	const file = join(dirname(DATA_DIR), "smoke-admin-password");
 	if (!existsSync(file)) {
@@ -24,7 +24,7 @@ export function adminPassword(): string {
 
 export function setupToken(): string {
 	if (!DATA_DIR) {
-		throw new Error("GW_SMOKE_DATA_DIR must point at the server data directory; run `bash scripts/e2e-smoke.sh`");
+		throw new Error("GW_SMOKE_DATA_DIR must point at the server data directory; run `bash scripts/ci/e2e-smoke.sh`");
 	}
 	return readFileSync(join(DATA_DIR, "setup-token"), "utf8").trim();
 }
