@@ -4,8 +4,8 @@ import type { components } from "@/lib/api/gen/schema";
 import type { Resolved } from "./definition";
 
 export type Profile = components["schemas"]["ProfileView"];
-export type ProfileSummary = components["schemas"]["ProfileSummary"] & { server_count: number };
-export type ProfileList = Omit<components["schemas"]["ListPage_ProfileSummary"], "items"> & { items: ProfileSummary[] };
+export type ProfileSummary = components["schemas"]["ProfileSummary"];
+export type ProfileList = components["schemas"]["ListPage_ProfileSummary"];
 export type PortableReport = components["schemas"]["PortableReport"];
 export type ImportEntry = components["schemas"]["ImportEntry"];
 
@@ -27,7 +27,7 @@ const LIST_FILTERS = ["game_id", "kind", "in_use"] as const;
 /** Calls behind the profile pages and the import and export dialogs. */
 export class ProfilesApi {
 	public async list(search: ListSearch): Promise<ProfileList> {
-		return unwrap(await api.GET("/api/v1/profiles", { params: { query: toListQuery(search, LIST_FILTERS) as never } })) as ProfileList;
+		return unwrap(await api.GET("/api/v1/profiles", { params: { query: toListQuery(search, LIST_FILTERS) as never } }));
 	}
 
 	public async get(id: string): Promise<Profile> {

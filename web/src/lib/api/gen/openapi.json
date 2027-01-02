@@ -51,7 +51,7 @@
 			"get": {
 				"tags": ["activity"],
 				"summary": "Activities the caller may see.",
-				"description": "Filters: `filter[server_id]`, `filter[host_id]`, `filter[state]` and `filter[kind]`.\n`q` matches the kind or the latest message. Sort by `created_at` (default, newest first),\n`updated_at`, `state` or `kind`.",
+				"description": "Filters: `filter[server_id]`, `filter[host_id]`, `filter[kind]`, `filter[state]` (one or\nmore states separated by commas, or `open` for every unfinished one), `filter[since]`\n(`24h`: last changed in the past 24 hours, up to `8760h`) and `filter[lookups]=false` (leave\nout the kinds that only read from a host, such as file lists).\n`q` matches the kind or the latest message. Sort by `created_at` (default, newest first),\n`updated_at`, `state` or `kind`.",
 				"operationId": "activity_list",
 				"parameters": [
 					{
@@ -2901,7 +2901,7 @@
 		"/api/v1/dashboard/summary": {
 			"get": {
 				"tags": ["dashboard"],
-				"summary": "Counts and attention items over what the caller can see: servers by state, hosts online\nand offline, unfinished activities, and crashed servers, offline hosts, failed activities\nof the last 24 hours and hosts with an update available.",
+				"summary": "Counts and attention items over what the caller can see: servers by state, hosts online\nand offline, unfinished activities, and crashed servers, offline hosts, failed activities\nof the last 24 hours and hosts with an update available. Activities that only read from a\nhost, such as file lists, are not counted.",
 				"operationId": "dashboard_summary",
 				"responses": {
 					"200": {
@@ -6166,7 +6166,7 @@
 			},
 			"patch": {
 				"tags": ["hosts"],
-				"summary": "Rename a host, set its port ranges or transfer its ownership. Needs `host.manage` on the\nhost; transferring ownership also needs to be its owner or an Admin.",
+				"summary": "Rename a host, set its port ranges or transfer its ownership. Needs `host.manage` on the\nhost; transferring ownership also needs to be its owner or an Admin. All of it applies or\nnone of it, and naming the current owner changes nothing.",
 				"operationId": "hosts_patch",
 				"parameters": [
 					{
@@ -6232,6 +6232,16 @@
 					},
 					"404": {
 						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -7855,6 +7865,255 @@
 				]
 			}
 		},
+		"/api/v1/jobs/runs/{id}": {
+			"get": {
+				"tags": ["jobs"],
+				"summary": "A run of a job.",
+				"description": "Needs `jobs.manage`, or `game.manage` for the jobs that keep the game catalog.",
+				"operationId": "jobs_run_get",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Run id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The run",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RunView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/jobs/runs/{id}/cancel": {
+			"post": {
+				"tags": ["jobs"],
+				"summary": "Cancel a run.",
+				"description": "The job is asked to end and is stopped when it has not ended after 10 seconds. Asking again\nchanges nothing.",
+				"operationId": "jobs_run_cancel",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Run id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"description": "The run, asked to end",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RunView"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"409": {
+						"description": "The run has ended (`job_not_running`) or belongs to another server process (`job_elsewhere`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/jobs/runs/{id}/log": {
+			"get": {
+				"tags": ["jobs"],
+				"summary": "The log of a run.",
+				"description": "Needs `jobs.manage`, or `game.manage` for the jobs that keep the game catalog.",
+				"operationId": "jobs_run_log",
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"description": "Run id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "after",
+						"in": "query",
+						"description": "Only lines after this number; absent for the whole log.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"description": "Most lines in the answer, default and maximum 1000.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "The lines",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/RunLog"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
 		"/api/v1/jobs/{name}": {
 			"patch": {
 				"tags": ["jobs"],
@@ -8002,6 +8261,134 @@
 					},
 					"409": {
 						"description": "The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					}
+				},
+				"security": [
+					{
+						"session_cookie": []
+					},
+					{
+						"bearer": []
+					}
+				]
+			}
+		},
+		"/api/v1/jobs/{name}/runs": {
+			"get": {
+				"tags": ["jobs"],
+				"summary": "The runs of a job, newest first.",
+				"description": "Filter: `filter[outcome]`. `q`, `sort` and `dir` have no effect. Needs `jobs.manage`, or\n`game.manage` for the jobs that keep the game catalog.",
+				"operationId": "jobs_runs",
+				"parameters": [
+					{
+						"name": "name",
+						"in": "path",
+						"description": "Job name",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "q",
+						"in": "query",
+						"description": "Search term, at most 200 characters.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "sort",
+						"in": "query",
+						"description": "Sort field; the allowed values are listed per endpoint.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "dir",
+						"in": "query",
+						"description": "`asc` or `desc`.",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"name": "page",
+						"in": "query",
+						"description": "One-based page number, default 1.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "per_page",
+						"in": "query",
+						"description": "Items per page, default 50, capped at 200.",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"format": "int32",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "A page of runs",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ListPage_RunView"
+								}
+							}
+						}
+					},
+					"400": {
+						"description": "The request is malformed or fails validation (`validation`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"401": {
+						"description": "Authentication is required (`unauthorized`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"403": {
+						"description": "The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`)",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ApiErrorBody"
+								}
+							}
+						}
+					},
+					"404": {
+						"description": "No such resource, or not visible to the caller (`not_found`)",
 						"content": {
 							"application/json": {
 								"schema": {
@@ -10065,7 +10452,7 @@
 			"get": {
 				"tags": ["profiles"],
 				"summary": "Profiles the caller can see.",
-				"description": "Filters: `filter[game_id]` and `filter[kind]` (`default`, `shared` or `server`). `q`\nmatches the name. Sort by `name` (default), `created_at`, `updated_at` or `kind`.",
+				"description": "Filters: `filter[game_id]`, `filter[kind]` (`default`, `shared` or `server`) and\n`filter[in_use]` (`true` or `false`). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at` or `kind`.",
 				"operationId": "profiles_list",
 				"parameters": [
 					{
@@ -11144,7 +11531,7 @@
 			"get": {
 				"tags": ["servers"],
 				"summary": "Game servers the caller can see.",
-				"description": "Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state),\n`filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's\nfavorites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`\nor `state`. Private servers appear only to callers with a grant on them or their host.",
+				"description": "Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state, or several\nseparated by commas), `filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's\nfavorites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`\nor `state`. Private servers appear only to callers with a grant on them or their host.",
 				"operationId": "servers_list",
 				"parameters": [
 					{
@@ -14527,7 +14914,7 @@
 		"/api/v1/servers/{id}/owner": {
 			"post": {
 				"tags": ["servers"],
-				"summary": "Transfer ownership of the server. Only its owner or an Admin may; the new owner gets the\nAdmin level on it and the previous owner loses theirs.",
+				"summary": "Transfer ownership of the server. Only its owner or an Admin may; the new owner gets the\nAdmin level on it and the previous owner loses theirs. What the server cost moves along\nwhen `currency.transfer_moves_cost` is on. Naming the current owner changes nothing.",
 				"operationId": "servers_transfer_owner",
 				"parameters": [
 					{
@@ -19157,7 +19544,9 @@
 					"id",
 					"kind",
 					"host_id",
+					"host_name",
 					"server_id",
+					"server_name",
 					"state",
 					"attempt",
 					"max_attempts",
@@ -19208,6 +19597,10 @@
 						"type": "string",
 						"description": "The host it runs on."
 					},
+					"host_name": {
+						"type": ["string", "null"],
+						"description": "Name of the host; null when the caller cannot see the host."
+					},
 					"id": {
 						"type": "string",
 						"description": "Activity id."
@@ -19237,6 +19630,10 @@
 					"server_id": {
 						"type": ["string", "null"],
 						"description": "The game server, for server activities."
+					},
+					"server_name": {
+						"type": ["string", "null"],
+						"description": "Name of the game server; null for host activities and for a server that is gone or\nthat the caller cannot see."
 					},
 					"started_at": {
 						"type": ["string", "null"],
@@ -22697,6 +23094,36 @@
 					}
 				}
 			},
+			"JobLogLevel": {
+				"type": "string",
+				"description": "Severity of a log line of a job run.",
+				"enum": ["info", "warning", "error"]
+			},
+			"JobLogLine": {
+				"type": "object",
+				"description": "One line in the log of a job run. The text is for people and may quote names from other\nservices: render it as text, never as HTML.",
+				"required": ["seq", "at", "level", "text"],
+				"properties": {
+					"at": {
+						"type": "string",
+						"description": "When the job reported it, RFC 3339 UTC."
+					},
+					"level": {
+						"$ref": "#/components/schemas/JobLogLevel",
+						"description": "Severity."
+					},
+					"seq": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Number within the run, from 1.",
+						"minimum": 0
+					},
+					"text": {
+						"type": "string",
+						"description": "The text, without secrets."
+					}
+				}
+			},
 			"JobView": {
 				"type": "object",
 				"description": "A job's state for the admin API.",
@@ -23057,7 +23484,9 @@
 								"id",
 								"kind",
 								"host_id",
+								"host_name",
 								"server_id",
+								"server_name",
 								"state",
 								"attempt",
 								"max_attempts",
@@ -23108,6 +23537,10 @@
 									"type": "string",
 									"description": "The host it runs on."
 								},
+								"host_name": {
+									"type": ["string", "null"],
+									"description": "Name of the host; null when the caller cannot see the host."
+								},
 								"id": {
 									"type": "string",
 									"description": "Activity id."
@@ -23137,6 +23570,10 @@
 								"server_id": {
 									"type": ["string", "null"],
 									"description": "The game server, for server activities."
+								},
+								"server_name": {
+									"type": ["string", "null"],
+									"description": "Name of the game server; null for host activities and for a server that is gone or\nthat the caller cannot see."
 								},
 								"started_at": {
 									"type": ["string", "null"],
@@ -23546,6 +23983,7 @@
 								"schema_version",
 								"version",
 								"size_bytes",
+								"server_count",
 								"created_at",
 								"updated_at"
 							],
@@ -23591,6 +24029,11 @@
 									"format": "int64",
 									"description": "Schema version of the document."
 								},
+								"server_count": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Servers that use the profile, including ones the caller cannot see. A default profile\ncounts every server of its game."
+								},
 								"size_bytes": {
 									"type": "integer",
 									"format": "int64",
@@ -23604,6 +24047,141 @@
 									"type": "integer",
 									"format": "int64",
 									"description": "Version for `If-Match`; also the `ETag` of the profile."
+								}
+							}
+						},
+						"description": "The items of this page."
+					},
+					"page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "One-based page number.",
+						"minimum": 0
+					},
+					"per_page": {
+						"type": "integer",
+						"format": "int32",
+						"description": "Items per page as applied.",
+						"minimum": 0
+					},
+					"total": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Matching items over all pages.",
+						"minimum": 0
+					}
+				}
+			},
+			"ListPage_RunView": {
+				"type": "object",
+				"description": "One page of a list endpoint.",
+				"required": ["items", "total", "page", "per_page"],
+				"properties": {
+					"items": {
+						"type": "array",
+						"items": {
+							"type": "object",
+							"description": "A run of a job: how it goes, or how it went.",
+							"required": [
+								"id",
+								"job",
+								"started_at",
+								"finished_at",
+								"outcome",
+								"message",
+								"trigger",
+								"started_by",
+								"stage",
+								"done",
+								"total",
+								"counters",
+								"log_lines",
+								"log_dropped",
+								"progress_at"
+							],
+							"properties": {
+								"counters": {
+									"type": "object",
+									"description": "Counts the job reports, by name.",
+									"additionalProperties": {
+										"type": "integer",
+										"format": "int64",
+										"minimum": 0
+									},
+									"propertyNames": {
+										"type": "string"
+									}
+								},
+								"done": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Items of the stage that are done.",
+									"minimum": 0
+								},
+								"finished_at": {
+									"type": ["string", "null"],
+									"description": "End time; null while running."
+								},
+								"id": {
+									"type": "string",
+									"description": "Run id."
+								},
+								"job": {
+									"type": "string",
+									"description": "Job name."
+								},
+								"log_dropped": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Lines that were left out of the middle of the log.",
+									"minimum": 0
+								},
+								"log_lines": {
+									"type": "integer",
+									"format": "int64",
+									"description": "Number of the last log line; 0 when the run has no log.",
+									"minimum": 0
+								},
+								"message": {
+									"type": "string",
+									"description": "Result or error summary; what the job does now while it runs."
+								},
+								"outcome": {
+									"type": "string",
+									"description": "`running`, `success`, `failed`, `timeout`, `canceled` or `interrupted`."
+								},
+								"progress_at": {
+									"type": ["string", "null"],
+									"description": "When the job last reported something."
+								},
+								"stage": {
+									"type": "string",
+									"description": "What the run is or was last busy with; empty when the job reports no stages."
+								},
+								"started_at": {
+									"type": "string",
+									"description": "Start time."
+								},
+								"started_by": {
+									"oneOf": [
+										{
+											"$ref": "#/components/schemas/RunStarter",
+											"description": "Who started a `manual` run; null when the server did it by itself."
+										},
+										{
+											"type": "null"
+										}
+									]
+								},
+								"total": {
+									"type": ["integer", "null"],
+									"format": "int64",
+									"description": "Items of the stage; null when the job does not know.",
+									"minimum": 0
+								},
+								"trigger": {
+									"type": "string",
+									"description": "`schedule` or `manual`."
 								}
 							}
 						},
@@ -25820,6 +26398,7 @@
 					"schema_version",
 					"version",
 					"size_bytes",
+					"server_count",
 					"created_at",
 					"updated_at"
 				],
@@ -25864,6 +26443,11 @@
 						"type": "integer",
 						"format": "int64",
 						"description": "Schema version of the document."
+					},
+					"server_count": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Servers that use the profile, including ones the caller cannot see. A default profile\ncounts every server of its game."
 					},
 					"size_bytes": {
 						"type": "integer",
@@ -26870,11 +27454,78 @@
 					}
 				}
 			},
+			"RunLog": {
+				"type": "object",
+				"description": "A part of the log of a run.",
+				"required": ["lines", "more"],
+				"properties": {
+					"lines": {
+						"type": "array",
+						"items": {
+							"$ref": "#/components/schemas/JobLogLine"
+						},
+						"description": "Lines after the requested number, oldest first. A gap in their numbers means that lines\nwere left out."
+					},
+					"more": {
+						"type": "boolean",
+						"description": "More lines follow; ask again with the number of the last one."
+					}
+				}
+			},
+			"RunStarter": {
+				"type": "object",
+				"description": "The account that started a run.",
+				"required": ["id", "name"],
+				"properties": {
+					"id": {
+						"type": "string",
+						"description": "Account id."
+					},
+					"name": {
+						"type": ["string", "null"],
+						"description": "Username; null when the account is gone."
+					}
+				}
+			},
 			"RunView": {
 				"type": "object",
-				"description": "The last run of a job, as shown to operators.",
-				"required": ["id", "started_at", "finished_at", "outcome", "message", "trigger"],
+				"description": "A run of a job: how it goes, or how it went.",
+				"required": [
+					"id",
+					"job",
+					"started_at",
+					"finished_at",
+					"outcome",
+					"message",
+					"trigger",
+					"started_by",
+					"stage",
+					"done",
+					"total",
+					"counters",
+					"log_lines",
+					"log_dropped",
+					"progress_at"
+				],
 				"properties": {
+					"counters": {
+						"type": "object",
+						"description": "Counts the job reports, by name.",
+						"additionalProperties": {
+							"type": "integer",
+							"format": "int64",
+							"minimum": 0
+						},
+						"propertyNames": {
+							"type": "string"
+						}
+					},
+					"done": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Items of the stage that are done.",
+						"minimum": 0
+					},
 					"finished_at": {
 						"type": ["string", "null"],
 						"description": "End time; null while running."
@@ -26883,17 +27534,58 @@
 						"type": "string",
 						"description": "Run id."
 					},
+					"job": {
+						"type": "string",
+						"description": "Job name."
+					},
+					"log_dropped": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Lines that were left out of the middle of the log.",
+						"minimum": 0
+					},
+					"log_lines": {
+						"type": "integer",
+						"format": "int64",
+						"description": "Number of the last log line; 0 when the run has no log.",
+						"minimum": 0
+					},
 					"message": {
 						"type": "string",
-						"description": "Result or error summary."
+						"description": "Result or error summary; what the job does now while it runs."
 					},
 					"outcome": {
 						"type": "string",
 						"description": "`running`, `success`, `failed`, `timeout`, `canceled` or `interrupted`."
 					},
+					"progress_at": {
+						"type": ["string", "null"],
+						"description": "When the job last reported something."
+					},
+					"stage": {
+						"type": "string",
+						"description": "What the run is or was last busy with; empty when the job reports no stages."
+					},
 					"started_at": {
 						"type": "string",
 						"description": "Start time."
+					},
+					"started_by": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/RunStarter",
+								"description": "Who started a `manual` run; null when the server did it by itself."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"total": {
+						"type": ["integer", "null"],
+						"format": "int64",
+						"description": "Items of the stage; null when the job does not know.",
+						"minimum": 0
 					},
 					"trigger": {
 						"type": "string",
@@ -28172,8 +28864,12 @@
 			"SyncStarted": {
 				"type": "object",
 				"description": "Answer of a started sync.",
-				"required": ["status"],
+				"required": ["status", "run_id"],
 				"properties": {
+					"run_id": {
+						"type": "string",
+						"description": "Id of the run; `GET /api/v1/jobs/runs/{id}` tells how it goes."
+					},
 					"status": {
 						"type": "string",
 						"description": "Always `started`; the last run of the job `steam.sync` holds the result or the error."

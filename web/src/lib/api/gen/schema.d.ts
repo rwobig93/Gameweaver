@@ -30,7 +30,10 @@ export interface paths {
 		};
 		/**
 		 * Activities the caller may see.
-		 * @description Filters: `filter[server_id]`, `filter[host_id]`, `filter[state]` and `filter[kind]`.
+		 * @description Filters: `filter[server_id]`, `filter[host_id]`, `filter[kind]`, `filter[state]` (one or
+		 *     more states separated by commas, or `open` for every unfinished one), `filter[since]`
+		 *     (`24h`: last changed in the past 24 hours, up to `8760h`) and `filter[lookups]=false` (leave
+		 *     out the kinds that only read from a host, such as file lists).
 		 *     `q` matches the kind or the latest message. Sort by `created_at` (default, newest first),
 		 *     `updated_at`, `state` or `kind`.
 		 */
@@ -796,7 +799,8 @@ export interface paths {
 		/**
 		 * Counts and attention items over what the caller can see: servers by state, hosts online
 		 *     and offline, unfinished activities, and crashed servers, offline hosts, failed activities
-		 *     of the last 24 hours and hosts with an update available.
+		 *     of the last 24 hours and hosts with an update available. Activities that only read from a
+		 *     host, such as file lists, are not counted.
 		 */
 		get: operations["dashboard_summary"];
 		put?: never;
@@ -1383,7 +1387,8 @@ export interface paths {
 		head?: never;
 		/**
 		 * Rename a host, set its port ranges or transfer its ownership. Needs `host.manage` on the
-		 *     host; transferring ownership also needs to be its owner or an Admin.
+		 *     host; transferring ownership also needs to be its owner or an Admin. All of it applies or
+		 *     none of it, and naming the current owner changes nothing.
 		 */
 		patch: operations["hosts_patch"];
 		trace?: never;
@@ -1705,6 +1710,67 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/jobs/runs/{id}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * A run of a job.
+		 * @description Needs `jobs.manage`, or `game.manage` for the jobs that keep the game catalog.
+		 */
+		get: operations["jobs_run_get"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/jobs/runs/{id}/cancel": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		/**
+		 * Cancel a run.
+		 * @description The job is asked to end and is stopped when it has not ended after 10 seconds. Asking again
+		 *     changes nothing.
+		 */
+		post: operations["jobs_run_cancel"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/jobs/runs/{id}/log": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The log of a run.
+		 * @description Needs `jobs.manage`, or `game.manage` for the jobs that keep the game catalog.
+		 */
+		get: operations["jobs_run_log"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/jobs/{name}": {
 		parameters: {
 			query?: never;
@@ -1733,6 +1799,27 @@ export interface paths {
 		put?: never;
 		/** Start a job now. */
 		post: operations["jobs_run"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/jobs/{name}/runs": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * The runs of a job, newest first.
+		 * @description Filter: `filter[outcome]`. `q`, `sort` and `dir` have no effect. Needs `jobs.manage`, or
+		 *     `game.manage` for the jobs that keep the game catalog.
+		 */
+		get: operations["jobs_runs"];
+		put?: never;
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -2261,8 +2348,8 @@ export interface paths {
 		};
 		/**
 		 * Profiles the caller can see.
-		 * @description Filters: `filter[game_id]` and `filter[kind]` (`default`, `shared` or `server`). `q`
-		 *     matches the name. Sort by `name` (default), `created_at`, `updated_at` or `kind`.
+		 * @description Filters: `filter[game_id]`, `filter[kind]` (`default`, `shared` or `server`) and
+		 *     `filter[in_use]` (`true` or `false`). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at` or `kind`.
 		 */
 		get: operations["profiles_list"];
 		put?: never;
@@ -2415,8 +2502,8 @@ export interface paths {
 		};
 		/**
 		 * Game servers the caller can see.
-		 * @description Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state),
-		 *     `filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's
+		 * @description Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state, or several
+		 *     separated by commas), `filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's
 		 *     favorites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`
 		 *     or `state`. Private servers appear only to callers with a grant on them or their host.
 		 */
@@ -2942,7 +3029,8 @@ export interface paths {
 		put?: never;
 		/**
 		 * Transfer ownership of the server. Only its owner or an Admin may; the new owner gets the
-		 *     Admin level on it and the previous owner loses theirs.
+		 *     Admin level on it and the previous owner loses theirs. What the server cost moves along
+		 *     when `currency.transfer_moves_cost` is on. Naming the current owner changes nothing.
 		 */
 		post: operations["servers_transfer_owner"];
 		delete?: never;
@@ -4019,6 +4107,8 @@ export interface components {
 			finished_at: string | null;
 			/** @description The host it runs on. */
 			host_id: string;
+			/** @description Name of the host; null when the caller cannot see the host. */
+			host_name: string | null;
 			/** @description Activity id. */
 			id: string;
 			/** @description Command kind, such as `server_install` or `woven_update`. */
@@ -4039,6 +4129,11 @@ export interface components {
 			phase: string | null;
 			/** @description The game server, for server activities. */
 			server_id: string | null;
+			/**
+			 * @description Name of the game server; null for host activities and for a server that is gone or
+			 *     that the caller cannot see.
+			 */
+			server_name: string | null;
 			/** @description First delivery to the host. */
 			started_at: string | null;
 			/**
@@ -5767,6 +5862,28 @@ export interface components {
 			/** @description What is wrong. */
 			message: string;
 		};
+		/**
+		 * @description Severity of a log line of a job run.
+		 * @enum {string}
+		 */
+		JobLogLevel: "info" | "warning" | "error";
+		/**
+		 * @description One line in the log of a job run. The text is for people and may quote names from other
+		 *     services: render it as text, never as HTML.
+		 */
+		JobLogLine: {
+			/** @description When the job reported it, RFC 3339 UTC. */
+			at: string;
+			/** @description Severity. */
+			level: components["schemas"]["JobLogLevel"];
+			/**
+			 * Format: int64
+			 * @description Number within the run, from 1.
+			 */
+			seq: number;
+			/** @description The text, without secrets. */
+			text: string;
+		};
 		/** @description A job's state for the admin API. */
 		JobView: {
 			/** @description The schedule the job ships with. */
@@ -5960,6 +6077,8 @@ export interface components {
 				finished_at: string | null;
 				/** @description The host it runs on. */
 				host_id: string;
+				/** @description Name of the host; null when the caller cannot see the host. */
+				host_name: string | null;
 				/** @description Activity id. */
 				id: string;
 				/** @description Command kind, such as `server_install` or `woven_update`. */
@@ -5980,6 +6099,11 @@ export interface components {
 				phase: string | null;
 				/** @description The game server, for server activities. */
 				server_id: string | null;
+				/**
+				 * @description Name of the game server; null for host activities and for a server that is gone or
+				 *     that the caller cannot see.
+				 */
+				server_name: string | null;
 				/** @description First delivery to the host. */
 				started_at: string | null;
 				/**
@@ -6216,6 +6340,12 @@ export interface components {
 				schema_version: number;
 				/**
 				 * Format: int64
+				 * @description Servers that use the profile, including ones the caller cannot see. A default profile
+				 *     counts every server of its game.
+				 */
+				server_count: number;
+				/**
+				 * Format: int64
 				 * @description Size of the stored document in bytes.
 				 */
 				size_bytes: number;
@@ -6226,6 +6356,70 @@ export interface components {
 				 * @description Version for `If-Match`; also the `ETag` of the profile.
 				 */
 				version: number;
+			}[];
+			/**
+			 * Format: int32
+			 * @description One-based page number.
+			 */
+			page: number;
+			/**
+			 * Format: int32
+			 * @description Items per page as applied.
+			 */
+			per_page: number;
+			/**
+			 * Format: int64
+			 * @description Matching items over all pages.
+			 */
+			total: number;
+		};
+		/** @description One page of a list endpoint. */
+		ListPage_RunView: {
+			/** @description The items of this page. */
+			items: {
+				/** @description Counts the job reports, by name. */
+				counters: {
+					[key: string]: number;
+				};
+				/**
+				 * Format: int64
+				 * @description Items of the stage that are done.
+				 */
+				done: number;
+				/** @description End time; null while running. */
+				finished_at: string | null;
+				/** @description Run id. */
+				id: string;
+				/** @description Job name. */
+				job: string;
+				/**
+				 * Format: int64
+				 * @description Lines that were left out of the middle of the log.
+				 */
+				log_dropped: number;
+				/**
+				 * Format: int64
+				 * @description Number of the last log line; 0 when the run has no log.
+				 */
+				log_lines: number;
+				/** @description Result or error summary; what the job does now while it runs. */
+				message: string;
+				/** @description `running`, `success`, `failed`, `timeout`, `canceled` or `interrupted`. */
+				outcome: string;
+				/** @description When the job last reported something. */
+				progress_at: string | null;
+				/** @description What the run is or was last busy with; empty when the job reports no stages. */
+				stage: string;
+				/** @description Start time. */
+				started_at: string;
+				started_by: components["schemas"]["RunStarter"] | null;
+				/**
+				 * Format: int64
+				 * @description Items of the stage; null when the job does not know.
+				 */
+				total: number | null;
+				/** @description `schedule` or `manual`. */
+				trigger: string;
 			}[];
 			/**
 			 * Format: int32
@@ -7409,6 +7603,12 @@ export interface components {
 			schema_version: number;
 			/**
 			 * Format: int64
+			 * @description Servers that use the profile, including ones the caller cannot see. A default profile
+			 *     counts every server of its game.
+			 */
+			server_count: number;
+			/**
+			 * Format: int64
 			 * @description Size of the stored document in bytes.
 			 */
 			size_bytes: number;
@@ -7887,18 +8087,66 @@ export interface components {
 			 */
 			keep: number;
 		};
-		/** @description The last run of a job, as shown to operators. */
+		/** @description A part of the log of a run. */
+		RunLog: {
+			/**
+			 * @description Lines after the requested number, oldest first. A gap in their numbers means that lines
+			 *     were left out.
+			 */
+			lines: components["schemas"]["JobLogLine"][];
+			/** @description More lines follow; ask again with the number of the last one. */
+			more: boolean;
+		};
+		/** @description The account that started a run. */
+		RunStarter: {
+			/** @description Account id. */
+			id: string;
+			/** @description Username; null when the account is gone. */
+			name: string | null;
+		};
+		/** @description A run of a job: how it goes, or how it went. */
 		RunView: {
+			/** @description Counts the job reports, by name. */
+			counters: {
+				[key: string]: number;
+			};
+			/**
+			 * Format: int64
+			 * @description Items of the stage that are done.
+			 */
+			done: number;
 			/** @description End time; null while running. */
 			finished_at: string | null;
 			/** @description Run id. */
 			id: string;
-			/** @description Result or error summary. */
+			/** @description Job name. */
+			job: string;
+			/**
+			 * Format: int64
+			 * @description Lines that were left out of the middle of the log.
+			 */
+			log_dropped: number;
+			/**
+			 * Format: int64
+			 * @description Number of the last log line; 0 when the run has no log.
+			 */
+			log_lines: number;
+			/** @description Result or error summary; what the job does now while it runs. */
 			message: string;
 			/** @description `running`, `success`, `failed`, `timeout`, `canceled` or `interrupted`. */
 			outcome: string;
+			/** @description When the job last reported something. */
+			progress_at: string | null;
+			/** @description What the run is or was last busy with; empty when the job reports no stages. */
+			stage: string;
 			/** @description Start time. */
 			started_at: string;
+			started_by: components["schemas"]["RunStarter"] | null;
+			/**
+			 * Format: int64
+			 * @description Items of the stage; null when the job does not know.
+			 */
+			total: number | null;
 			/** @description `schedule` or `manual`. */
 			trigger: string;
 		};
@@ -8597,6 +8845,8 @@ export interface components {
 		};
 		/** @description Answer of a started sync. */
 		SyncStarted: {
+			/** @description Id of the run; `GET /api/v1/jobs/runs/{id}` tells how it goes. */
+			run_id: string;
 			/** @description Always `started`; the last run of the job `steam.sync` holds the result or the error. */
 			status: string;
 		};
@@ -13980,6 +14230,15 @@ export interface operations {
 					"application/json": components["schemas"]["ApiErrorBody"];
 				};
 			};
+			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
 		};
 	};
 	hosts_allotment_get: {
@@ -15193,6 +15452,179 @@ export interface operations {
 			};
 		};
 	};
+	jobs_run_get: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Run id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The run */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["RunView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	jobs_run_cancel: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Run id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The run, asked to end */
+			202: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["RunView"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The run has ended (`job_not_running`) or belongs to another server process (`job_elsewhere`) */
+			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	jobs_run_log: {
+		parameters: {
+			query?: {
+				/** @description Only lines after this number; absent for the whole log. */
+				after?: number;
+				/** @description Most lines in the answer, default and maximum 1000. */
+				limit?: number;
+			};
+			header?: never;
+			path: {
+				/** @description Run id */
+				id: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The lines */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["RunLog"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
 	jobs_update: {
 		parameters: {
 			query?: never;
@@ -15306,6 +15738,76 @@ export interface operations {
 			};
 			/** @description The request conflicts with the current state (`conflict`, or a specific code such as `last_admin` or `job_running`) */
 			409: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+		};
+	};
+	jobs_runs: {
+		parameters: {
+			query?: {
+				/** @description Search term, at most 200 characters. */
+				q?: string;
+				/** @description Sort field; the allowed values are listed per endpoint. */
+				sort?: string;
+				/** @description `asc` or `desc`. */
+				dir?: string;
+				/** @description One-based page number, default 1. */
+				page?: number;
+				/** @description Items per page, default 50, capped at 200. */
+				per_page?: number;
+			};
+			header?: never;
+			path: {
+				/** @description Job name */
+				name: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A page of runs */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ListPage_RunView"];
+				};
+			};
+			/** @description The request is malformed or fails validation (`validation`) */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description Authentication is required (`unauthorized`) */
+			401: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description The caller lacks the permission (`forbidden`, or a specific code such as `grant_exceeds_actor`, `mfa_required`, `mfa_enrollment_required` or `mfa_stepup_required`) */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["ApiErrorBody"];
+				};
+			};
+			/** @description No such resource, or not visible to the caller (`not_found`) */
+			404: {
 				headers: {
 					[name: string]: unknown;
 				};
