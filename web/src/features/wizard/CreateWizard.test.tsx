@@ -100,7 +100,7 @@ describe("CreateWizard", () => {
 		await next();
 		const beta = await screen.findByRole("radio", { name: /Beta/ });
 		expect(beta).toBeDisabled();
-		expect(beta).toHaveAccessibleDescription("The host is offline");
+		expect(beta).toHaveAccessibleDescription("offlineLinux The host is offline");
 		expect(screen.getByRole("radio", { name: /Alpha/ })).toBeEnabled();
 	});
 
@@ -116,8 +116,10 @@ describe("CreateWizard", () => {
 		const { container } = renderWizard();
 		await user.click(await screen.findByRole("radio", { name: /Minecraft/ }));
 		await next();
-		expect(await screen.findByRole("radio", { name: /Alpha/ })).toHaveAccessibleDescription("Minecraft does not run on Windows");
-		expect(screen.getByRole("radio", { name: /Beta/ })).toHaveAccessibleDescription("Minecraft needs Linux, and this host has not reported its system yet");
+		expect(await screen.findByRole("radio", { name: /Alpha/ })).toHaveAccessibleDescription("onlineWindows Minecraft does not run on Windows");
+		expect(screen.getByRole("radio", { name: /Beta/ })).toHaveAccessibleDescription(
+			"pending Minecraft needs Linux, and this host has not reported its system yet",
+		);
 		expect(screen.getByText("Add a Linux host, or choose another game")).toBeInTheDocument();
 		expect(await axeViolations(container)).toEqual([]);
 	});

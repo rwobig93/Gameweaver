@@ -1,7 +1,6 @@
 import { type GameSystems, SYSTEM_NAMES, SystemBadge, systemsOf } from "@/components/status";
 import { Alert, Badge, RadioGroup } from "@/components/ui";
 import type { HostOption } from "./api";
-import classes from "./Wizard.module.css";
 
 const REASON_TEXT: Record<string, string> = {
 	no_permission: "You may not create servers on this host",
@@ -86,11 +85,12 @@ export function HostPicker({ hosts, game, currencyName, value, onValueChange, er
 					value: host.id,
 					disabled: !host.eligible || unaffordable,
 					hint: note,
-					label: (
-						<span className={classes.choiceLabel}>
-							{host.name} <Badge tone={host.status === "online" ? "success" : "neutral"}>{host.status}</Badge>{" "}
+					label: host.name,
+					meta: (
+						<>
+							<Badge tone={host.status === "online" ? "success" : "neutral"}>{host.status}</Badge>
 							{host.os === "windows" || host.os === "linux" ? <SystemBadge system={host.os} /> : null}
-						</span>
+						</>
 					),
 				};
 			})}

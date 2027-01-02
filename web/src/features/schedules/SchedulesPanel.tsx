@@ -10,6 +10,7 @@ import { type Schedule, schedulesApi } from "./api";
 import { ACTIONS, bodyOf, cadenceText, formOf } from "./form";
 import { OUTCOME_TONE, RunsDialog } from "./RunsDialog";
 import { ScheduleDialog } from "./ScheduleDialog";
+import classes from "./Schedules.module.css";
 
 function actionLabel(schedule: Schedule): string {
 	return ACTIONS.find((a) => a.value === schedule.action)?.label ?? schedule.action;
@@ -117,12 +118,14 @@ export function SchedulesPanel({ serverId, canEdit = true }: SchedulesPanelProps
 							id: "last",
 							header: "Last run",
 							cell: (schedule) => (
-								<>
-									{schedule.last_outcome ? (
-										<Badge tone={OUTCOME_TONE[schedule.last_outcome] ?? "neutral"}>{schedule.last_outcome}</Badge>
-									) : null}{" "}
-									{when(schedule.last_run_at)}
-								</>
+								<div className={classes.lastRun}>
+									<span>
+										{schedule.last_outcome ? (
+											<Badge tone={OUTCOME_TONE[schedule.last_outcome] ?? "neutral"}>{schedule.last_outcome}</Badge>
+										) : null}
+									</span>
+									<span>{when(schedule.last_run_at)}</span>
+								</div>
 							),
 						},
 						{

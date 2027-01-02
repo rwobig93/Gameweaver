@@ -258,6 +258,13 @@
 		margin-top: calc(var(--gw-text-sm) * 1.5 + var(--gw-space-1));
 	}
 
+	/* On a phone the button wraps below the field, where that offset would only leave a hole */
+	@media (max-width: 30rem) {
+		.inputRow > :not(.inputField) {
+			margin-top: 0;
+		}
+	}
+
 	.reason {
 		margin: 0;
 		color: var(--gw-text-muted);

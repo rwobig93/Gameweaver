@@ -1,39 +1,6 @@
 @layer components {
-	.attention {
-		margin: 0;
-		padding: 0;
-		list-style: none;
-		border: 1px solid var(--gw-border);
-		border-radius: var(--gw-radius);
-	}
-
-	.attentionItem {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: var(--gw-space-3);
-		padding: var(--gw-space-2) var(--gw-space-3);
-	}
-
-	.attentionItem + .attentionItem {
-		border-top: 1px solid var(--gw-border-subtle);
-	}
-
-	.attentionText {
-		display: flex;
-		flex: 1 1 12rem;
-		flex-direction: column;
-		min-width: 0;
-	}
-
 	.attentionName {
 		font-weight: 500;
-	}
-
-	.attentionActions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--gw-space-2);
 	}
 
 	.gauges {

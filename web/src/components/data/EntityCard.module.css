@@ -50,11 +50,11 @@
 		padding: var(--gw-space-4);
 	}
 
+	/* The status keeps its column at the end, however long the title is */
 	.head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: baseline;
 		gap: var(--gw-space-2);
 	}
 

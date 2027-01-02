@@ -13,6 +13,24 @@
 		align-items: start;
 	}
 
+	/* A fixed first column, as wide as the longest outcome, starts the dates of all table rows at one position */
+	.lastRun {
+		display: grid;
+		grid-template-columns: 6rem auto;
+		justify-content: start;
+		align-items: baseline;
+		column-gap: var(--gw-space-2);
+	}
+
+	/* Table rows are cards here: nothing to line up with, and no room beside the column label */
+	@media (max-width: 767.98px) {
+		.lastRun {
+			grid-template-columns: auto;
+			justify-content: end;
+			justify-items: end;
+		}
+	}
+
 	.preview {
 		margin: 0;
 		padding-inline-start: var(--gw-space-4);

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { MdRefresh } from "react-icons/md";
+import { RowList, RowListItem } from "@/components/layout";
 import { StatusBadge } from "@/components/status";
 import { Alert, Button, Text } from "@/components/ui";
 import { type AttentionItem, dashboardApi } from "./api";
@@ -37,32 +38,34 @@ export function AttentionList({ items }: { items: readonly AttentionItem[] }) {
 		return <Alert tone="success">Nothing needs attention</Alert>;
 	}
 	return (
-		<ul className={classes.attention} aria-label="Needs attention">
+		<RowList framed aria-label="Needs attention">
 			{items.map((item) => (
-				<li key={`${item.kind}:${item.entity_kind}:${item.entity_id}:${item.at ?? ""}`} className={classes.attentionItem}>
-					<StatusBadge state={badgeState(item)} />
-					<div className={classes.attentionText}>
-						<span className={classes.attentionName}>{item.name || item.entity_id}</span>
-						<Text as="span" tone="muted" size="sm">
-							{attentionReason(item.reason)}
-						</Text>
-					</div>
-					<div className={classes.attentionActions}>
-						{item.kind === "server_crashed" ? <RestartButton item={item} /> : null}
-						<Button asChild intent="neutral">
-							{item.entity_kind === "server" ? (
-								<Link to="/servers/$serverId" params={{ serverId: item.entity_id }}>
-									View<span className="gw-sr-only"> {item.name}</span>
-								</Link>
-							) : (
-								<Link to="/hosts/$hostId" params={{ hostId: item.entity_id }}>
-									View<span className="gw-sr-only"> {item.name}</span>
-								</Link>
-							)}
-						</Button>
-					</div>
-				</li>
+				<RowListItem
+					key={`${item.kind}:${item.entity_kind}:${item.entity_id}:${item.at ?? ""}`}
+					status={<StatusBadge state={badgeState(item)} />}
+					actions={
+						<>
+							{item.kind === "server_crashed" ? <RestartButton item={item} /> : null}
+							<Button asChild intent="neutral">
+								{item.entity_kind === "server" ? (
+									<Link to="/servers/$serverId" params={{ serverId: item.entity_id }}>
+										View<span className="gw-sr-only"> {item.name}</span>
+									</Link>
+								) : (
+									<Link to="/hosts/$hostId" params={{ hostId: item.entity_id }}>
+										View<span className="gw-sr-only"> {item.name}</span>
+									</Link>
+								)}
+							</Button>
+						</>
+					}
+				>
+					<span className={classes.attentionName}>{item.name || item.entity_id}</span>
+					<Text as="span" tone="muted" size="sm">
+						{attentionReason(item.reason)}
+					</Text>
+				</RowListItem>
 			))}
-		</ul>
+		</RowList>
 	);
 }

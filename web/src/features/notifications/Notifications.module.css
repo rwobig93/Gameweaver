@@ -37,7 +37,7 @@
 		top: 0;
 		right: 0;
 		min-width: 1.125rem;
-		padding: 0 0.25rem;
+		padding: 0 var(--gw-space-1);
 		font-size: var(--gw-text-xs);
 		line-height: 1.125rem;
 		color: var(--gw-on-media);

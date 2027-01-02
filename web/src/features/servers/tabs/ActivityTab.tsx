@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Section, Stack } from "@/components/layout";
+import { RowList, RowListItem, Section, Stack } from "@/components/layout";
 import { Badge, type BadgeTone, Button, EmptyState, ErrorState, ProgressBar, Skeleton, Text } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -53,18 +53,22 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 	const titleId = `activity-${activity.id}`;
 
 	return (
-		<li className={classes.activity} aria-labelledby={titleId}>
-			<Stack direction="row" gap="sm">
-				<strong id={titleId}>{kindLabel(activity.kind)}</strong>
-				<Badge tone={STATE_TONE[activity.state] ?? "neutral"}>{kindLabel(activity.state)}</Badge>
-				<Text as="span" tone="muted" size="sm">
-					{formatDateTime(activity.created_at)}
-				</Text>
-				{active && activity.cancelable ? (
+		<RowListItem
+			aria-labelledby={titleId}
+			status={<Badge tone={STATE_TONE[activity.state] ?? "neutral"}>{kindLabel(activity.state)}</Badge>}
+			actions={
+				active && activity.cancelable ? (
 					<Button intent="neutral" pending={cancel.isPending} onClick={() => cancel.mutate()} aria-label={`Cancel ${kindLabel(activity.kind)}`}>
 						Cancel
 					</Button>
-				) : null}
+				) : null
+			}
+		>
+			<Stack direction="row" gap="sm">
+				<strong id={titleId}>{kindLabel(activity.kind)}</strong>
+				<Text as="span" tone="muted" size="sm">
+					{formatDateTime(activity.created_at)}
+				</Text>
 			</Stack>
 			{active ? (
 				<>
@@ -90,7 +94,7 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 					Failed: {activity.error_code}
 				</Text>
 			) : null}
-		</li>
+		</RowListItem>
 	);
 }
 
@@ -117,11 +121,11 @@ export function ActivityTab({ serverId }: { serverId: string }) {
 			{items.length === 0 ? (
 				<EmptyState level={3} title="No activity yet" description="Starting, stopping, installing and backing up this server show up here." />
 			) : (
-				<ul className={classes.list} aria-label="Activity">
+				<RowList aria-label="Activity">
 					{items.map((activity) => (
 						<ActivityProgress key={activity.id} activity={activity} />
 					))}
-				</ul>
+				</RowList>
 			)}
 		</Section>
 	);

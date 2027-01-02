@@ -43,9 +43,13 @@
 		background: var(--gw-surface-2);
 	}
 
+	/* The systems sit under the name on every card, not beside the short names only */
 	.name {
 		flex: 1;
-		align-content: flex-start;
+		flex-direction: column;
+		flex-wrap: nowrap;
+		align-items: flex-start;
+		justify-content: flex-start;
 		padding: var(--gw-space-2) var(--gw-space-3);
 		font-weight: 500;
 		overflow-wrap: anywhere;
