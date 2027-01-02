@@ -3,7 +3,7 @@
 
 pub mod secrets;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -91,10 +91,23 @@ pub struct HttpConfig {
     pub tls: Option<TlsConfig>,
 }
 
+impl HttpConfig {
+    /// Where a process on this machine reaches the listener: `bind`, with loopback in place of
+    /// an unspecified address.
+    pub fn local_addr(&self) -> SocketAddr {
+        let ip = match self.bind.ip() {
+            IpAddr::V4(ip) if ip.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+            IpAddr::V6(ip) if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+            ip => ip,
+        };
+        SocketAddr::new(ip, self.bind.port())
+    }
+}
+
 impl Default for HttpConfig {
     fn default() -> Self {
         Self {
-            bind: SocketAddr::from(([127, 0, 0, 1], 8080)),
+            bind: SocketAddr::from(([127, 0, 0, 1], 7080)),
             public_url: None,
             trusted_proxies: Vec::new(),
             body_limit_bytes: 2 * 1024 * 1024,
@@ -553,8 +566,20 @@ mod tests {
     fn defaults_bind_loopback() {
         let c = load("", &[]).unwrap();
         assert!(c.http.bind.ip().is_loopback());
-        assert_eq!(c.http.bind.port(), 8080);
+        assert_eq!(c.http.bind.port(), 7080);
         assert_eq!(c.woven.bind.port(), 7443);
+    }
+
+    #[test]
+    fn local_addr_follows_the_configured_listener() {
+        for (bind, local) in [
+            ("0.0.0.0:7080", "127.0.0.1:7080"),
+            ("[::]:9000", "[::1]:9000"),
+            ("192.0.2.10:8080", "192.0.2.10:8080"),
+        ] {
+            let c = load("", &[("GW__HTTP__BIND", bind)]).unwrap();
+            assert_eq!(c.http.local_addr(), local.parse().unwrap(), "{bind}");
+        }
     }
 
     #[test]

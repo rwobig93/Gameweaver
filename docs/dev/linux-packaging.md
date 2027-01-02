@@ -112,13 +112,14 @@ Three packages per architecture, built by `scripts/ci/package-nfpm.sh <server|wo
 | --- | --- |
 | `gameweaver-update-helper` | `/usr/libexec/gameweaver/gw-update-helper`, `gameweaver-update@.service`, `/usr/lib/gameweaver/install-kind` (`deb` or `rpm`) |
 | `gameweaver-woven` | `/usr/bin/gw-woven`, `/usr/libexec/gameweaver/gw-shim`, the four Woven units, `/usr/lib/tmpfiles.d/gameweaver-steam.conf`, the polkit rules `50-gameweaver-woven` and `60-gameweaver-update-woven`, the config `/etc/gameweaver-woven/woven.toml` |
-| `gameweaver-server` | `/usr/bin/gw-server`, `gameweaver-server.service`, the polkit rule `60-gameweaver-update-server`, `/etc/gameweaver/server.toml`, the bundle in `/usr/share/gameweaver/woven-bundle/` |
+| `gameweaver-server` | `/usr/bin/gw-server`, `gameweaver-server.service`, the polkit rule `60-gameweaver-update-server`, `/etc/gameweaver/server.toml` (rpm; deb ships `/usr/share/gameweaver/server.example.toml`), the bundle in `/usr/share/gameweaver/woven-bundle/` |
 
 Differences from the tarball:
 
 - Binaries are in `/usr/bin` and `/usr/libexec/gameweaver`, the distribution convention for packaged software; the tarball keeps its own tree in `/opt/gameweaver`. The units are the tarball's units with only their `ExecStart=` lines rewritten (the script fails if any other non-comment line still names `/opt/gameweaver`). Woven finds `gw-shim` at the packaged path (`crates/gw-shim/src/placement.rs`) and the helper unit names the packaged helper (ADR 0004)
 - Polkit rules go to `/usr/share/polkit-1/rules.d/` (read by polkit 0.106 and later; Ubuntu 24.04 has 124), not `/etc`, so an administrator's edit does not become a conffile prompt for a security rule
-- The config is `config|noreplace` (dpkg conffile, `%config(noreplace)`), shipped root:root 0640 and given its group by the postinst, because the service groups do not exist while files unpack. rpm keeps an edited config as `.rpmsave` on erase; dpkg keeps it on remove and deletes it on purge
+- A config is `config|noreplace` (dpkg conffile, `%config(noreplace)`), shipped root:root 0640 and given its group by the postinst, because the service groups do not exist while files unpack. rpm keeps an edited config as `.rpmsave` on erase; dpkg keeps it on remove and deletes it on purge
+- The deb `server.toml` is not a conffile: when the packaged content of an edited conffile changes, dpkg stops to ask, and the update helper's `dpkg -i` then fails. The server postinst writes it from the example when it is missing, or when it still matches the checksum dpkg recorded for the conffile of an earlier package; the purge removes it. rpm never asks, so it stays a config file there. Keep this in mind before changing `woven.example.toml`, which is still a deb conffile
 - The helper is its own package because it, its template unit and `install-kind` are shared by both components; the server and Woven packages depend on `gameweaver-update-helper (>= <own version>)`, so a newer helper from the other component's update satisfies it, and a rollback of one component keeps the newer helper
 - Pre-release versions map `1.3.0-rc.1` to `1.3.0~rc.1` (deb version; rpm Version with Release `1`), which sorts before `1.3.0`; the helper maps it back to semver. The pre-release part may not contain a hyphen
 - The server package installs the bundle as regular package files (root 0644, directories 0755), so a package upgrade or rollback replaces binary and bundle together and no script touches it. The bundle is the tarball's, with the same checks in `package-nfpm.sh`
@@ -133,7 +134,7 @@ Maintainer scripts (`packaging/nfpm/scripts/`) are POSIX sh, idempotent, downloa
 | Removal | stop and disable the unit | stop every `gw-game@*` instance (listed first), Woven and the Steam units, disable |
 | After removal | `daemon-reload` | `daemon-reload` |
 
-Configuration, the key, data and the accounts stay after removal, and after `apt purge` except the conffile. A package on a host that also has a tarball install is not supported: both write an `install-kind` file and the helper refuses an ambiguous kind.
+Configuration, the key, data and the accounts stay after removal, and after `apt purge` except the conffiles and `server.toml`. A package on a host that also has a tarball install is not supported: both write an `install-kind` file and the helper refuses an ambiguous kind.
 
 ### Inputs for the pipeline
 

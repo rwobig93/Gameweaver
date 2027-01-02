@@ -12,7 +12,6 @@ use tokio::net::TcpStream;
 use crate::config::{ServerConfig, config_dir};
 use crate::crypto::{self, KekLocation, KekLocator};
 
-const DEFAULT_HEALTH_URL: &str = "http://127.0.0.1:8080/healthz";
 const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Gameweaver server.
@@ -72,9 +71,12 @@ pub enum Command {
     Restore(crate::updates::backup::RestoreArgs),
     /// Probe a running server and exit non-zero when it is unhealthy.
     Healthcheck {
-        /// Plain-HTTP health URL to request.
-        #[arg(long, default_value = DEFAULT_HEALTH_URL)]
-        url: String,
+        /// Plain-HTTP health URL to request; defaults to `/healthz` on the port of `http.bind`.
+        #[arg(long)]
+        url: Option<String>,
+        /// Config file; defaults to `GW_CONFIG` or the platform location.
+        #[arg(long, conflicts_with = "url")]
+        config: Option<PathBuf>,
     },
     /// Windows service management; run from an elevated shell.
     Service {
@@ -154,6 +156,17 @@ pub fn resolve_config_path(explicit: Option<PathBuf>) -> Option<PathBuf> {
         let default = crate::config::default_config_path();
         default.exists().then_some(default)
     })
+}
+
+/// `url`, or else the health URL of the server that the configuration describes.
+pub fn health_url(url: Option<String>, config: Option<PathBuf>) -> anyhow::Result<String> {
+    if let Some(url) = url {
+        return Ok(url);
+    }
+    let path = resolve_config_path(config);
+    let config = ServerConfig::load(path.as_deref())
+        .context("cannot read the configuration for the port; pass --url")?;
+    Ok(format!("http://{}/healthz", config.http.local_addr()))
 }
 
 /// Request `url` over plain HTTP and succeed on a 2xx status.

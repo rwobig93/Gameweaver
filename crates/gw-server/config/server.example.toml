@@ -3,7 +3,7 @@
 
 [http]
 # Listener for the web UI and API. Keep it on loopback and put a TLS proxy in front.
-bind = "127.0.0.1:8080"
+bind = "127.0.0.1:7080"
 # External URL users reach the server at.
 # public_url = "https://gameweaver.example.com"
 # Proxies whose X-Forwarded-For / Forwarded headers are trusted (addresses or CIDR ranges).

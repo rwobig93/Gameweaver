@@ -39,6 +39,13 @@ gw_is_removal() {
 
 gw_systemd_running() { [ -d /run/systemd/system ]; }
 
+# The port of http.bind in a server.toml, or the default when the file does not set it.
+gw_web_port() {
+    # file
+    port=$(sed -n "/^\[http\]/,/^\[/s/^[[:space:]]*bind[[:space:]]*=[[:space:]]*[\"'][^\"']*:\([0-9]\{1,5\}\)[\"'].*/\1/p" "$1" 2>/dev/null) || port=''
+    printf '%s' "${port:-7080}"
+}
+
 gw_add_account() {
     # name
     if getent passwd "$1" >/dev/null 2>&1; then

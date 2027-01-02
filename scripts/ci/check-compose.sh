@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks that the Docker example works in every way its comments and the user guide describe:
+# Checks that the Docker example works in every way its comments and the user guide describe, and
+# publishes only the web and Woven ports:
 # with SQLite as shipped, with the PostgreSQL parts uncommented, and with GAMEWEAVER_DIR. The
 # PostgreSQL version must be the one the tests run on, with its data mounted where that image wants it.
 #
@@ -50,6 +51,11 @@ const { readFileSync } = require("node:fs");
 const [file, folder, profile, testedMajor] = process.argv.slice(2);
 const config = JSON.parse(readFileSync(file, "utf8"));
 const problems = [];
+const ports = (name) =>
+	(config.services[name]?.ports ?? []).map((port) => `${port.host_ip ?? "*"}:${port.published}:${port.target}`).sort().join(" ");
+// The guide opens the web page from another machine, so neither port is bound to one address.
+if (ports("gameweaver") !== "*:7080:7080 *:7443:7443") problems.push(`gameweaver publishes ${ports("gameweaver")}`);
+if (ports("postgres") !== "") problems.push(`postgres publishes ${ports("postgres")}`);
 if (config.name !== "gameweaver") problems.push(`the project is named ${config.name}`);
 const expected = profile ? ["gameweaver", "postgres"] : ["gameweaver"];
 const services = Object.keys(config.services).sort();

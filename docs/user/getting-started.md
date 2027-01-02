@@ -48,12 +48,12 @@ While the server allows only identity providers, password sign-in works only fro
 
 ## Use Gameweaver over plain HTTP
 
-A new server listens on the server machine only. To open it from other machines without a [reverse proxy](reverse-proxy.md), set both keys in `server.toml` and restart the server:
+A new server listens on the server machine only (the [Docker compose example](install-server-docker.md#plain-http) already publishes it to your network). To open it from other machines without a [reverse proxy](reverse-proxy.md), set both keys in `server.toml` and restart the server:
 
 ```toml
 [http]
-bind = "0.0.0.0:8080"
-public_url = "http://192.0.2.10:8080"
+bind = "0.0.0.0:7080"
+public_url = "http://192.0.2.10:7080"
 ```
 
 `public_url` is exactly the address you type in the browser: the same scheme, name or IP address and port. If it does not match, the sign-in and setup pages say so.

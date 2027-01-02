@@ -149,7 +149,7 @@ In Docker, start the command with `docker exec <container>`. On Windows, use an 
 
 Other ways in:
 
-- Browse from the server host, for example through `ssh -L 8080:127.0.0.1:8080 <server-host>` (not with Docker)
+- Browse from the server host, for example through `ssh -L 7080:127.0.0.1:7080 <server-host>` (not with Docker)
 - Set `GW_SETTING__SECURITY__IP_RULES__ENABLED=false` and restart. Remove it to apply the rules again
 
 ## Sign-in protection
@@ -158,7 +158,8 @@ Other ways in:
 - A failed sign-in does not reveal whether the account exists
 - Repeated attempts are slowed down, up to 15 minutes. Accounts are never locked for good
 - Disabling an account ends its sessions and tokens at once
-- Use an `https://` public address. With `http://`, the sign-in cookie is not protected
+- Use an `https://` public address. With `http://`, passwords, the setup token and the sign-in cookie can be read on the way
+- The Docker compose example publishes the web port over plain HTTP to your network, and ports that Docker publishes usually bypass `ufw`. See [plain HTTP with Docker](install-server-docker.md#plain-http)
 
 ## Outbound connections
 

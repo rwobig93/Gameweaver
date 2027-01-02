@@ -43,8 +43,8 @@ export default defineConfig({
 	},
 	server: {
 		proxy: {
-			"/api/ws": { target: "ws://127.0.0.1:8080", ws: true },
-			"/api": { target: "http://127.0.0.1:8080" },
+			"/api/ws": { target: "ws://127.0.0.1:7080", ws: true },
+			"/api": { target: "http://127.0.0.1:7080" },
 		},
 	},
 	build: {

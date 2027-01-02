@@ -1180,10 +1180,16 @@ enroll() {
     TOKEN=''
 }
 
+# The port of http.bind in server.toml, or the default when the file does not set it.
+web_port() {
+    port=$(sed -n "/^\[http\]/,/^\[/s/^[[:space:]]*bind[[:space:]]*=[[:space:]]*[\"'][^\"']*:\([0-9]\{1,5\}\)[\"'].*/\1/p" "$ETC_SERVER/server.toml" 2>/dev/null) || port=''
+    printf '%s' "${port:-7080}"
+}
+
 next_steps() {
     if [ "$COMPONENT" = server ]; then
         say "Installed. Edit $ETC_SERVER/server.toml, then restart with: systemctl restart gameweaver-server"
-        say "Open http://127.0.0.1:8080; the first-run setup token is in /var/lib/gameweaver/setup-token"
+        say "Open http://127.0.0.1:$(web_port); the first-run setup token is in /var/lib/gameweaver/setup-token"
     elif [ -z "${ENROLL_URL:-$SERVER_URL}" ] || [ "$NO_ENROLL" -eq 1 ]; then
         say "Installed. Enroll this host with the command from the server's Add host dialog:"
         if [ "$KIND" = tarball ]; then

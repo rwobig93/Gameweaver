@@ -27,7 +27,7 @@ A commented example is in [server.example.toml](../../crates/gw-server/config/se
 
 | Section and key | Default | Meaning |
 | --- | --- | --- |
-| `http.bind` | `127.0.0.1:8080` | Listener for the web UI and API |
+| `http.bind` | `127.0.0.1:7080` | Listener for the web UI and API |
 | `http.public_url` | unset | The address people type to open Gameweaver, `http://` or `https://`; changes and live updates from other addresses are refused. See [plain HTTP](getting-started.md#use-gameweaver-over-plain-http) |
 | `http.trusted_proxies` | `[]` | Proxy addresses or CIDR ranges whose `X-Forwarded-For` and `Forwarded` headers are trusted |
 | `http.body_limit_bytes` | `2097152` | Largest accepted request body; profile create, update and preview requests use `profiles.max_file_bytes` and catalog and portable imports use `catalog.max_import_bytes` instead when those are larger, and game file uploads use `files.max_upload_bytes` |
@@ -152,7 +152,7 @@ A forced value wins over the stored value. The list shows the setting as read-on
 Set `GW__SECTION__KEY` to override a key. Names are case-insensitive and use two underscores between parts.
 
 ```bash
-GW__HTTP__BIND=0.0.0.0:8080
+GW__HTTP__BIND=0.0.0.0:7080
 ```
 
 Lists use TOML syntax:
@@ -222,6 +222,6 @@ See [reverse-proxy](reverse-proxy.md) for `public_url`, built-in TLS (an empty `
 
 ## Health endpoints
 
-`GET /healthz` reports that the process is running. `GET /readyz` reports that dependencies such as the database are reachable; it returns 503 while the database does not answer. Neither returns version details. The Docker image uses `gw-server healthcheck --url http://127.0.0.1:8080/healthz`.
+`GET /healthz` reports that the process is running. `GET /readyz` reports that dependencies such as the database are reachable; it returns 503 while the database does not answer. Neither returns version details. `gw-server healthcheck` asks `/healthz` over plain HTTP at the address `http.bind` sets, or at `--url`. The Docker image uses it.
 
 Back to the [user guide](README.md).

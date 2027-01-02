@@ -191,6 +191,8 @@ run_deb() {
     apt-get install -y -qq "$(pkg update-helper "$OLD")" "$(pkg woven "$OLD")" "$(pkg server "$OLD")" >/dev/null ||
         fail "apt-get could not install the $OLD packages"
     check_installed deb "$OLD"
+    check "server.toml is written from the example" cmp /usr/share/gameweaver/server.example.toml /etc/gameweaver/server.toml
+    check_not "server.toml is not a conffile" bash -c "dpkg-query -W -f '\${Conffiles}' gameweaver-server | grep -F server.toml"
     check "dpkg -L lists the bundle" bash -c "dpkg -L gameweaver-server | grep -qx /usr/share/gameweaver/woven-bundle/woven-$OLD.tar.gz"
     check_conflicts_free bash -c "for p in update-helper woven server; do dpkg-deb -c $dir/gameweaver-\$p-$OLD-amd64.deb | awk '{print \$6}'; done"
     check "enabled server" test -L /etc/systemd/system/multi-user.target.wants/gameweaver-server.service

@@ -1,6 +1,6 @@
 # Gameweaver server.
 #
-# Listens on 127.0.0.1:8080 for the web UI and API and on :7443 for Woven hosts (see
+# Listens on 127.0.0.1:7080 for the web UI and API and on :7443 for Woven hosts (see
 # /etc/gameweaver/server.toml). Put a TLS proxy in front of the web port or enable the built-in
 # TLS.
 #

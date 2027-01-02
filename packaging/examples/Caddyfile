@@ -8,7 +8,7 @@
 gw.example.com {
 	encode zstd gzip
 
-	reverse_proxy 127.0.0.1:8080 {
+	reverse_proxy 127.0.0.1:7080 {
 		# Caddy sets X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host and upgrades
 		# WebSockets without extra configuration.
 		header_up X-Forwarded-Proto {scheme}

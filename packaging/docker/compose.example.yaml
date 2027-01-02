@@ -27,8 +27,10 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      # Web UI and API: publish on loopback and put a TLS reverse proxy in front.
-      - "127.0.0.1:8080:8080"
+      # Web UI and API over plain HTTP, open to your network: passwords and the setup token can be read
+      # on the way, and ports that Docker publishes usually bypass ufw. Use it only on a network you
+      # trust. With a reverse proxy on this machine, make it "127.0.0.1:7080:7080".
+      - "7080:7080"
       # Woven hosts connect here.
       - "7443:7443"
     volumes:

@@ -51,7 +51,9 @@ async fn execute(command: Command) -> anyhow::Result<()> {
             println!("gw-server {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Command::Healthcheck { url } => gw_server::cli::healthcheck(&url).await,
+        Command::Healthcheck { url, config } => {
+            gw_server::cli::healthcheck(&gw_server::cli::health_url(url, config)?).await
+        }
         Command::Config {
             action: ConfigAction::Check { config },
         } => {

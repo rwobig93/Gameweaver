@@ -21,6 +21,23 @@ To move to a newer version:
 
 Update normally from every later version.
 
+## Version 0.5.0 and the web port
+
+The web page and API moved from port 8080 to port 7080. Check this before you update:
+
+| Install | After the update |
+| --- | --- |
+| Windows | Port 7080, unless `server.toml` sets `http.bind` |
+| `.deb` or `.rpm`, `server.toml` never changed | Port 7080 |
+| `.deb` or `.rpm`, `server.toml` changed | The port `http.bind` sets. Without that line, 7080 |
+| Linux tarball | The port `http.bind` sets, which is 8080 in the installed `server.toml`. Without that line, 7080 |
+| Docker | The container listens on 7080, so the port line in `compose.yaml` must end in `:7080` |
+
+- To stay on 8080 on Windows or with a package, set `bind = "127.0.0.1:8080"` under `[http]` in `server.toml` before you update
+- After a move to 7080, the page of a web update cannot reconnect. Open Gameweaver on port 7080
+- Point your reverse proxy, firewall rules, bookmarks and `http.public_url` at port 7080
+- Docker: change `"127.0.0.1:8080:8080"` to `"127.0.0.1:8080:7080"` to keep the address you use now. If `server.toml` has `trusted_proxies` and no reverse proxy is in front, remove that line, see [plain HTTP](install-server-docker.md#plain-http)
+
 ## Version 0.3.0 and Linux hosts
 
 The service file of Woven 0.2.0 and older stops Woven on Linux from installing and starting games. Update Woven first. How the host gets the new service file depends on how Woven was installed:

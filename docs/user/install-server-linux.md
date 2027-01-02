@@ -11,7 +11,7 @@ This page installs the Gameweaver server as a systemd service, from the release 
 | System | Linux with systemd. Ubuntu 24.04 LTS on x86_64 is tested. Debian, Rocky, RHEL, Fedora and aarch64 may work but are not tested |
 | Access | `sudo` or root |
 | polkit (`polkitd`) | Needed to update from the web page |
-| Port 8080 (TCP) | Web page and API. Listens on this machine only. Users reach it through a [reverse proxy](reverse-proxy.md) |
+| Port 7080 (TCP) | Web page and API. Listens on this machine only. Users reach it through a [reverse proxy](reverse-proxy.md) |
 | Port 7443 (TCP) | Game hosts connect here, so they must be able to reach it |
 
 ## Install
@@ -46,7 +46,7 @@ sudo systemctl status gameweaver-server
 The service is `active (running)`.
 
 ```bash
-curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:7080/healthz
 ```
 
 The command ends without an error.

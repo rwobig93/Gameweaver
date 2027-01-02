@@ -47,8 +47,16 @@ contents:
   - src: crates/gw-server/config/server.example.toml
     dst: /etc/gameweaver/server.toml
     type: config|noreplace
+    packager: rpm
     file_info:
       mode: 0640
+  # A deb ships the example and its postinst writes server.toml: dpkg would stop to ask about an
+  # edited conffile whose packaged content changed, which fails an unattended update.
+  - src: crates/gw-server/config/server.example.toml
+    dst: /usr/share/gameweaver/server.example.toml
+    packager: deb
+    file_info:
+      mode: 0644
   - src: ${GW_STAGE}/woven-bundle
     dst: /usr/share/gameweaver/woven-bundle
     type: tree

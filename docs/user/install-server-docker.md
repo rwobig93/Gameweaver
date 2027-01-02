@@ -10,13 +10,13 @@ This page runs the Gameweaver server with Docker Compose. Game servers do not ru
 | --- | --- |
 | Docker | Docker Engine with `docker compose` |
 | Image | `ghcr.io/rwobig93/gameweaver:<X.Y.Z>`. Pick a release on the [releases page](https://github.com/rwobig93/Gameweaver/releases). amd64 is tested, arm64 is not |
-| Port 8080 (TCP) | Web page and API. Reach it through a [reverse proxy](reverse-proxy.md) with HTTPS |
+| Port 7080 (TCP) | Web page and API over plain HTTP. Published to your network, see [plain HTTP](#plain-http) |
 | Port 7443 (TCP) | Game hosts connect here |
 
 ## Prepare the folder
 
 1. Make a folder for Gameweaver and go into it
-2. Get the compose file:
+2. Get the compose file. It is for Gameweaver 0.5.0 and newer:
 
    ```bash
    curl -fL -o compose.yaml https://raw.githubusercontent.com/rwobig93/Gameweaver/main/packaging/docker/compose.example.yaml
@@ -44,17 +44,14 @@ This page runs the Gameweaver server with Docker Compose. Game servers do not ru
    sudo install -d -o 65532 -g 65532 -m 0700 secrets
    ```
 
-6. Create `config/server.toml`. Use the address you will open in the browser:
+6. Create `config/server.toml`:
 
    ```toml
    [http]
-   public_url = "https://gameweaver.example.com"
-   # Where the reverse proxy connects from, as the container sees it
-   trusted_proxies = ["172.16.0.0/12"]
-
-   [woven]
-   public_host = "gameweaver.example.com"
+   public_url = "http://192.0.2.10:7080"
    ```
+
+   Put the IP address or name of the Docker machine in place of `192.0.2.10`. `public_url` is exactly the address you type in the browser: the same scheme, name or IP address and port. Game hosts connect to the same name or address; set `public_host` under `[woven]` if they need another one. For HTTPS, see [put it behind a reverse proxy](#put-it-behind-a-reverse-proxy)
 
 7. Create the key that encrypts stored secrets:
 
@@ -96,17 +93,60 @@ The first start prints a setup token in the log.
 docker compose ps
 ```
 
-The status is `healthy`.
+The status is `healthy`. Then open the address in `public_url`, for example `http://192.0.2.10:7080`, in a browser. It shows the setup page.
+
+## Plain HTTP
+
+Until a reverse proxy is in front, the page uses plain HTTP: **passwords, the setup token and session cookies can be read on the way**. Use it only on a network you trust, and never forward port 7080 from the internet.
+
+Ports that Docker publishes usually bypass `ufw`, so a `ufw` rule does not close port 7080.
+
+Do not set `http.trusted_proxies` without a reverse proxy. A visitor could then choose the address the server sees, and get around [IP rules](security.md#limit-which-addresses-can-reach-gameweaver) and automatic blocks.
+
+## Put it behind a reverse proxy
+
+These steps are for a proxy installed on the Docker machine itself. Use Docker Engine 28 or newer: older versions on Linux let machines on the same network segment reach a port published on `127.0.0.1`.
+
+1. In `compose.yaml`, put `127.0.0.1:` in front of the web port, so that only this machine reaches it:
+
+   ```yaml
+         - "127.0.0.1:7080:7080"
+   ```
+
+2. Find the address the proxy connects from, as the container sees it. It is the gateway of the network of this Compose project:
+
+   ```bash
+   docker network inspect gameweaver_default --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'
+   ```
+
+3. In `config/server.toml`, set the public address and trust only that address. Here the command printed `172.18.0.1`:
+
+   ```toml
+   [http]
+   public_url = "https://gameweaver.example.com"
+   trusted_proxies = ["172.18.0.1"]
+   ```
+
+4. Apply both changes:
+
+   ```bash
+   docker compose up -d --force-recreate
+   ```
+
+5. Set up the [reverse proxy](reverse-proxy.md) with HTTPS. The examples reach the server at `127.0.0.1:7080`
+
+The gateway can change when the network is created again, for example after `docker compose down`. Check it again then.
+
+For a proxy on another machine, publish the web port on a private address that only the proxy reaches, for example `"10.0.0.5:7080:7080"`, and set `trusted_proxies` to the address of the proxy alone.
 
 ## Next steps
 
-1. Set up a [reverse proxy](reverse-proxy.md) with HTTPS. The compose file publishes port 8080 on this machine only
-2. [Create the first admin](getting-started.md)
-3. [Install Woven](install-woven.md) on your game hosts
+1. [Create the first admin](getting-started.md)
+2. [Install Woven](install-woven.md) on your game hosts
 
 ## Settings
 
-Change `config/server.toml` or set environment variables `GW__SECTION__KEY`, then restart. See [configuration](configuration.md). Leave built-in TLS (`http.tls`) off. The proxy handles HTTPS.
+Change `config/server.toml` or set environment variables `GW__SECTION__KEY`, then restart. See [configuration](configuration.md). Leave built-in TLS (`http.tls`) off: the health check uses plain HTTP. For HTTPS, use a [reverse proxy](#put-it-behind-a-reverse-proxy).
 
 The Compose project is named `gameweaver`. For a second install on the same machine, set another name as `COMPOSE_PROJECT_NAME` in its `.env`, and change the ports in its compose file.
 
@@ -159,7 +199,7 @@ To change the PostgreSQL version later, follow [move to a newer PostgreSQL versi
 
 ## Upgrade
 
-The web page shows new releases but cannot update a container. Follow [upgrade a Docker install](updates.md#upgrade-a-docker-install).
+The web page shows new releases but cannot update a container. Follow [upgrade a Docker install](updates.md#upgrade-a-docker-install). Coming from 0.4.0 or older, first read [version 0.5.0 and the web port](updates.md#version-050-and-the-web-port).
 
 ## Back up
 
@@ -169,6 +209,8 @@ Follow [back up with Docker](backup-and-recovery.md#back-up-with-docker).
 
 | Symptom | Fix |
 | --- | --- |
+| The browser says the connection is refused | Run `docker compose ps`. The web port must read `0.0.0.0:7080->7080/tcp`. If it starts with `127.0.0.1`, remove `127.0.0.1:` from the port line in `compose.yaml`. If it ends in `->8080/tcp`, end the line in `:7080`. Then run `docker compose up -d` |
+| The sign-in or setup page says the address does not match | Set `http.public_url` to exactly the address in the browser, then run `docker compose restart gameweaver` |
 | Compose says `GAMEWEAVER_VERSION` must be set | Create the `.env` file next to the compose file |
 | Compose says `depends on undefined service "postgres"` | Add `COMPOSE_PROFILES=postgres` to `.env` |
 | Compose says `undefined volume` | Start `GAMEWEAVER_DIR` with `/`, `./` or `../` |
@@ -178,6 +220,6 @@ Follow [back up with Docker](backup-and-recovery.md#back-up-with-docker).
 | The log shows a permission error on `/data` | `sudo chown 65532:65532 data` |
 | The log says the key-encryption key cannot be read | `sudo chown 65532 secrets/kek` |
 | The status is `unhealthy` | Read `docker compose logs gameweaver`. Check that `http.tls` is not set |
-| All users seem to come from one Docker address | Add that address to `http.trusted_proxies` |
+| All users seem to come from one Docker address | Behind a reverse proxy, follow [put it behind a reverse proxy](#put-it-behind-a-reverse-proxy). Without one, leave `http.trusted_proxies` unset, see [plain HTTP](#plain-http) |
 
 Back to the [user guide](README.md).

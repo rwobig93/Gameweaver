@@ -19,7 +19,7 @@ Allow game hosts to reach port 7443.
 
 ## When to use a proxy
 
-The server listens on `127.0.0.1:8080` over plain HTTP by default, so the web UI is only reachable from the same machine. Choose one way to serve it to browsers:
+The server listens on `127.0.0.1:7080` over plain HTTP by default, so the web UI is only reachable from the same machine. The [Docker compose example](install-server-docker.md) is different: it publishes port 7080 to your network until you follow [put it behind a reverse proxy](install-server-docker.md#put-it-behind-a-reverse-proxy). Choose one way to serve it to browsers:
 
 - A reverse proxy that terminates TLS (recommended): certificates renew automatically and the proxy can share ports 80 and 443 with other sites.
 - Built-in TLS: add an `[http.tls]` section to `server.toml` and set `http.bind` to a reachable address such as `0.0.0.0:8443`. With `cert_file` and `key_file` the server uses your certificate; with an empty `[http.tls]` it generates a self-signed certificate in the data directory on first start, and browsers warn until you replace it.
@@ -30,7 +30,7 @@ cert_file = "/etc/gameweaver/tls/fullchain.pem"
 key_file = "/etc/gameweaver/tls/privkey.pem"
 ```
 
-Never expose the plain-HTTP listener to a network you do not control; the server logs a warning at start-up when it does. On a network you trust, see [use Gameweaver over plain HTTP](getting-started.md#use-gameweaver-over-plain-http).
+Over plain HTTP, passwords and the setup token can be read on the way. Never expose the plain-HTTP listener to a network you do not control; the server logs a warning at start-up when it listens beyond this machine. On a network you trust, see [use Gameweaver over plain HTTP](getting-started.md#use-gameweaver-over-plain-http).
 
 ## Server settings
 

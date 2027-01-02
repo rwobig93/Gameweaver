@@ -58,7 +58,7 @@ This runs `git config core.hooksPath .githooks`, which enables the commit messag
 just dev
 ```
 
-This runs `scripts/dev.sh` (`scripts/dev.ps1` on Windows): `gw-server run --config dev/server.dev.toml` plus the Vite dev server, and stops both when either exits. The development configuration listens on `127.0.0.1:8080` over plain HTTP, puts the Woven listener on `127.0.0.1:7443` and keeps the database, key and setup token under `temp/`. The Vite dev server proxies `/api` to the server and needs the web dependencies; `just test` installs them, or run `pnpm install` in `web/`. To exercise a real Woven, enroll one against that listener as described in [woven.md](woven.md#enrollment-and-trust).
+This runs `scripts/dev.sh` (`scripts/dev.ps1` on Windows): `gw-server run --config dev/server.dev.toml` plus the Vite dev server, and stops both when either exits. The development configuration listens on `127.0.0.1:7080` over plain HTTP, puts the Woven listener on `127.0.0.1:7443` and keeps the database, key and setup token under `temp/`. The Vite dev server proxies `/api` to the server and needs the web dependencies; `just test` installs them, or run `pnpm install` in `web/`. To exercise a real Woven, enroll one against that listener as described in [woven.md](woven.md#enrollment-and-trust).
 
 ## Run the tests
 
