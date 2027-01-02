@@ -173,7 +173,8 @@ async fn lists_filter_by_game_kind_and_name() {
             rows.into_iter().map(|r| r.name).collect()
         };
         let all = repo.list(&query()).await.expect("all");
-        assert!(all.iter().all(|r| r.size_bytes > 0));
+        assert!(all.iter().all(|r| r.size_bytes > 0 && r.server_count == 0));
+        assert_eq!(repo.ids_in_use().await.expect("in use").len(), 0);
         assert_eq!(names(all), ["Base", "Easy", "Hard_100%"]);
         let mut q = query();
         q.game_id = Some(a.id.clone());

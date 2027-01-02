@@ -629,8 +629,6 @@ pub trait GameServerRepo: Send + Sync {
     fn delete_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Ids of the games at least one server runs.
     fn game_ids_in_use(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
-    /// Ids of the profiles servers reference, as override or shared profile.
-    fn profile_ids_in_use(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
     /// Owners of the servers that run `game_id`, each once.
     fn owners_of_game(
         &self,
@@ -760,8 +758,6 @@ mod sql {
     pub const PLACEMENT_PG: &str = "SELECT g.supports_windows, g.supports_linux, h.os \
         FROM games g JOIN hosts h ON h.id = $2 WHERE g.id = $1 FOR SHARE OF g";
     pub const GAMES: &str = "SELECT DISTINCT game_id FROM game_servers ORDER BY game_id";
-    pub const PROFILES: &str = "SELECT override_profile_id FROM game_servers UNION \
-        SELECT shared_profile_id FROM game_servers WHERE shared_profile_id IS NOT NULL";
     pub const OWNERS: &str = "SELECT DISTINCT owner_id FROM game_servers \
         WHERE game_id = $1 AND owner_id IS NOT NULL ORDER BY owner_id";
 }
@@ -1410,12 +1406,6 @@ impl GameServerRepo for SqlGameServerRepo {
 
     async fn game_ids_in_use(&self) -> Result<Vec<String>, DbError> {
         Ok(read!(&self.db, |pool| sqlx::query_scalar(sql::GAMES)
-            .fetch_all(pool)
-            .await?))
-    }
-
-    async fn profile_ids_in_use(&self) -> Result<Vec<String>, DbError> {
-        Ok(read!(&self.db, |pool| sqlx::query_scalar(sql::PROFILES)
             .fetch_all(pool)
             .await?))
     }

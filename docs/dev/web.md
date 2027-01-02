@@ -129,12 +129,13 @@ Gamer Mode effects only apply under `:root[data-gamer]`, and not under `forced-c
 
 | Class | Effect | Carried by |
 | --- | --- | --- |
-| `.rainbow-text` | Gradient text, each hue mixed with `--gw-ink` (with the app bar text color in the bar). Put it on an inline element around the text | App name, section titles, titles of running or `active` cards |
+| `.rainbow-text` | Gradient text, each hue mixed with `--gw-ink` (with the app bar text color in the bar). Put it on an inline element around the text | App name, section titles, titles of running or `active` cards, names of active `DataTable` rows |
 | `.rainbow-label` | Wrapper that does the same to the `label` inside it | The Gamer Mode switch |
 | `.border-rainbow` | Ring that follows the border radius; moves only on hover or focus | `StatTile`, section headers, game cards |
-| `.border-rainbow-glow` | Ring and blurred halo when the element has `data-running` (or on hover) | `EntityCard` with `alertState="running"` or `active` (an online host) |
+| `.border-rainbow-glow` | Ring and blurred halo when the element has `data-running` (or on hover) | `EntityCard` with `alertState="running"` or `active` (an online host), active `DataTable` rows shown as cards |
+| `tr[data-active]` | Ring and glow drawn cell by cell, with a gradient fixed to the window so the parts join; a ring on the row itself differs between browsers | `DataTable` rows for which `isActive` is true |
 
-Looping motion is limited to the app name, the switch label and running cards. Running cards get `content-visibility: auto`, so those outside the window are not rendered; `overflow-clip-margin` keeps the halo from being clipped. Crashed, warning and offline cards keep their status border, and status badges never change.
+Looping motion is limited to the app name, the switch label, running cards and active rows. `DataTable` sets `data-onscreen` on the active rows in view, and only those move. Running cards get `content-visibility: auto`, so those outside the window are not rendered; `overflow-clip-margin` keeps the halo from being clipped. Crashed, warning and offline cards keep their status border, and status badges never change.
 
 Blurred halos (`.border-status-default`) render on hover; `.border-status-success` and `.border-status-error` always animate.
 

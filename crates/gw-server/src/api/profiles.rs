@@ -81,7 +81,7 @@ struct ProfileList;
 impl ListSpec for ProfileList {
     const SORT_FIELDS: &'static [&'static str] = &["name", "created_at", "updated_at", "kind"];
     const DEFAULT_SORT: &'static str = "name";
-    const FILTER_KEYS: &'static [&'static str] = &["game_id", "kind"];
+    const FILTER_KEYS: &'static [&'static str] = &["game_id", "kind", "in_use"];
 }
 
 /// A profile in the list, without its document.
@@ -110,6 +110,9 @@ pub struct ProfileSummary {
     version: i64,
     /// Size of the stored document in bytes.
     size_bytes: i64,
+    /// Servers that use the profile, including ones the caller cannot see. A default profile
+    /// counts every server of its game.
+    server_count: i64,
     /// Creation time.
     created_at: String,
     /// Last change.
@@ -130,6 +133,7 @@ impl From<ProfileSummaryRow> for ProfileSummary {
             schema_version: row.schema_version,
             version: row.version,
             size_bytes: row.size_bytes,
+            server_count: row.server_count,
             created_at: row.created_at,
             updated_at: row.updated_at,
         }
@@ -309,8 +313,8 @@ async fn game_default(repo: &SqlProfileRepo, game_id: &str) -> Result<ProfileRow
 
 /// Profiles the caller can see.
 ///
-/// Filters: `filter[game_id]` and `filter[kind]` (`default`, `shared` or `server`). `q`
-/// matches the name. Sort by `name` (default), `created_at`, `updated_at` or `kind`.
+/// Filters: `filter[game_id]`, `filter[kind]` (`default`, `shared` or `server`) and
+/// `filter[in_use]` (`true` or `false`). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at` or `kind`.
 #[utoipa::path(
     get,
     path = "/api/v1/profiles",
@@ -339,6 +343,16 @@ async fn list(
         }
         None => None,
     };
+    let in_use = match params.filters.get("in_use").map(String::as_str) {
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        Some(_) => {
+            return Err(ApiError::Validation(
+                "filter[in_use]: must be true or false".into(),
+            ));
+        }
+        None => None,
+    };
     let query = ProfileQuery {
         q: params.q.clone(),
         game_id: params.filters.get("game_id").cloned(),
@@ -357,6 +371,7 @@ async fn list(
         .map_err(ApiError::internal)?
         .into_iter()
         .filter(|row| authz.can_view(&Scope::profile(row.id.clone())))
+        .filter(|row| in_use.is_none_or(|wanted| (row.server_count > 0) == wanted))
         .map(ProfileSummary::from)
         .collect();
     let total = visible.len() as u64;

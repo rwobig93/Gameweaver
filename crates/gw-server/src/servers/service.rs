@@ -2151,7 +2151,7 @@ impl ProfileUsage for ServerSources {
             if closed(&self.db) {
                 return Ok(Vec::new());
             }
-            let ids = self.repo.profile_ids_in_use().await;
+            let ids = SqlProfileRepo::new(self.db.clone()).ids_in_use().await;
             self.tolerant(ids)
         })
     }

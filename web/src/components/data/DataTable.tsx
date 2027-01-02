@@ -52,6 +52,8 @@ export interface DataTableProps<T> {
 	empty: ReactNode;
 	/** Identifies the requested view (search state); a change applies new rows at once instead of holding them. */
 	viewKey: string;
+	/** Rows in use, such as a running server; in Gamer Mode they get the rainbow ring and name. */
+	isActive?: (row: T) => boolean;
 }
 
 /** True while the pointer is over, or keyboard focus is inside, `node`. */
@@ -80,6 +82,24 @@ function useInteractionHold(node: HTMLElement | null): boolean {
 		};
 	}, [node]);
 	return pointerOver || focusInside;
+}
+
+/** Marks the active table rows that are in view, so that only those move; cards use `content-visibility` instead. */
+function useRowsInView(node: HTMLElement | null, activeKeys: string): void {
+	useEffect(() => {
+		if (!node || !activeKeys || typeof IntersectionObserver === "undefined") {
+			return;
+		}
+		const observer = new IntersectionObserver((entries) => {
+			for (const entry of entries) {
+				entry.target.toggleAttribute("data-onscreen", entry.isIntersecting);
+			}
+		});
+		for (const row of node.querySelectorAll("tr[data-active]")) {
+			observer.observe(row);
+		}
+		return () => observer.disconnect();
+	}, [node, activeKeys]);
 }
 
 function readDensity(): TableDensity {
@@ -118,6 +138,7 @@ export function DataTable<T>({
 	onClearFilters,
 	empty,
 	viewKey,
+	isActive,
 }: DataTableProps<T>) {
 	const cards = useMediaQuery(CARD_QUERY);
 	const [density, setDensity] = useState<TableDensity>(readDensity);
@@ -133,6 +154,9 @@ export function DataTable<T>({
 	}
 	const visible = shown.rows;
 	const updates = holding && shown.rows !== incoming ? countUpdates(shown.rows, incoming, rowKey) : 0;
+	const activeKeys = new Set(isActive ? visible.filter(isActive).map(rowKey) : []);
+	// The layout is part of the key: switching between cards and table mounts new rows
+	useRowsInView(body, cards || loading ? "" : [...activeKeys].join(" "));
 
 	function chooseDensity(next: TableDensity) {
 		setDensity(next);
@@ -173,6 +197,8 @@ export function DataTable<T>({
 	}
 
 	const primary = columns.find((column) => column.primary) ?? columns[0];
+	const content = (column: DataColumn<T>, row: T): ReactNode =>
+		column === primary ? <span className={activeKeys.has(rowKey(row)) ? "rainbow-text" : undefined}>{column.cell(row)}</span> : column.cell(row);
 
 	return (
 		<div className={cx(classes.root, cards ? undefined : classes.framed)} data-density={density} aria-busy={loading || fetching}>
@@ -225,18 +251,25 @@ export function DataTable<T>({
 										</li>
 									))
 								: visible.map((row) => (
-										<li key={rowKey(row)} className={classes.card}>
-											<div className={classes.cardTitle}>{primary?.cell(row)}</div>
-											<dl className={classes.cardFields}>
-												{columns
-													.filter((column) => column !== primary)
-													.map((column) => (
-														<div key={column.id} className={classes.cardField}>
-															<dt>{column.header}</dt>
-															<dd>{column.cell(row)}</dd>
-														</div>
-													))}
-											</dl>
+										<li
+											key={rowKey(row)}
+											className={activeKeys.has(rowKey(row)) ? "border-rainbow-glow" : undefined}
+											data-running={activeKeys.has(rowKey(row)) || undefined}
+										>
+											{/* The ring lies behind this box, so the item around it has no background of its own */}
+											<div className={classes.card}>
+												<div className={classes.cardTitle}>{primary ? content(primary, row) : null}</div>
+												<dl className={classes.cardFields}>
+													{columns
+														.filter((column) => column !== primary)
+														.map((column) => (
+															<div key={column.id} className={classes.cardField}>
+																<dt>{column.header}</dt>
+																<dd>{column.cell(row)}</dd>
+															</div>
+														))}
+												</dl>
+											</div>
 										</li>
 									))}
 						</ul>
@@ -279,10 +312,10 @@ export function DataTable<T>({
 												</tr>
 											))
 										: visible.map((row) => (
-												<tr key={rowKey(row)}>
+												<tr key={rowKey(row)} data-active={activeKeys.has(rowKey(row)) || undefined}>
 													{columns.map((column) => (
 														<td key={column.id} className={cx(column.align === "end" && classes.end)}>
-															{column.cell(row)}
+															{content(column, row)}
 														</td>
 													))}
 												</tr>

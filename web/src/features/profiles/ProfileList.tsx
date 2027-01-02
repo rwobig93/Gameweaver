@@ -17,12 +17,17 @@ import { ImportExportDialog } from "./ImportExportDialog";
 export const profilesSearchSchema = listSearchSchema({
 	sorts: ["name", "created_at", "updated_at", "kind"],
 	defaultSort: "name",
-	filters: { kind: z.enum(["default", "shared"]), game_id: z.string().max(64) },
+	filters: { kind: z.enum(["default", "shared"]), game_id: z.string().max(64), in_use: z.enum(["true", "false"]) },
 });
 
 const KIND_FILTERS = [
 	{ value: "default", label: "Default" },
 	{ value: "shared", label: "Shared" },
+];
+
+const USE_FILTERS = [
+	{ value: "true", label: "In use" },
+	{ value: "false", label: "Not in use" },
 ];
 
 function CreateProfileDialog({ onCreated }: { onCreated: (id: string) => void }) {
@@ -143,10 +148,14 @@ export function ProfileList() {
 				</Stack>
 			),
 		},
+		{ id: "servers", header: "Servers", cell: (row) => row.server_count },
 		{ id: "updated", header: "Updated", sortField: "updated_at", cell: (row) => formatDateTime(row.updated_at) },
 	];
 
-	const filters: FilterGroup[] = [{ key: "kind", label: "Kind", value: typeof search.kind === "string" ? search.kind : undefined, options: KIND_FILTERS }];
+	const filters: FilterGroup[] = [
+		{ key: "kind", label: "Kind", value: typeof search.kind === "string" ? search.kind : undefined, options: KIND_FILTERS },
+		{ key: "in_use", label: "Use", value: typeof search.in_use === "string" ? search.in_use : undefined, options: USE_FILTERS },
+	];
 	const error = query.isError ? describeError(query.error) : null;
 
 	return (
@@ -187,6 +196,7 @@ export function ProfileList() {
 				onClearFilters={controls.clearFilters}
 				empty={<EmptyState title="No profiles" description="Create a shared profile or import one to get started." />}
 				viewKey={JSON.stringify(search)}
+				isActive={(row) => row.server_count > 0}
 			/>
 			<Pagination page={search.page} perPage={search.per_page} total={query.data?.total ?? 0} onPageChange={controls.setPage} />
 		</PageLayout>

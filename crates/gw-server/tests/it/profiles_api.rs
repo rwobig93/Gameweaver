@@ -12,6 +12,7 @@ use auth_support::Call;
 use authz::{Case, Ctx, Relation, Who, World, authz_cases, case, insert_grant};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use gw_db::Db;
+use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SqlGameServerRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::grants::GrantPrincipal;
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
@@ -19,6 +20,7 @@ use gw_server::catalog::profiles::{ProfileCleanup, ProfileUsage, ProfileUsages, 
 use gw_server::jobs::clock::SystemClock;
 use gw_server::jobs::{Job, JobContext, JobDeps};
 use gw_server::rbac::catalog::Level;
+use gw_server::servers::service::ServerSources;
 use gw_server::settings::Settings;
 use harness::with_each_backend;
 use serde_json::{Value, json};
@@ -146,6 +148,57 @@ async fn seed(world: &World) -> String {
         insert_profile(&db, profile_row(id, "shared", name, &shared_overlay())).await;
     }
     default_id
+}
+
+/// A server of the game that runs with the shared profile `shared`.
+async fn insert_server(db: &Db, id: &str, host: &str, owner: &str, shared: &str) {
+    let row = GameServerRow {
+        id: id.to_owned(),
+        name: format!("server {}", &id[..8]),
+        owner_id: Some(owner.to_owned()),
+        host_id: host.to_owned(),
+        game_id: GAME.to_owned(),
+        override_profile_id: gw_db::new_id(),
+        shared_profile_id: Some(shared.to_owned()),
+        desired_state: "stopped".into(),
+        actual_state: "stopped".into(),
+        state_reason: None,
+        state_changed_at: None,
+        build_version: String::new(),
+        config_hash: String::new(),
+        config_revision: 0,
+        game_port: None,
+        peer_port: None,
+        query_port: None,
+        rcon_port: None,
+        password_secret_id: None,
+        admin_password_secret_id: None,
+        rcon_password_secret_id: None,
+        game_token_secret_id: None,
+        is_private: false,
+        eula_accepted_by: None,
+        eula_accepted_at: None,
+        max_players: None,
+        memory_min_mb: None,
+        memory_max_mb: None,
+        delete_requested_at: None,
+        delete_backups: false,
+        delete_command_id: None,
+        version: 1,
+        created_at: OLD.into(),
+        updated_at: OLD.into(),
+    };
+    let own = profile_row(
+        &row.override_profile_id,
+        "server",
+        "Override",
+        &server_overlay(),
+    );
+    insert_profile(db, own).await;
+    let servers = SqlGameServerRepo::new(db.clone());
+    db.tx(move |tx| Box::pin(async move { servers.create_in(tx, &row).await }))
+        .await
+        .unwrap();
 }
 
 async fn send_with(
@@ -711,6 +764,7 @@ async fn the_cleanup_job_removes_only_unused_old_opted_in_shared_profiles() {
         let ctx = JobContext {
             run_id: "test".into(),
             cancel: CancellationToken::new(),
+            progress: gw_server::jobs::Progress::detached(),
             clock: Arc::new(SystemClock),
         };
         let report = job.run(&ctx).await.unwrap();
@@ -728,6 +782,107 @@ async fn the_cleanup_job_removes_only_unused_old_opted_in_shared_profiles() {
         insert_profile(&db, again.clone()).await;
         job.run(&ctx).await.unwrap();
         assert!(repo.get(&again.id).await.is_ok());
+    })
+    .await;
+}
+
+/// Number of servers per profile name, as the list answers it.
+async fn server_counts(world: &World, who: Who, query: &str) -> BTreeMap<String, i64> {
+    let (status, list) = send(world, who, Method::GET, &format!("{PROFILES}{query}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["kind"] != "server")
+        .map(|p| {
+            (
+                p["name"].as_str().unwrap().to_owned(),
+                p["server_count"].as_i64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_counts_the_servers_of_each_profile() {
+    with_each_backend(|db, _| async move {
+        let (mut world, _) = rig(db.clone()).await;
+        let default_id = seed(&world).await;
+        let (used, unused) = (
+            world.entities.profile_own.clone(),
+            world.entities.profile_other.clone(),
+        );
+        ProfileUsages::register(Arc::new(ServerSources::new(db.clone())));
+        let named = |pairs: &[(&str, i64)]| -> BTreeMap<String, i64> {
+            pairs.iter().map(|(n, c)| ((*n).to_owned(), *c)).collect()
+        };
+        assert_eq!(
+            server_counts(&world, Who::Admin, "").await,
+            named(&[("Default", 0), ("Own", 0), ("Other", 0)])
+        );
+
+        for (id, host, owner) in [
+            (
+                &world.entities.server_own,
+                &world.entities.host_own,
+                &world.owner.0.id,
+            ),
+            (
+                &world.entities.server_other,
+                &world.entities.host_other,
+                &world.other_owner.0.id,
+            ),
+        ] {
+            insert_server(&db, id, host, owner, &used).await;
+        }
+        assert_eq!(
+            server_counts(&world, Who::Admin, "").await,
+            named(&[("Default", 2), ("Own", 2), ("Other", 0)])
+        );
+        assert_eq!(
+            server_counts(&world, Who::Admin, "?filter%5Bin_use%5D=true").await,
+            named(&[("Default", 2), ("Own", 2)])
+        );
+        assert_eq!(
+            server_counts(&world, Who::Admin, "?filter%5Bin_use%5D=false").await,
+            named(&[("Other", 0)])
+        );
+        let (status, _) = send(
+            &world,
+            Who::Admin,
+            Method::GET,
+            &format!("{PROFILES}?filter%5Bin_use%5D=yes"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        // A view grant on one profile shows its number, and nothing about the other profiles.
+        let (member, _) = world.add_user("profile-reader", &[], &[]).await;
+        insert_grant(
+            world.db(),
+            GrantPrincipal::User(member.id.clone()),
+            &Level::View.stored(),
+            "profile",
+            &used,
+        )
+        .await;
+        assert_eq!(
+            server_counts(&world, Who::Named("profile-reader"), "").await,
+            named(&[("Own", 2)])
+        );
+
+        // The delete check follows the rule the list counts by.
+        for (id, expected) in [
+            (&default_id, StatusCode::CONFLICT),
+            (&used, StatusCode::CONFLICT),
+            (&unused, StatusCode::NO_CONTENT),
+        ] {
+            let path = format!("{PROFILES}/{id}");
+            let (status, body) = send(&world, Who::Admin, Method::DELETE, &path, None).await;
+            assert_eq!(status, expected, "{body}");
+        }
     })
     .await;
 }
@@ -764,7 +919,6 @@ async fn profile_routes_allow_deny_and_hide() {
             StatusCode::FORBIDDEN,
             StatusCode::NOT_FOUND,
             StatusCode::PRECONDITION_FAILED,
-            progress: gw_server::jobs::Progress::detached(),
         );
         let own = "/api/v1/profiles/{profile}";
         let clone_path = "/api/v1/profiles/{profile}/clone";

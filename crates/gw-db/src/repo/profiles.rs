@@ -79,6 +79,8 @@ pub struct ProfileSummaryRow {
     pub version: i64,
     /// Size of the stored document in bytes.
     pub size_bytes: i64,
+    /// Servers that use the profile; see [`ProfileRepo::ids_in_use`].
+    pub server_count: i64,
     /// Creation time.
     pub created_at: String,
     /// Last change.
@@ -184,6 +186,9 @@ pub trait ProfileRepo: Send + Sync {
         &self,
         query: &ProfileQuery,
     ) -> impl Future<Output = Result<Vec<ProfileSummaryRow>, DbError>> + Send;
+    /// Ids of the profiles at least one server uses: as its own or shared profile, or as the
+    /// default profile of its game.
+    fn ids_in_use(&self) -> impl Future<Output = Result<Vec<String>, DbError>> + Send;
     /// Delete a profile; the game's `default_profile_id` is cleared when it pointed here.
     /// [`DbError::NotFound`] when unknown, [`DbError::GameLinked`] for the default of a linked
     /// game.
@@ -210,7 +215,23 @@ impl SqlProfileRepo {
     }
 }
 
+/// One row per server and profile it uses. The list counts these rows and the delete check
+/// reads them, so both follow one rule.
+macro_rules! profile_uses {
+    () => {
+        "SELECT override_profile_id AS profile_id FROM game_servers \
+         UNION ALL SELECT shared_profile_id FROM game_servers WHERE shared_profile_id IS NOT NULL \
+         UNION ALL SELECT d.id FROM profiles d JOIN game_servers s ON s.game_id = d.game_id \
+         WHERE d.kind = 'default'"
+    };
+}
+
 mod sql {
+    pub const IDS_IN_USE: &str = concat!(
+        "SELECT DISTINCT profile_id FROM (",
+        profile_uses!(),
+        ") AS uses ORDER BY profile_id"
+    );
     pub const INSERT: &str = "INSERT INTO profiles (id, game_id, kind, name, owner_id, \
         allow_auto_delete, origin, review_required, definition_json, schema_version, version, \
         created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)";
@@ -501,8 +522,12 @@ impl ProfileRepo for SqlProfileRepo {
         let (clause, binds) = filter(query);
         let list_sql = format!(
             "SELECT id, game_id, kind, name, owner_id, allow_auto_delete, origin, \
-             review_required, schema_version, version, CAST(length(definition_json) AS BIGINT) AS size_bytes, created_at, updated_at \
-             FROM profiles{clause} ORDER BY {} {}, id",
+             review_required, schema_version, version, CAST(length(definition_json) AS BIGINT) AS size_bytes, created_at, updated_at, \
+             COALESCE(counted.servers, 0) AS server_count \
+             FROM profiles LEFT JOIN (SELECT profile_id, COUNT(*) AS servers FROM ({}) AS uses \
+             GROUP BY profile_id) AS counted ON counted.profile_id = profiles.id{clause} \
+             ORDER BY {} {}, id",
+            profile_uses!(),
             query.sort.column(),
             if query.descending { "DESC" } else { "ASC" },
         );
@@ -519,6 +544,21 @@ impl ProfileRepo for SqlProfileRepo {
         Ok(match &self.db {
             Db::Sqlite(p) => run!(&p.reader),
             Db::Postgres(p) => run!(&p.pool),
+        })
+    }
+
+    async fn ids_in_use(&self) -> Result<Vec<String>, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_scalar(sql::IDS_IN_USE)
+                    .fetch_all(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => {
+                sqlx::query_scalar(sql::IDS_IN_USE)
+                    .fetch_all(&p.pool)
+                    .await?
+            }
         })
     }
 

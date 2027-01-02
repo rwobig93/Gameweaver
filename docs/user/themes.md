@@ -59,6 +59,7 @@ Turn on **Gamer Mode** in the panel behind your avatar, or under **Account > Pre
 | Where | Effect |
 | --- | --- |
 | Running servers and online hosts shown as cards | Moving rainbow ring with a glow, and a rainbow name |
+| Running servers and profiles in use in their lists | The same on the row, or on the card on a narrow screen |
 | Number tiles, game cards and section headings | Rainbow ring that moves while you point at it or focus it |
 | Section headings, the app name and the switch itself | Rainbow text |
 

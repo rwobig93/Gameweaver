@@ -166,6 +166,11 @@
 			--rainbow-angle: 360deg;
 		}
 	}
+	@keyframes rainbow-slide {
+		to {
+			background-position: 100vw 0;
+		}
+	}
 	@keyframes rainbow-text {
 		0%,
 		100% {
@@ -226,7 +231,14 @@
 			--rainbow-share: 40%;
 		}
 
-		:root[data-gamer] :is(.rainbow-live, .rainbow-label label, [data-running] .rainbow-text, .border-rainbow:is(:hover, :focus-within) .rainbow-text) {
+		:root[data-gamer]
+			:is(
+				.rainbow-live,
+				.rainbow-label label,
+				[data-running] .rainbow-text,
+				tr[data-onscreen] .rainbow-text,
+				.border-rainbow:is(:hover, :focus-within) .rainbow-text
+			) {
 			animation: rainbow-text 5s ease-in-out infinite;
 		}
 
@@ -271,6 +283,52 @@
 			inset: 0;
 			filter: blur(6px);
 			transform: translate3d(0, 0, 0);
+		}
+
+		/* A table row cannot carry a ring itself: browsers differ on positioned rows. Each cell draws its part of one, and
+		   the gradient is fixed to the window, so the parts join. `::before` is the ring, `::after` the glow. */
+		:root[data-gamer] tr[data-active] > td {
+			position: relative;
+			isolation: isolate;
+		}
+
+		:root[data-gamer] tr[data-active] > td::before,
+		:root[data-gamer] tr[data-active] > td::after {
+			content: "";
+			position: absolute;
+			inset: 0;
+			pointer-events: none;
+			background: linear-gradient(90deg, red, yellow, lime, aqua, blue, magenta, red) fixed 0 0 / 100vw 100%;
+		}
+
+		:root[data-gamer] tr[data-active] > td::before {
+			padding: 2px 0;
+			mask:
+				linear-gradient(#000 0 0) content-box,
+				linear-gradient(#000 0 0);
+			mask-composite: exclude;
+		}
+
+		:root[data-gamer] tr[data-active] > td:first-child::before {
+			padding-left: 2px;
+			border-radius: var(--gw-radius) 0 0 var(--gw-radius);
+		}
+
+		:root[data-gamer] tr[data-active] > td:last-child::before {
+			padding-right: 2px;
+			border-radius: 0 var(--gw-radius) var(--gw-radius) 0;
+		}
+
+		/* Behind the text, and fading out before the middle of the row */
+		:root[data-gamer] tr[data-active] > td::after {
+			z-index: -1;
+			opacity: 0.3;
+			mask: linear-gradient(#000, transparent 9px, transparent calc(100% - 9px), #000);
+		}
+
+		:root[data-gamer] tr[data-active][data-onscreen] > td::before,
+		:root[data-gamer] tr[data-active][data-onscreen] > td::after {
+			animation: rainbow-slide 4s linear infinite;
 		}
 
 		/* Cards outside the window are not rendered, so they cost nothing; the margin keeps the halo from being clipped */

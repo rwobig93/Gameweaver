@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { applyTheme, type ThemeChoice } from "./fixtures/appearance";
-import { World } from "./fixtures/world";
+import { IDS, World } from "./fixtures/world";
 
 // Headless Chromium hides scrollbars unless told otherwise, and the shifts under test only happen beside a real one
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
@@ -153,6 +153,85 @@ test.describe("Gamer Mode", () => {
 		expect(await ring()).toBe("none");
 		expect((await look(card(page, "Survival"))).before).toContain("conic-gradient");
 		expect(await page.evaluate(INFINITE)).toBe(0);
+	});
+
+	for (const [screen, viewport, item, gradient] of [
+		["wide", { width: 1280, height: 800 }, "tbody tr", "linear-gradient(90deg, rgb(255, 0, 0)"],
+		["narrow", { width: 375, height: 800 }, "main li", "conic-gradient(from Xdeg, rgb(255, 0, 0)"],
+	] as const) {
+		test(`a used profile and a running server stand out in their lists on a ${screen} screen`, async ({ page }) => {
+			await page.setViewportSize(viewport);
+			const world = new World(page);
+			world.servers.push(world.makeServer("Broken", "crashed", CRASHED));
+			const profile = (id: string, name: string, serverCount: number) => ({
+				id,
+				name,
+				server_count: serverCount,
+				game_id: IDS.game,
+				kind: "shared",
+				review_required: false,
+				updated_at: "2026-01-01T00:00:00.000Z",
+			});
+			const items = [profile("p1", "Busy", 2), profile("p2", "Idle", 0)];
+			world.route("GET", /^\/profiles$/, () => ({ json: { items, page: 1, per_page: 50, total: 2, next_cursor: null } }));
+			await applyTheme(page, world, "dark");
+			await world.install();
+
+			for (const [path, used, unused] of [
+				["/profiles", "Busy", "Idle"],
+				["/servers", "Survival", "Broken"],
+			] as const) {
+				await page.goto(path);
+				const entry = (name: string) => page.locator(item).filter({ has: page.getByRole("link", { name, exact: true }) });
+				const ring = (name: string) =>
+					entry(name).evaluate((element) => {
+						const target = element.matches("tr") ? (element.querySelector("td") as Element) : element;
+						const style = getComputedStyle(target, "::before");
+						const title = element.querySelector("a")?.closest("span");
+						return {
+							ring: style.content === "none" ? "none" : style.backgroundImage.replace(/from [\d.]+deg/, "from Xdeg"),
+							text: title ? getComputedStyle(title).webkitTextFillColor : "",
+						};
+					});
+				await expect(entry(used)).toBeVisible();
+				const off = { used: await ring(used), unused: await ring(unused) };
+				expect(off.used.ring).toBe("none");
+
+				await flip(page);
+				const on = await ring(used);
+				expect(on.ring).toContain(gradient);
+				expect(on.text).toBe("rgba(0, 0, 0, 0)");
+				expect(await ring(unused)).toEqual(off.unused);
+
+				await flip(page);
+				expect({ used: await ring(used), unused: await ring(unused) }).toEqual(off);
+			}
+		});
+	}
+
+	test("rows of running servers move only while in view, and not with reduced motion or forced colors", async ({ page }) => {
+		await page.emulateMedia({ reducedMotion: "no-preference" });
+		const world = new World(page);
+		world.servers = Array.from({ length: 60 }, (_, index) => world.makeServer(`Server ${index}`, "running", `s${index}`));
+		await applyTheme(page, world, "dark", { gamer: true });
+		await world.install();
+		await page.goto("/servers");
+		const row = (name: string) => page.getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
+		const motion = (name: string) =>
+			row(name)
+				.getByRole("cell")
+				.first()
+				.evaluate((cell) => getComputedStyle(cell, "::before").animationName);
+		await expect.poll(() => motion("Server 0")).toBe("rainbow-slide");
+		expect(await motion("Server 59")).toBe("none");
+		await row("Server 59").scrollIntoViewIfNeeded();
+		await expect.poll(() => motion("Server 59")).toBe("rainbow-slide");
+
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		expect(await motion("Server 59")).toBe("none");
+		await page.emulateMedia({ reducedMotion: "no-preference", forcedColors: "active" });
+		await expect(row("Server 59").getByRole("cell").first()).toHaveCSS("position", "static");
+		await expect(row("Server 59").locator("span.rainbow-text")).toHaveCSS("background-image", "none");
 	});
 
 	test("forced colors leave no transparent text", async ({ page }) => {

@@ -458,8 +458,6 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
         repo.game_ids_in_use().await.expect("games"),
         std::slice::from_ref(&f.game)
     );
-    let profiles = repo.profile_ids_in_use().await.expect("profiles");
-    assert!(profiles.contains(&own) && profiles.contains(&shared));
     assert_eq!(
         repo.owners_of_game(&f.game).await.expect("owners"),
         std::slice::from_ref(&f.other)

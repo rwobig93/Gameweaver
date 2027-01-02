@@ -19,6 +19,12 @@ For example, the game default sets `Motd = Welcome`, a shared profile changes it
 
 You own the new profile. Servers use it when you pick it in the [create wizard](first-game-server.md)
 
+## See which profiles are in use
+
+The **Servers** column on **Profiles** shows how many servers use each profile, including servers you cannot see. A default profile counts every server of its game. Filter the list with **In use** or **Not in use**
+
+With [Gamer Mode](themes.md#gamer-mode) on, profiles in use stand out in the list
+
 ## Change settings
 
 1. Open the profile
@@ -118,7 +124,7 @@ On the **Import and export** tab:
 - **Export profile** downloads it
 - **Import a profile** reads a file. Nothing is written until you choose **Apply import**
 - **Clone profile** makes a copy that you own
-- **Delete profile** (under **Danger zone**) removes it. Move servers that use it first
+- **Delete profile** (under **Danger zone**) removes it. Move servers that use it first. A default profile can be deleted only when its game has no servers
 
 Exports hold placeholders such as `{{gw.password}}`, never passwords. Check values you typed yourself: they are exported as written
 
@@ -172,7 +178,7 @@ The conversion is a best effort. The report lists what was dropped or changed
 
 | Call | Purpose |
 | --- | --- |
-| `GET`, `POST /api/v1/profiles` | List (`filter[game_id]`, `filter[kind]`, `q`) and create |
+| `GET`, `POST /api/v1/profiles` | List (`filter[game_id]`, `filter[kind]`, `filter[in_use]`, `q`; each entry has `server_count`) and create |
 | `GET`, `PATCH`, `DELETE /api/v1/profiles/<id>` | Read, change (send the version as `If-Match` or `expected_version`) and delete |
 | `POST /api/v1/profiles/<id>/clone` | Copy a shared profile |
 | `POST /api/v1/profiles/preview` | Resolve layers without saving: `game_id`, optional `shared_profile_id` and `override` |
