@@ -18,7 +18,7 @@ use auth_support::{Call, TestApp};
 use authz::{Who, World};
 use axum::http::{Method, StatusCode};
 use gw_db::repo::commands::{self as states, CommandRepo};
-use gw_db::repo::hosts::{HostInventory, HostTelemetryRepo, SqlHostRepo};
+use gw_db::repo::hosts::{HostInventory, HostRepo, HostTelemetryRepo, SqlHostRepo};
 use gw_db::repo::notifications::{NotificationRepo, SqlNotificationRepo};
 use gw_db::repo::woven_auto_rollouts::{SqlWovenAutoRolloutRepo, WovenAutoRolloutRepo};
 use gw_protocol::event::Outcome;
@@ -207,7 +207,25 @@ impl Rig {
         let mut report = hello(version);
         report.failed_versions = failed.iter().map(|v| (*v).to_owned()).collect();
         let woven = FakeWoven::connect(self.port, identity, report).await;
-        SqlHostRepo::new(self.world.db().clone())
+        let hosts = SqlHostRepo::new(self.world.db().clone());
+        // The host is online before its hello is stored; a rollout would skip it until then.
+        let failed = serde_json::to_string(failed).unwrap();
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while hosts.get(&identity.host_id).await.unwrap().woven_version != version
+            || hosts
+                .telemetry(&identity.host_id)
+                .await
+                .unwrap()
+                .failed_versions
+                != failed
+        {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the hello was not stored"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        hosts
             .set_inventory(
                 &identity.host_id,
                 &HostInventory {
