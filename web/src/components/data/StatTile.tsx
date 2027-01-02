@@ -1,4 +1,4 @@
-import { cloneElement, type HTMLAttributes, type ReactElement, type ReactNode, useId } from "react";
+import { cloneElement, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { cx } from "@/components/ui/cx";
 import classes from "./StatTile.module.css";
 
@@ -21,26 +21,18 @@ export interface StatTileProps {
 
 /** One headline figure, optionally a link to what it counts. */
 export function StatTile({ label, value, detail, tone = "neutral", link }: StatTileProps) {
-	const detailId = useId();
 	const className = cx(classes.tile, classes[tone], "border-rainbow", link ? classes.link : undefined);
 	const content = (
 		<>
 			<span className={classes.value}>{value}</span>
 			<span className={classes.label}>{label}</span>
-			{detail ? (
-				<span id={detailId} className={classes.detail}>
-					{detail}
-				</span>
-			) : null}
+			{detail ? <span className={classes.detail}>{detail}</span> : null}
 		</>
 	);
 	if (!link) {
 		return <div className={className}>{content}</div>;
 	}
-	const name = [value, label].filter((part) => typeof part === "string" || typeof part === "number").join(" ");
-	return cloneElement(
-		link.element,
-		{ className, "aria-label": `${name}, ${link.destination}`, ...(detail ? { "aria-describedby": detailId } : {}) },
-		content,
-	);
+	// Voice control finds a link by the text people see, so the name holds all of it in that order
+	const name = [value, label, detail].filter((part) => typeof part === "string" || typeof part === "number").join(" ");
+	return cloneElement(link.element, { className, "aria-label": `${name}, ${link.destination}` }, content);
 }

@@ -108,10 +108,9 @@ describe("StatTile as a link", () => {
 				link={{ element: createElement("a", { href: "/hosts" } as AnchorHTMLAttributes<HTMLAnchorElement>), destination: "show these hosts" }}
 			/>,
 		);
-		const link = screen.getByRole("link", { name: "0 Hosts offline, show these hosts" });
+		const link = screen.getByRole("link", { name: "0 Hosts offline none, show these hosts" });
 		expect(link).toHaveAttribute("href", "/hosts");
 		expect(link).toHaveTextContent("0Hosts offlinenone");
-		expect(link).toHaveAccessibleDescription("none");
 		expect(link).toHaveClass("border-rainbow");
 		expect(await axeViolations()).toEqual([]);
 	});

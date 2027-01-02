@@ -40,7 +40,7 @@ test.describe("dashboard", () => {
 		];
 		for (const tile of tiles) {
 			await page.goto("/");
-			await page.getByRole("link", { name: `${tile.count} ${tile.label},` }).click();
+			await page.getByRole("link", { name: `${tile.count} ${tile.label}` }).click();
 			await expect(tile.entries).toHaveCount(tile.count);
 		}
 		expect(world.unhandled).toEqual([]);

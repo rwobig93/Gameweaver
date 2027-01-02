@@ -144,8 +144,7 @@ describe("DashboardPage", () => {
 			"/activity?state=open",
 			"/activity?state=failed&since=24h",
 		]);
-		expect(tiles[3]).toHaveAccessibleName("0 Updating servers, show these servers");
-		expect(tiles[3]).toHaveAccessibleDescription("installing or updating");
+		expect(tiles[3]).toHaveAccessibleName("0 Updating servers installing or updating, show these servers");
 		const issues = screen.getByRole("list", { name: "Needs attention" });
 		expect(within(issues).getByRole("link", { name: "Gamma" })).toHaveAttribute("href", "/servers/s9?tab=activity");
 		expect(within(issues).getByRole("link", { name: /^View ?Gamma$/ })).toHaveAttribute("href", "/servers/s9?tab=activity");
