@@ -171,10 +171,15 @@ function inkMix(base: string, ink: string, share: number, backgrounds: readonly 
 	return ink;
 }
 
+/** The scheme of custom colors follows the surface, whatever the catalog says about the theme. */
+function schemeOfSurface(surface: string): ColorScheme {
+	return inkFor(surface) === BLACK ? "light" : "dark";
+}
+
 /** Surface, text, border and state values that keep a custom theme readable, whatever colors it holds. */
 function derivedProperties(colors: CustomThemeColors): Record<string, string> {
 	const ink = inkFor(colors.surface);
-	const scheme: ColorScheme = ink === BLACK ? "light" : "dark";
+	const scheme = schemeOfSurface(colors.surface);
 	const away = ink === BLACK ? WHITE : BLACK;
 	// A surface tinted toward the ink, or away from it when the tint would cost the text its contrast
 	const raise = (share: number): string => {
@@ -246,6 +251,14 @@ export class CustomThemeStyle {
 			parsed[key] = value.toLowerCase();
 		}
 		return parsed as CustomThemeColors;
+	}
+
+	/** The scheme a theme is shown in: from its custom colors when it has them, otherwise from the catalog. */
+	public static schemeOf(id: ThemeId, colors?: CustomThemeColors): ColorScheme {
+		if (colors) {
+			return schemeOfSurface(colors.surface);
+		}
+		return THEMES.find((theme) => theme.id === id)?.scheme ?? "dark";
 	}
 
 	public static toRgbTriplet(hex: string): string {

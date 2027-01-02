@@ -5,9 +5,20 @@
 		padding: 0;
 	}
 
+	/* Keeps the room of the scrollbar, so the centered column stays put when one appears or goes */
+	html {
+		scrollbar-gutter: stable;
+	}
+
+	/* The dialog scroll lock adds the scrollbar width as a margin; the gutter above already holds it */
+	body[data-scroll-locked] {
+		/* biome-ignore lint/complexity/noImportantStyles: the lock sets its margin with !important */
+		margin-right: 0 !important;
+	}
+
 	body {
 		position: relative;
-		min-height: 100vh;
+		min-height: 100dvh;
 		font-family: var(--gw-font-sans);
 		font-size: 1rem;
 		line-height: 1.5;

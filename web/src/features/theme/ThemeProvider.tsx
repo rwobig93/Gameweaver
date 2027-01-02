@@ -57,7 +57,7 @@ export interface ThemeProviderProps {
 	onPersist?: (patch: ThemePersistPatch) => void;
 }
 
-/** Writes `data-theme`, `data-gamer`, `data-motion` and `data-hidden` on `<html>` and exposes the controls. */
+/** Writes `data-theme`, `data-scheme`, `data-gamer`, `data-motion` and `data-hidden` on `<html>` and exposes the controls. */
 export function ThemeProvider({ children, customColors: initialColors, onPersist }: ThemeProviderProps) {
 	const [chosen, setChosen] = useState<ThemeId | null>(() => THEME_STORE.read());
 	const [gamerMode, setGamerModeState] = useState<boolean>(() => GAMER_STORE.read() === "on");
@@ -69,13 +69,16 @@ export function ThemeProvider({ children, customColors: initialColors, onPersist
 	const themeId: ThemeId = chosen ?? (prefersLight ? DEFAULT_LIGHT_THEME : DEFAULT_DARK_THEME);
 	const customForTheme = isCustomThemeId(themeId) ? customColors[themeId] : undefined;
 
+	const scheme = CustomThemeStyle.schemeOf(themeId, customForTheme);
+
 	useEffect(() => {
 		const root = document.documentElement;
 		root.dataset.theme = themeId;
+		root.dataset.scheme = scheme;
 		root.dataset.motion = motion.preference;
 		root.toggleAttribute("data-gamer", gamerMode);
 		root.toggleAttribute("data-hidden", motion.paused);
-	}, [themeId, gamerMode, motion.preference, motion.paused]);
+	}, [themeId, scheme, gamerMode, motion.preference, motion.paused]);
 
 	useEffect(() => {
 		const style = new CustomThemeStyle(document.documentElement);
