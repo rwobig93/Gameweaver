@@ -8,7 +8,7 @@ import type { FilterText } from "./matchesFilter";
 export interface CollapsibleSectionProps extends Omit<SectionProps, "collapse" | "id"> {
 	/** Unique on the page; a link to `#<id>` opens the section. */
 	id: string;
-	/** Always open and shown, for what must not be missed; afterwards it stays open until it is closed. */
+	/** Always open and shown, for what must not be missed; afterward it stays open until it is closed. */
 	pinned?: boolean;
 	/** Open and shown while a field inside is changed and not applied. */
 	pinWhileChanged?: boolean;
