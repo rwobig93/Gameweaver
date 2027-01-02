@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 const SESSION = {
 	banners: { top: null, bottom: null },
@@ -88,6 +88,132 @@ test.describe("app shell", () => {
 		await expect(drawer).toBeHidden();
 		await expect(opener).toBeFocused();
 		await expect(page.getByRole("navigation", { name: "Primary" })).toBeVisible();
+	});
+
+	test.describe("sliding panels", () => {
+		// Hidden elements count: the page stays hidden from assistive technology until a closing panel is gone
+		const avatar = (page: Page) => page.getByRole("button", { name: /Account and settings for/, includeHidden: true });
+		const settings = (page: Page) => page.getByRole("dialog", { name: "Settings" });
+
+		/** Holds every panel animation on its current frame until the returned function runs, so a closing panel can be inspected. */
+		async function holdAnimations(page: Page): Promise<() => Promise<void>> {
+			const style = await page.addStyleTag({ content: "[data-state] { animation-play-state: paused !important; }" });
+			return () => style.evaluate((element) => (element as Element).remove());
+		}
+
+		const animationOf = (panel: Locator) =>
+			panel.evaluate((element) => {
+				const style = getComputedStyle(element);
+				return { name: style.animationName, duration: style.animationDuration };
+			});
+
+		const settled = (panel: Locator) => panel.evaluate(async (element) => void (await Promise.all(element.getAnimations().map((a) => a.finished))));
+
+		const sidewaysOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		/** The right edge the panel is anchored to: that of the overlay behind it, which leaves out a reserved scrollbar gutter. */
+		const anchorEdge = (page: Page) =>
+			page.evaluate(() => document.querySelector("body > div[data-state]:not([role])")?.getBoundingClientRect().right ?? 0);
+
+		async function openSettings(page: Page): Promise<Locator> {
+			await signedIn(page);
+			await page.goto("/");
+			await avatar(page).click();
+			const panel = settings(page);
+			await settled(panel);
+			return panel;
+		}
+
+		test("the avatar slides the settings panel in from the right", async ({ page }) => {
+			await signedIn(page);
+			await page.goto("/");
+			await expect(avatar(page)).toBeVisible();
+			const release = await holdAnimations(page);
+			await avatar(page).click();
+			const panel = settings(page);
+			expect(await animationOf(panel)).toEqual({ name: expect.stringContaining("slide-in"), duration: "0.225s" });
+			expect((await panel.boundingBox())?.x).toBeGreaterThanOrEqual(await anchorEdge(page));
+			expect(await sidewaysOverflow(page)).toBeLessThanOrEqual(0);
+			await release();
+			await settled(panel);
+			const box = await panel.boundingBox();
+			expect((box?.x ?? 0) + (box?.width ?? 0)).toBe(await anchorEdge(page));
+		});
+
+		const closers: [string, (page: Page) => Promise<void>][] = [
+			["the close button", (page) => page.getByRole("button", { name: "Close settings" }).click()],
+			["Escape", (page) => page.keyboard.press("Escape")],
+			["a click outside", (page) => page.mouse.click(20, 300)],
+		];
+		for (const [how, close] of closers) {
+			test(`${how} slides the settings panel out, then removes it and returns focus`, async ({ page }) => {
+				const panel = await openSettings(page);
+				const release = await holdAnimations(page);
+				await close(page);
+				await expect(page.locator("[role=dialog]")).toHaveAttribute("data-state", "closed");
+				expect(await animationOf(page.locator("[role=dialog]"))).toEqual({ name: expect.stringContaining("slide-out"), duration: "0.225s" });
+				await expect(panel).toHaveCSS("pointer-events", "none");
+				await expect(page.locator("body")).not.toHaveCSS("pointer-events", "none");
+				expect(await sidewaysOverflow(page)).toBeLessThanOrEqual(0);
+				await release();
+				await expect(page.locator("[role=dialog]")).toHaveCount(0);
+				await expect(avatar(page)).toBeFocused();
+			});
+		}
+
+		test("the settings panel opens again while it is still closing", async ({ page }) => {
+			const panel = await openSettings(page);
+			const release = await holdAnimations(page);
+			await page.keyboard.press("Escape");
+			await expect(page.locator("[role=dialog]")).toHaveAttribute("data-state", "closed");
+			await avatar(page).click();
+			await release();
+			await expect(panel).toHaveAttribute("data-state", "open");
+			await settled(panel);
+			await expect(panel).toBeVisible();
+			expect(await panel.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+			await page.keyboard.press("Escape");
+			await expect(page.locator("[role=dialog]")).toHaveCount(0);
+			await expect(avatar(page)).toBeFocused();
+		});
+
+		for (const motion of ["the system setting", "the switch in the panel"]) {
+			test(`reduced motion from ${motion} opens and closes the panel at once`, async ({ page }) => {
+				if (motion === "the system setting") {
+					await page.emulateMedia({ reducedMotion: "reduce" });
+				}
+				const panel = await openSettings(page);
+				if (motion === "the switch in the panel") {
+					await panel.getByRole("combobox", { name: "Motion" }).click();
+					await page.getByRole("option", { name: "Reduced" }).click();
+				}
+				expect((await animationOf(panel)).name).toBe("none");
+				await holdAnimations(page);
+				await page.keyboard.press("Escape");
+				await expect(page.locator("[role=dialog]")).toHaveCount(0);
+				await expect(avatar(page)).toBeFocused();
+			});
+		}
+
+		test("the narrow screen navigation slides in from the left and leaves focus on the next page", async ({ page }) => {
+			await signedIn(page);
+			await page.setViewportSize({ width: 375, height: 700 });
+			await page.goto("/");
+			const opener = page.getByRole("button", { name: "Open navigation" });
+			await expect(opener).toBeVisible();
+			const release = await holdAnimations(page);
+			await opener.click();
+			const drawer = page.getByRole("dialog", { name: "Navigation" });
+			expect((await animationOf(drawer)).name).toContain("slide-in");
+			const start = await drawer.boundingBox();
+			expect((start?.x ?? 0) + (start?.width ?? 0)).toBeLessThanOrEqual(0);
+			expect(await sidewaysOverflow(page)).toBeLessThanOrEqual(0);
+			await release();
+			await settled(drawer);
+			expect((await drawer.boundingBox())?.x).toBe(0);
+			await drawer.getByRole("link", { name: "Servers" }).click();
+			await expect(page.locator("[role=dialog]")).toHaveCount(0);
+			await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+		});
 	});
 
 	test("has no horizontal scroll at 320px", async ({ page }) => {

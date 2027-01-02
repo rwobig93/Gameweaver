@@ -6,6 +6,35 @@
 		background: var(--gw-scrim);
 	}
 
+	.overlay,
+	.content {
+		--drawer-duration: 225ms;
+	}
+
+	.overlay[data-state="open"] {
+		animation: fade-in var(--drawer-duration) ease;
+	}
+
+	.overlay[data-state="closed"] {
+		animation: fade-out var(--drawer-duration) ease forwards;
+	}
+
+	.content[data-state="open"] {
+		animation: slide-in var(--drawer-duration) cubic-bezier(0, 0, 0.2, 1);
+	}
+
+	/* forwards: the panel would otherwise show in place again for a frame before it is removed */
+	.content[data-state="closed"] {
+		animation: slide-out var(--drawer-duration) cubic-bezier(0, 0, 0.2, 1) forwards;
+	}
+
+	/* The page is usable while the panel leaves. Radix sets pointer-events inline, hence !important */
+	.overlay[data-state="closed"],
+	.content[data-state="closed"] {
+		/* biome-ignore lint/complexity/noImportantStyles: only !important outranks an inline style */
+		pointer-events: none !important;
+	}
+
 	.content {
 		position: fixed;
 		top: 0;
@@ -22,11 +51,13 @@
 	}
 
 	.left {
+		--drawer-offscreen: -100%;
 		left: 0;
 	}
 
 	/* A panel of settings rather than navigation, so it takes the page's surface colors */
 	.right {
+		--drawer-offscreen: 100%;
 		right: 0;
 		color: var(--gw-text);
 		background: var(--gw-surface-canvas);
@@ -62,5 +93,29 @@
 		gap: var(--gw-space-4);
 		min-width: 0;
 		padding: var(--gw-space-4);
+	}
+
+	@keyframes slide-in {
+		from {
+			transform: translateX(var(--drawer-offscreen));
+		}
+	}
+
+	@keyframes slide-out {
+		to {
+			transform: translateX(var(--drawer-offscreen));
+		}
+	}
+
+	@keyframes fade-in {
+		from {
+			opacity: 0;
+		}
+	}
+
+	@keyframes fade-out {
+		to {
+			opacity: 0;
+		}
 	}
 }
