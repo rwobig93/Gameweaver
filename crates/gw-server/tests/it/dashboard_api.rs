@@ -5,15 +5,19 @@ use crate::{auth_support, authz, harness, woven_support};
 
 use auth_support::Call;
 use authz::Relation::Own;
-use authz::{Who, Who::*, World, authz_cases, case};
+use authz::{Who, Who::*, World, authz_cases, case, insert_grant};
 use axum::http::{Method, StatusCode};
 use gw_db::Db;
 use gw_db::repo::commands::{CommandRepo, CommandRow, SqlCommandRepo};
 use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SqlGameServerRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
+use gw_db::repo::grants::GrantPrincipal;
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
+use gw_db::repo::roles::USER_ROLE_ID;
+use gw_db::repo::users::UserRow;
 use gw_protocol::command::CommandKind;
 use gw_server::auth::{now, timestamp};
+use gw_server::rbac::Verb;
 use harness::with_each_backend;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -127,12 +131,23 @@ async fn insert_command(db: &Db, host: &str, server: &str, state: &str, updated_
         profile: None,
         first_start: false,
     };
+    insert_command_of(db, host, server, kind, state, updated_at).await;
+}
+
+async fn insert_command_of(
+    db: &Db,
+    host: &str,
+    server: &str,
+    kind: CommandKind,
+    state: &str,
+    updated_at: String,
+) {
     let row = CommandRow {
         id: gw_db::new_id(),
         host_id: host.to_owned(),
         server_id: Some(server.to_owned()),
-        kind: "server_start".into(),
-        mutating: true,
+        kind: kind.name().into(),
+        mutating: !matches!(kind, CommandKind::FileList { .. }),
         payload_json: serde_json::to_string(&kind).unwrap(),
         actor_id: None,
         target_id: None,
@@ -284,6 +299,162 @@ async fn the_summary_covers_only_what_the_caller_can_see() {
         let ids = entity_ids(&body);
         for id in [&own_server, &other_server, &own_host, &other_host] {
             assert!(ids.contains(id), "{body}");
+        }
+    })
+    .await;
+}
+
+async fn get(world: &World, account: &(UserRow, String), path: &str) -> (StatusCode, Value) {
+    let cookie = world.session_for(Who::Named("viewer")).await;
+    assert!(cookie.is_some(), "no session for {}", account.0.id);
+    let call = Call::new(Method::GET, path).ip(89).cookie(&cookie.unwrap());
+    let reply = world.app.send(call.build()).await;
+    (reply.status, reply.body)
+}
+
+/// Every tile's figure next to the total of the list the tile links to.
+const TILES: [(&str, &str); 8] = [
+    ("/servers/running", "/api/v1/servers?filter[state]=running"),
+    ("/servers/stopped", "/api/v1/servers?filter[state]=stopped"),
+    (
+        "/servers/crashed",
+        "/api/v1/servers?filter[state]=crashed,failed",
+    ),
+    (
+        "/servers/updating",
+        "/api/v1/servers?filter[state]=installing,updating",
+    ),
+    ("/hosts/online", "/api/v1/hosts?filter[status]=online"),
+    ("/hosts/offline", "/api/v1/hosts?filter[status]=offline"),
+    (
+        "/running_activities",
+        "/api/v1/activity?filter[state]=open&filter[lookups]=false",
+    ),
+    (
+        "/failed_activities_24h",
+        "/api/v1/activity?filter[state]=failed&filter[since]=24h&filter[lookups]=false",
+    ),
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_figure_equals_the_list_behind_it() {
+    with_each_backend(|db, _| async move {
+        let mut world = seeded(db.clone()).await;
+        let (own_host, other_host) = (
+            world.entities.host_own.clone(),
+            world.entities.host_other.clone(),
+        );
+        let (own_server, owner) = (
+            world.entities.server_own.clone(),
+            world.owner.0.id.clone(),
+        );
+        for state in ["running", "stopped", "failed", "installing", "updating"] {
+            insert_server(
+                &db,
+                server_row(&gw_db::new_id(), &own_host, &owner, state),
+            )
+            .await;
+        }
+        let mut private = server_row(&gw_db::new_id(), &other_host, &owner, "running");
+        private.is_private = true;
+        private.name = "hidden from global viewers".into();
+        let private_id = private.id.clone();
+        insert_server(&db, private).await;
+        let recent = timestamp(now() - time::Duration::hours(1));
+        insert_command(&db, &other_host, &private_id, "queued", recent.clone()).await;
+        insert_command(&db, &own_host, &own_server, "failed", OLD.into()).await;
+        for state in ["running", "failed"] {
+            insert_command_of(
+                &db,
+                &own_host,
+                &own_server,
+                CommandKind::FileList {
+                    server_id: Uuid::nil(),
+                    path: String::new(),
+                },
+                state,
+                recent.clone(),
+            )
+            .await;
+        }
+
+        let server_only = world.add_user("w-one-server", &[USER_ROLE_ID], &[]).await;
+        insert_grant(
+            &db,
+            GrantPrincipal::User(server_only.0.id.clone()),
+            Verb::ServerView.as_str(),
+            "server",
+            &own_server,
+        )
+        .await;
+        let host_only = world.add_user("w-one-host", &[USER_ROLE_ID], &[]).await;
+        for verb in [Verb::HostView, Verb::HostManage, Verb::ServerView] {
+            insert_grant(
+                &db,
+                GrantPrincipal::User(host_only.0.id.clone()),
+                verb.as_str(),
+                "host",
+                &own_host,
+            )
+            .await;
+        }
+        let global = world
+            .add_user("w-global", &[USER_ROLE_ID], &[Verb::ServerView])
+            .await;
+        let viewers = [
+            world.admin.clone(),
+            world.owner.clone(),
+            world.unrelated.clone(),
+            server_only.clone(),
+            host_only.clone(),
+            global.clone(),
+        ];
+
+        for account in &viewers {
+            world.named.insert("viewer", account.clone());
+            let (status, summary) = get(&world, account, PATH).await;
+            assert_eq!(status, StatusCode::OK, "{summary}");
+            for (figure, path) in TILES {
+                let (status, list) = get(&world, account, path).await;
+                assert_eq!(status, StatusCode::OK, "{path}: {list}");
+                assert_eq!(
+                    summary.pointer(figure),
+                    list.get("total"),
+                    "{} {path}: {list}",
+                    account.0.username
+                );
+            }
+        }
+
+        let activity = "/api/v1/activity?per_page=200";
+        world.named.insert("viewer", server_only.clone());
+        let (_, body) = get(&world, &server_only, activity).await;
+        assert!(body["total"].as_u64() > Some(0), "{body}");
+        for row in body["items"].as_array().unwrap() {
+            assert_eq!(row["server_id"], json!(own_server), "{row}");
+            assert!(row["server_name"].is_string(), "{row}");
+            assert_eq!(row["host_name"], Value::Null, "{row}");
+        }
+        world.named.insert("viewer", global.clone());
+        let (_, body) = get(&world, &global, activity).await;
+        let text = body.to_string();
+        assert!(!text.contains(&private_id), "{text}");
+        assert!(!text.contains("hidden from global viewers"), "{text}");
+
+        world.named.insert("viewer", world.admin.clone());
+        let admin = world.admin.clone();
+        for path in [
+            "/api/v1/servers?filter[state]=running,lost",
+            "/api/v1/servers?filter[state]=running,",
+            "/api/v1/activity?filter[state]=open,failed",
+            "/api/v1/activity?filter[state]=failed,failed,failed,failed,failed,failed,failed,failed,failed",
+            "/api/v1/activity?filter[since]=24",
+            "/api/v1/activity?filter[since]=0h",
+            "/api/v1/activity?filter[since]=8761h",
+            "/api/v1/activity?filter[lookups]=no",
+        ] {
+            let (status, body) = get(&world, &admin, path).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
         }
     })
     .await;

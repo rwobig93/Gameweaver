@@ -22,6 +22,7 @@ import { Route as SetupRouteImport } from './routes/setup'
 import { Route as VerifyEmailRouteImport } from './routes/verify-email'
 import { Route as AuthedIndexRouteImport } from './routes/_authed/index'
 import { Route as AuthedSplatRouteImport } from './routes/_authed/$'
+import { Route as AuthedActivityRouteImport } from './routes/_authed/activity'
 import { Route as AuthedAdminRouteImport } from './routes/_authed/admin'
 import { Route as AuthedNotificationsRouteImport } from './routes/_authed/notifications'
 import { Route as AccountMfaRouteImport } from './routes/account.mfa'
@@ -120,6 +121,11 @@ const AuthedIndexRoute = AuthedIndexRouteImport.update({
 const AuthedSplatRoute = AuthedSplatRouteImport.update({
   id: '/$',
   path: '/$',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedActivityRoute = AuthedActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
   getParentRoute: () => AuthedRoute,
 } as any)
 const AuthedAdminRoute = AuthedAdminRouteImport.update({
@@ -316,6 +322,7 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRoute
   '/verify-email': typeof VerifyEmailRoute
   '/$': typeof AuthedSplatRoute
+  '/activity': typeof AuthedActivityRoute
   '/admin': typeof AuthedAdminRouteWithChildren
   '/notifications': typeof AuthedNotificationsRoute
   '/account/mfa': typeof AccountMfaRoute
@@ -364,6 +371,7 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/verify-email': typeof VerifyEmailRoute
   '/$': typeof AuthedSplatRoute
+  '/activity': typeof AuthedActivityRoute
   '/notifications': typeof AuthedNotificationsRoute
   '/account/mfa': typeof AccountMfaRoute
   '/login/sso': typeof LoginSsoRoute
@@ -414,6 +422,7 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/verify-email': typeof VerifyEmailRoute
   '/_authed/$': typeof AuthedSplatRoute
+  '/_authed/activity': typeof AuthedActivityRoute
   '/_authed/admin': typeof AuthedAdminRouteWithChildren
   '/_authed/notifications': typeof AuthedNotificationsRoute
   '/account/mfa': typeof AccountMfaRoute
@@ -466,6 +475,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/verify-email'
     | '/$'
+    | '/activity'
     | '/admin'
     | '/notifications'
     | '/account/mfa'
@@ -514,6 +524,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/verify-email'
     | '/$'
+    | '/activity'
     | '/notifications'
     | '/account/mfa'
     | '/login/sso'
@@ -563,6 +574,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/verify-email'
     | '/_authed/$'
+    | '/_authed/activity'
     | '/_authed/admin'
     | '/_authed/notifications'
     | '/account/mfa'
@@ -708,6 +720,13 @@ declare module '@tanstack/react-router' {
       path: '/$'
       fullPath: '/$'
       preLoaderRoute: typeof AuthedSplatRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/activity': {
+      id: '/_authed/activity'
+      path: '/activity'
+      fullPath: '/activity'
+      preLoaderRoute: typeof AuthedActivityRouteImport
       parentRoute: typeof AuthedRoute
     }
     '/_authed/admin': {
@@ -1000,6 +1019,7 @@ const AuthedAdminRouteWithChildren = AuthedAdminRoute._addFileChildren(
 
 interface AuthedRouteChildren {
   AuthedSplatRoute: typeof AuthedSplatRoute
+  AuthedActivityRoute: typeof AuthedActivityRoute
   AuthedAdminRoute: typeof AuthedAdminRouteWithChildren
   AuthedNotificationsRoute: typeof AuthedNotificationsRoute
   AuthedIndexRoute: typeof AuthedIndexRoute
@@ -1023,6 +1043,7 @@ interface AuthedRouteChildren {
 
 const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedSplatRoute: AuthedSplatRoute,
+  AuthedActivityRoute: AuthedActivityRoute,
   AuthedAdminRoute: AuthedAdminRouteWithChildren,
   AuthedNotificationsRoute: AuthedNotificationsRoute,
   AuthedIndexRoute: AuthedIndexRoute,

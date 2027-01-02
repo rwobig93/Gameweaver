@@ -440,8 +440,12 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
     query.owner_id = Some(f.other.clone());
     assert_eq!(repo.list(&query).await.expect("owner").len(), 2);
     let mut query = GameServerQuery::all();
-    query.actual_state = Some("running".into());
+    query.actual_states = vec!["running".into()];
     assert_eq!(repo.list(&query).await.expect("state").len(), 1);
+    query.actual_states = vec!["running".into(), STATE_NOT_INSTALLED.into()];
+    assert_eq!(repo.list(&query).await.expect("states").len(), 2);
+    query.actual_states = vec!["crashed".into(), "failed".into()];
+    assert_eq!(repo.list(&query).await.expect("none").len(), 0);
     let favorites = SqlFavoriteRepo::new(db.clone());
     favorites.add(&f.user, &beta.id, T0).await.expect("fav");
     favorites

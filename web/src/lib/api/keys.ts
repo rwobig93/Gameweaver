@@ -116,6 +116,7 @@ export const queryKeys = {
 	watch: { state: (kind: string, id: string) => ["watch", kind, id] as const },
 	updates: { status: () => ["updates", "status"] as const },
 	wovenBundle: { status: () => ["updates", "woven-bundle"] as const, installers: () => ["hosts", "woven-installers"] as const },
+	activity: { all: () => ["activity"] as const },
 };
 
 /**

@@ -27,6 +27,7 @@ export function SteamGuardPrompt({ activityId, serverId }: { activityId: string;
 			setError(null);
 			toast({ title: "Code sent", description: "The install continues when Steam accepts it.", tone: "success" });
 			void client.invalidateQueries({ queryKey: queryKeys.servers.activity(serverId) });
+			void client.invalidateQueries({ queryKey: queryKeys.activity.all() });
 		},
 		onError: (failure) => setError(describeError(failure).message),
 	});

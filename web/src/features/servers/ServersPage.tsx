@@ -19,7 +19,20 @@ import { type Server, serversApi } from "./api";
 import { isRunning, isStopped } from "./connect";
 import classes from "./Servers.module.css";
 
-const STATES = ["running", "stopped", "starting", "stopping", "crashed", "failed", "installing", "updating", "not_installed"] as const;
+/** A value with a comma selects any of the named states. */
+const STATES = [
+	"running",
+	"stopped",
+	"starting",
+	"stopping",
+	"crashed",
+	"failed",
+	"crashed,failed",
+	"installing",
+	"updating",
+	"installing,updating",
+	"not_installed",
+] as const;
 
 export const serversSearchSchema = listSearchSchema({
 	sorts: ["name", "state", "created_at", "updated_at"],
@@ -34,8 +47,10 @@ const STATE_LABEL: Record<(typeof STATES)[number], string> = {
 	stopping: "Stopping",
 	crashed: "Crashed",
 	failed: "Failed",
+	"crashed,failed": "Crashed or failed",
 	installing: "Installing",
 	updating: "Updating",
+	"installing,updating": "Installing or updating",
 	not_installed: "Not installed",
 };
 
@@ -247,9 +262,9 @@ export function ServersPage() {
 				onClearFilters={controls.clearFilters}
 				empty={empty}
 				viewKey={JSON.stringify(search)}
+				isActive={isRunning}
 			/>
 			<Pagination page={search.page} perPage={search.per_page} total={query.data?.total ?? 0} onPageChange={controls.setPage} />
 		</PageLayout>
 	);
 }
-				isActive={isRunning}

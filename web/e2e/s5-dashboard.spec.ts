@@ -17,6 +17,35 @@ test.describe("dashboard", () => {
 		expect(world.unhandled).toEqual([]);
 	});
 
+	test("every tile opens a list with as many entries as it says", async ({ page }) => {
+		const world = new World(page);
+		for (const [index, state] of ["stopped", "crashed", "failed", "installing"].entries()) {
+			world.servers.push(world.makeServer(`Extra ${state}`, state, `00000000-0000-4000-8000-0000000000e${index}`));
+		}
+		world.hosts.push({ ...world.makeHost("Beta", "00000000-0000-4000-8000-0000000000a2"), status: "offline" });
+		world.activities.push(world.makeActivity("running", "a-1"), world.makeActivity("failed", "a-2"));
+		await world.install();
+
+		const table = (name: string) => page.getByRole("table", { name }).locator("tbody > tr");
+		const activities = page.getByRole("list", { name: "Activity", exact: true }).locator(":scope > li");
+		const tiles = [
+			{ label: "Running servers", count: 1, entries: table("Servers") },
+			{ label: "Stopped servers", count: 1, entries: table("Servers") },
+			{ label: "Crashed servers", count: 2, entries: table("Servers") },
+			{ label: "Updating servers", count: 1, entries: table("Servers") },
+			{ label: "Hosts online", count: 1, entries: table("Hosts") },
+			{ label: "Hosts offline", count: 1, entries: table("Hosts") },
+			{ label: "Running activities", count: 1, entries: activities },
+			{ label: "Failed activities", count: 1, entries: activities },
+		];
+		for (const tile of tiles) {
+			await page.goto("/");
+			await page.getByRole("link", { name: `${tile.count} ${tile.label},` }).click();
+			await expect(tile.entries).toHaveCount(tile.count);
+		}
+		expect(world.unhandled).toEqual([]);
+	});
+
 	test("the titles of issues with different statuses start at one position", async ({ page }) => {
 		const world = new World(page);
 		const issue = { at: null, entity_id: IDS.server, entity_kind: "server", kind: "server_crashed", name: "Survival", reason: "crash", status: "crashed" };

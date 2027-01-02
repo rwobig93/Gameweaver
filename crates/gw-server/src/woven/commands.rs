@@ -492,6 +492,8 @@ pub fn visibility(authz: &Authz) -> CommandVisibility {
     }
     let grants = &authz.grants;
     vis.all_server_commands = grants.global().contains(&Verb::ServerView);
+    // As in the server list: a global grant alone does not show a private server.
+    vis.hide_private_servers = !authz.is_admin();
     vis.all_host_commands = grants.global().contains(&Verb::HostManage);
     for (key, verbs) in grants.scoped() {
         match key.kind {

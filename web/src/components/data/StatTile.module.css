@@ -16,6 +16,18 @@
 		box-shadow: var(--gw-elevation-raised);
 	}
 
+	.link {
+		text-decoration: none;
+	}
+	.link:hover {
+		color: var(--gw-text);
+		background: color-mix(in oklab, var(--gw-ink) 6%, var(--gw-surface-1));
+	}
+	.link:focus-visible {
+		outline: 2px solid var(--gw-color-info);
+		outline-offset: 2px;
+	}
+
 	.success {
 		--tone: var(--gw-color-success);
 		--value: color-mix(in oklab, var(--gw-color-success) 65%, var(--gw-ink));

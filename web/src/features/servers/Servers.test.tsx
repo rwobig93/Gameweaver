@@ -12,6 +12,7 @@ import { degradedSteps, hostAddress, steamConnectUrl } from "./connect";
 import { consoleSteps } from "./launchSteps";
 import type { Viewer } from "./permissions";
 import { ServerDetailPage, type ServerTab } from "./ServerDetailPage";
+import { serversSearchSchema } from "./ServersPage";
 import { joinPath, languageOf, parentOf } from "./tabs/FilesTab";
 
 /** Rows of a small effective configuration with one value patched by the server's override. */
@@ -544,5 +545,13 @@ describe("ServerDetailPage", () => {
 		await renderWithApp(page("overview", () => undefined, { userId: "u9", admin: false, verbs: [] }));
 		await user.click(await screen.findByRole("button", { name: "Start" }));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeDisabled());
+	});
+});
+
+describe("serversSearchSchema", () => {
+	it("takes the state pairs the dashboard links to and drops anything else", () => {
+		expect(serversSearchSchema.parse({ state: "crashed,failed" }).state).toBe("crashed,failed");
+		expect(serversSearchSchema.parse({ state: "installing,updating" }).state).toBe("installing,updating");
+		expect(serversSearchSchema.parse({ state: "running,stopped" }).state).toBeUndefined();
 	});
 });

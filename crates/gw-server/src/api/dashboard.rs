@@ -8,17 +8,16 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::State;
-use gw_db::repo::commands::{CommandFilter, CommandSort};
+use gw_db::repo::commands::{self as states, CommandFilter, CommandSort};
 use gw_db::repo::game_servers::GameServerQuery;
 use gw_db::repo::hosts::{HostRepo, HostTelemetryRepo, HostTelemetryRow, SqlHostRepo};
 use serde::Serialize;
-use time::Duration;
 use utoipa::{OpenApi, ToSchema};
 
 use super::hosts::summarize;
+use super::jobs_activity::{LOOKUP_KINDS, changed_within};
 use super::openapi::Unauthorized;
 use crate::app::AppState;
-use crate::auth::{now, parse_timestamp};
 use crate::error::ApiError;
 use crate::rbac::{Authz, Policy, Routes, Scope};
 use crate::woven::commands::visibility;
@@ -28,8 +27,9 @@ use crate::woven::commands::visibility;
 #[openapi(paths(summary))]
 pub(super) struct Doc;
 
-/// How many recent failed activities are inspected for the 24 hour window.
-const FAILED_SCAN: u64 = 200;
+/// How far back failed activities are counted; the dashboard links to the list with the same
+/// window.
+const FAILED_WINDOW_HOURS: u32 = 24;
 /// Most attention items returned.
 const MAX_ATTENTION: usize = 50;
 
@@ -103,7 +103,8 @@ pub struct DashboardSummary {
 
 /// Counts and attention items over what the caller can see: servers by state, hosts online
 /// and offline, unfinished activities, and crashed servers, offline hosts, failed activities
-/// of the last 24 hours and hosts with an update available.
+/// of the last 24 hours and hosts with an update available. Activities that only read from a
+/// host, such as file lists, are not counted.
 #[utoipa::path(
     get,
     path = "/api/v1/dashboard/summary",
@@ -200,37 +201,34 @@ async fn summary(
     }
 
     let commands = state.woven()?.commands();
-    let scan = |state: &str, limit: u64| CommandFilter {
+    // The same filters as the activity list behind each tile.
+    let matching = |states: &[&str], since: Option<String>, limit: u64| CommandFilter {
         visibility: visibility(&authz),
         server_id: None,
         host_id: None,
-        state: Some(state.into()),
+        states: states.iter().map(|s| (*s).to_owned()).collect(),
+        since,
         kind: None,
+        exclude_kinds: LOOKUP_KINDS.iter().map(|k| (*k).to_owned()).collect(),
         q: None,
         sort: CommandSort::Updated,
         descending: true,
         offset: 0,
         limit,
     };
-    let mut running_activities = 0;
-    for active in ["queued", "dispatched", "acked", "running"] {
-        let (_, total) = commands
-            .list(&scan(active, 1))
-            .await
-            .map_err(ApiError::internal)?;
-        running_activities += total;
-    }
-    let since = now() - Duration::hours(24);
-    let (failed, _) = commands
-        .list(&scan("failed", FAILED_SCAN))
+    let (_, running_activities) = commands
+        .list(&matching(states::OPEN, None, 1))
         .await
         .map_err(ApiError::internal)?;
-    let mut failed_activities_24h = 0;
+    let (failed, failed_activities_24h) = commands
+        .list(&matching(
+            &[states::FAILED],
+            Some(changed_within(FAILED_WINDOW_HOURS)),
+            MAX_ATTENTION as u64,
+        ))
+        .await
+        .map_err(ApiError::internal)?;
     for row in failed {
-        if parse_timestamp(&row.updated_at).is_none_or(|at| at < since) {
-            continue;
-        }
-        failed_activities_24h += 1;
         let (entity_kind, entity_id) = match &row.server_id {
             Some(server) => ("server", server.clone()),
             None => ("host", row.host_id.clone()),

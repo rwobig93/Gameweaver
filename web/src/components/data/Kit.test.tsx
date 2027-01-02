@@ -1,5 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { type AnchorHTMLAttributes, createElement } from "react";
 import { axeViolations } from "@/test/axe";
 import { CardGrid } from "./CardGrid";
 import { EntityCard } from "./EntityCard";
@@ -93,6 +94,25 @@ describe("KeyValueList, StatTile, EntityCard and CardGrid", () => {
 		const card = screen.getByRole("article");
 		expect(within(card).getByRole("heading", { level: 3, name: "Survival" })).toBeInTheDocument();
 		expect(card.parentElement).toHaveAttribute("data-running", "true");
+		expect(await axeViolations()).toEqual([]);
+	});
+});
+
+describe("StatTile as a link", () => {
+	it("covers the whole tile and names the figure and where it goes", async () => {
+		render(
+			<StatTile
+				label="Hosts offline"
+				value={0}
+				detail="none"
+				link={{ element: createElement("a", { href: "/hosts" } as AnchorHTMLAttributes<HTMLAnchorElement>), destination: "show these hosts" }}
+			/>,
+		);
+		const link = screen.getByRole("link", { name: "0 Hosts offline, show these hosts" });
+		expect(link).toHaveAttribute("href", "/hosts");
+		expect(link).toHaveTextContent("0Hosts offlinenone");
+		expect(link).toHaveAccessibleDescription("none");
+		expect(link).toHaveClass("border-rainbow");
 		expect(await axeViolations()).toEqual([]);
 	});
 });

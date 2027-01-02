@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { RowList, RowListItem, Section, Stack } from "@/components/layout";
 import { Badge, type BadgeTone, Button, EmptyState, ErrorState, ProgressBar, Skeleton, Text } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
@@ -33,8 +33,16 @@ function phaseLabel(phase: string): string {
 	return kindLabel(phase);
 }
 
+export interface ActivityProgressProps {
+	activity: Activity;
+	/** Where the activity runs, for a list that spans servers and hosts. */
+	context?: ReactNode;
+	/** Name of that server or host, to tell the Cancel buttons of such a list apart. */
+	subject?: string | undefined;
+}
+
 /** One activity: state, the phases it went through, a progress bar and the latest message. */
-export function ActivityProgress({ activity }: { activity: Activity }) {
+export function ActivityProgress({ activity, context, subject }: ActivityProgressProps) {
 	const client = useQueryClient();
 	const fail = useFailureToast();
 	const phase = activity.phase ?? null;
@@ -45,7 +53,10 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 	const seen = track.seen;
 	const cancel = useMutation({
 		mutationFn: () => serversApi.cancelActivity(activity.id),
-		onSuccess: () => void client.invalidateQueries({ queryKey: queryKeys.servers.activity(activity.server_id ?? "") }),
+		onSuccess: () => {
+			void client.invalidateQueries({ queryKey: queryKeys.servers.activity(activity.server_id ?? "") });
+			void client.invalidateQueries({ queryKey: queryKeys.activity.all() });
+		},
 		onError: (error) => fail("Could not cancel", error),
 	});
 	const active = ACTIVE.includes(activity.state);
@@ -58,7 +69,12 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 			status={<Badge tone={STATE_TONE[activity.state] ?? "neutral"}>{kindLabel(activity.state)}</Badge>}
 			actions={
 				active && activity.cancelable ? (
-					<Button intent="neutral" pending={cancel.isPending} onClick={() => cancel.mutate()} aria-label={`Cancel ${kindLabel(activity.kind)}`}>
+					<Button
+						intent="neutral"
+						pending={cancel.isPending}
+						onClick={() => cancel.mutate()}
+						aria-label={`Cancel ${kindLabel(activity.kind)}${subject ? ` of ${subject}` : ""}`}
+					>
 						Cancel
 					</Button>
 				) : null
@@ -70,6 +86,7 @@ export function ActivityProgress({ activity }: { activity: Activity }) {
 					{formatDateTime(activity.created_at)}
 				</Text>
 			</Stack>
+			{context}
 			{active ? (
 				<>
 					<ol className={classes.phases} aria-label="Phases">

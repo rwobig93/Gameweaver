@@ -14,11 +14,19 @@ A queued activity is canceled at once. A running one shows `canceled` when the h
 
 Canceling needs the same permission as starting the action
 
-The [dashboard](getting-around.md#dashboard) shows running activities and recent failures
+## All activities
+
+**Activity** in the navigation lists the activities of every server and host you can see, newest first. Each row links to its server and host, and has the same progress, **Cancel** and Steam Guard box as the server's tab
+
+- Search by kind or message, and filter by state (**Not finished** covers waiting and running) or by last change: 24 hours or 7 days
+- Short lookups, such as file lists and log reads, are hidden. Turn on **Show short lookups** to see them
+- The filters are part of the address, so you can copy and share it
+
+The [dashboard](getting-around.md#dashboard) counts unfinished activities and the failures of the last 24 hours, without short lookups, and links to this page
 
 ## Who sees what
 
-- Server activities: anyone who can view the server
+- Server activities: anyone who can view the server. Those of a private server appear in the list only for people with access to that server or its host, and admins
 - Host activities, such as Woven updates: people who can manage the host, and admins
 
 ## States
@@ -47,7 +55,7 @@ Finished activities are kept for 30 days. Change this with **Finished activity h
 
 | Call | Purpose |
 | --- | --- |
-| `GET /api/v1/activity` | List. Filters `filter[server_id]`, `filter[host_id]`, `filter[state]`, `filter[kind]`, `q` |
+| `GET /api/v1/activity` | List. Filters `filter[server_id]`, `filter[host_id]`, `filter[kind]`, `filter[state]` (`open` or states separated by commas), `filter[since]` (`24h`), `filter[lookups]=false`, `q` |
 | `GET /api/v1/activity/{id}` | One activity |
 | `POST /api/v1/activity/{id}/cancel` | Cancel |
 | `POST /api/v1/activity/{id}/steam-guard` | Send `{"code": "..."}` to a waiting install |

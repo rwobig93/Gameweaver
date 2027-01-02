@@ -1183,6 +1183,7 @@ async fn a_running_server_is_neither_restarted_nor_sent_anything() {
                 .list(&CommandFilter {
                     visibility: CommandVisibility {
                         all_server_commands: true,
+                        hide_private_servers: false,
                         servers: Vec::new(),
                         server_hosts: Vec::new(),
                         all_host_commands: true,
@@ -1190,8 +1191,10 @@ async fn a_running_server_is_neither_restarted_nor_sent_anything() {
                     },
                     server_id: Some(server.clone()),
                     host_id: None,
-                    state: None,
+                    states: Vec::new(),
+                    since: None,
                     kind: None,
+                    exclude_kinds: Vec::new(),
                     q: None,
                     sort: CommandSort::Created,
                     descending: false,

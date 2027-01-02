@@ -474,8 +474,10 @@ repo_suite!(lists_only_what_the_caller_may_see, |db: Db| async move {
         visibility,
         server_id: None,
         host_id: None,
-        state: None,
+        states: Vec::new(),
+        since: None,
         kind: None,
+        exclude_kinds: Vec::new(),
         q: None,
         sort: CommandSort::Created,
         descending: false,
@@ -536,7 +538,20 @@ repo_suite!(lists_only_what_the_caller_may_see, |db: Db| async move {
     filter.q = Some("1_0".into());
     assert_eq!(repo.list(&filter).await.unwrap().0.len(), 0);
 
-    let mut filter = page(everything);
-    filter.state = Some(states::RUNNING.into());
+    let mut filter = page(everything.clone());
+    filter.states = vec![states::RUNNING.into()];
     assert_eq!(repo.list(&filter).await.unwrap().0.len(), 0);
+    filter.states = vec![states::RUNNING.into(), states::QUEUED.into()];
+    assert_eq!(repo.list(&filter).await.unwrap().1, 4);
+
+    let mut filter = page(everything.clone());
+    filter.since = Some(T0.into());
+    assert_eq!(repo.list(&filter).await.unwrap().1, 4);
+    filter.since = Some(T1.into());
+    assert_eq!(repo.list(&filter).await.unwrap().1, 0);
+
+    let mut filter = page(everything);
+    filter.exclude_kinds = vec!["file_list".into(), "woven_update".into()];
+    let (rows, total) = repo.list(&filter).await.unwrap();
+    assert_eq!((ids(&rows), total), (vec![on_s1.id, on_s2.id], 2));
 });

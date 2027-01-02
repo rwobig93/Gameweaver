@@ -38,6 +38,7 @@ export const AUTHED_ROUTES: A11yRoute[] = [
 	authed("/profiles"),
 	authed("/profiles/{profileId}"),
 	authed("/notifications"),
+	authed("/activity"),
 	authed("/account"),
 	authed("/account/preferences"),
 	authed("/account/themes"),

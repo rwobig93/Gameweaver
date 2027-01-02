@@ -18,7 +18,8 @@ use axum::http::header::{CACHE_CONTROL, ETAG, IF_MATCH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use gw_db::repo::game_servers::{
-    GameServerQuery, GameServerRepo, GameServerRow, GameServerSort, SqlGameServerRepo,
+    ACTUAL_STATES, GameServerQuery, GameServerRepo, GameServerRow, GameServerSort,
+    SqlGameServerRepo,
 };
 use gw_gamedef::{Placeholder, TextRule, ValueSpec};
 use secrecy::{ExposeSecret, SecretString};
@@ -479,10 +480,22 @@ pub(super) async fn stale(
     Ok(response)
 }
 
+/// The actual states named by `filter[state]`, at most one entry per known state.
+fn state_list(value: &str) -> Result<Vec<String>, ApiError> {
+    let states: Vec<&str> = value.split(',').collect();
+    if states.len() > ACTUAL_STATES.len() || !states.iter().all(|s| ACTUAL_STATES.contains(s)) {
+        return Err(ApiError::Validation(format!(
+            "filter[state]: must be one or more of {}, separated by commas",
+            ACTUAL_STATES.join(", ")
+        )));
+    }
+    Ok(states.into_iter().map(str::to_owned).collect())
+}
+
 /// Game servers the caller can see.
 ///
-/// Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state),
-/// `filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's
+/// Filters: `filter[game_id]`, `filter[host_id]`, `filter[state]` (the actual state, or several
+/// separated by commas), `filter[owned]=true` (servers the caller owns) and `filter[favorite]=true` (the caller's
 /// favorites). `q` matches the name. Sort by `name` (default), `created_at`, `updated_at`
 /// or `state`. Private servers appear only to callers with a grant on them or their host.
 #[utoipa::path(
@@ -514,12 +527,16 @@ async fn list(
         }
     };
     let (owned, favorite) = (flag("owned")?, flag("favorite")?);
+    let actual_states: Vec<String> = match params.filters.get("state") {
+        Some(value) => state_list(value)?,
+        None => Vec::new(),
+    };
     let account = authz.account_id().map(str::to_owned);
     let query = GameServerQuery {
         q: params.q.clone(),
         game_id: params.filters.get("game_id").cloned(),
         host_id: params.filters.get("host_id").cloned(),
-        actual_state: params.filters.get("state").cloned(),
+        actual_states,
         owner_id: if owned {
             Some(account.clone().unwrap_or_default())
         } else {

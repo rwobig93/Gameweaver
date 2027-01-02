@@ -18,13 +18,14 @@ Audience: people who use Gameweaver
 | Hosts | [Hosts](hosts.md) |
 | Servers | [Game servers](game-servers.md) |
 | Users, Audit, Jobs | Shortcuts to those admin pages |
+| Activity | [Activities](activity.md) on all your servers and hosts |
 
 ## Dashboard
 
 ![Dashboard of a player with three favorite servers](../images/screenshots/user-dashboard.png)
 
-- **Status** counts servers, hosts and activities you can see
-- **Needs attention** lists crashed servers, offline hosts, failed activities and Woven updates, with **Restart** or **View**
+- **Status** counts servers, hosts and activities you can see. Select a tile to open the list with exactly those entries
+- **Needs attention** lists crashed servers, offline hosts, failed activities and Woven updates, with **Restart** or **View**. The name is a link too, and a failed activity of a server opens its **Activity** tab
 - **Favorites** and **Your servers** have **Start**, **Stop** and **Restart**
 - **Your hosts** shows CPU and memory
 

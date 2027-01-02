@@ -8,6 +8,7 @@ type Schemas = components["schemas"];
 type Server = Schemas["ServerView"];
 type Host = Schemas["HostDetail"];
 type Game = Schemas["GameView"];
+type Activity = Schemas["ActivityView"] & { host_name: string | null; server_name: string | null };
 
 const NOW = "2026-12-01T10:00:00Z";
 const EPOCH = "e2e-epoch";
@@ -44,6 +45,7 @@ export class World {
 	public hosts: Host[] = [];
 	public games: Game[] = [];
 	public servers: Server[] = [];
+	public activities: Activity[] = [];
 	public grantedVerbs: string[] | null = null;
 	public ownerOfServers = true;
 	public consoleLines: Array<{ at: number; seq: number; stream: string; text: string }> = [];
@@ -174,6 +176,32 @@ export class World {
 		};
 	}
 
+	public makeActivity(state: string, id: string): Activity {
+		return {
+			actor_id: IDS.user,
+			attempt: 1,
+			cancelable: false,
+			completed_after_expiry: false,
+			created_at: NOW,
+			error_code: null,
+			finished_at: state === "failed" ? NOW : null,
+			host_id: IDS.host,
+			host_name: "Alpha",
+			id,
+			kind: "server_start",
+			max_attempts: 1,
+			message: null,
+			percent: null,
+			phase: null,
+			server_id: IDS.server,
+			server_name: "Survival",
+			started_at: NOW,
+			state,
+			target_id: null,
+			updated_at: NOW,
+		};
+	}
+
 	/** The catalog state before anything was published, which is what a new server reports. */
 	public catalogStatus(): Schemas["CatalogStatusView"] {
 		return {
@@ -213,6 +241,13 @@ export class World {
 
 	//#region Routes
 
+	/** The entries whose `value` is one of the comma-separated `filter[key]` of the request; all without the filter. */
+	private filtered<T>(items: T[], request: Request, key: string, value: (item: T) => string): T[] {
+		const wanted = request.query.get(`filter[${key}]`);
+		const named = wanted === "open" ? ["queued", "dispatched", "acked", "running"] : wanted?.split(",");
+		return named ? items.filter((item) => named.includes(value(item))) : items;
+	}
+
 	/** Adds or overrides an API route; later routes win over earlier ones. */
 	public route(method: string, pattern: RegExp, handler: Handler): void {
 		this.handlers.unshift({ method, pattern, handler });
@@ -232,17 +267,25 @@ export class World {
 					reason: entry.state_reason ?? "crashed",
 					status: "crashed",
 				}));
-			const count = (state: string) => servers.filter((entry) => entry.actual_state === state).length;
+			const count = (...states: string[]) => servers.filter((entry) => states.includes(entry.actual_state)).length;
+			const hosts = (status: string) => this.hosts.filter((entry) => entry.status === status).length;
+			const activities = (...states: string[]) => this.activities.filter((entry) => states.includes(entry.state)).length;
 			return {
 				attention,
-				failed_activities_24h: 0,
-				hosts: { offline: 0, online: this.hosts.length, total: this.hosts.length, update_available: 0 },
-				running_activities: 0,
-				servers: { crashed: count("crashed"), running: count("running"), stopped: count("stopped"), total: servers.length, updating: 0 },
+				failed_activities_24h: activities("failed"),
+				hosts: { offline: hosts("offline"), online: hosts("online"), total: this.hosts.length, update_available: 0 },
+				running_activities: activities("queued", "dispatched", "acked", "running"),
+				servers: {
+					crashed: count("crashed", "failed"),
+					running: count("running"),
+					stopped: count("stopped"),
+					total: servers.length,
+					updating: count("installing", "updating"),
+				},
 			};
 		};
 		this.route("GET", /^\/dashboard\/summary$/, () => ({ json: summary() }));
-		this.route("GET", /^\/servers$/, () => ({ json: page1(this.servers) }));
+		this.route("GET", /^\/servers$/, (request) => ({ json: page1(this.filtered(this.servers, request, "state", (entry) => entry.actual_state)) }));
 		this.route("GET", /^\/servers\/([^/]+)$/, (_, m) => {
 			const found = this.servers.find((entry) => entry.id === m[1]);
 			return found ? { json: found } : { status: 404, json: this.error("not_found", "no such server") };
@@ -267,7 +310,7 @@ export class World {
 			},
 		}));
 		this.route("GET", /^\/servers\/([^/]+)\/(activity|backups|schedules|mods)$/, () => ({ json: page1([]) }));
-		this.route("GET", /^\/activity$/, () => ({ json: page1([]) }));
+		this.route("GET", /^\/activity$/, (request) => ({ json: page1(this.filtered(this.activities, request, "state", (entry) => entry.state)) }));
 		this.route("GET", /^\/servers\/([^/]+)\/console$/, (_, m) => ({
 			json: {
 				epoch: EPOCH,
@@ -294,7 +337,7 @@ export class World {
 			const image = kind === "cover" ? game?.cover_image : game?.header_image;
 			return image?.url ? { contentType: "image/svg+xml", text: gameArtwork(kind) } : { status: 404, json: this.error("not_found", "no image") };
 		});
-		this.route("GET", /^\/hosts$/, () => ({ json: page1(this.hosts) }));
+		this.route("GET", /^\/hosts$/, (request) => ({ json: page1(this.filtered(this.hosts, request, "status", (entry) => entry.status)) }));
 		this.route("GET", /^\/hosts\/([^/]+)$/, (_, m) => {
 			const found = this.hosts.find((entry) => entry.id === m[1]);
 			return found ? { json: found } : { status: 404, json: this.error("not_found", "no such host") };

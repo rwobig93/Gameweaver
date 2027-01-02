@@ -128,6 +128,9 @@ pub struct Finish {
 pub struct CommandVisibility {
     /// Every server command.
     pub all_server_commands: bool,
+    /// Leave private servers out of `all_server_commands`; `servers` and `server_hosts` still
+    /// select them.
+    pub hide_private_servers: bool,
     /// Server commands of these servers.
     pub servers: Vec<String>,
     /// Server commands on these hosts.
@@ -171,10 +174,14 @@ pub struct CommandFilter {
     pub server_id: Option<String>,
     /// Only this host.
     pub host_id: Option<String>,
-    /// Only this state.
-    pub state: Option<String>,
+    /// Only these states; empty for every state.
+    pub states: Vec<String>,
+    /// Only rows last changed at or after this time.
+    pub since: Option<String>,
     /// Only this kind.
     pub kind: Option<String>,
+    /// Leave these kinds out.
+    pub exclude_kinds: Vec<String>,
     /// Kind or message containing this text.
     pub q: Option<String>,
     /// Order.
@@ -464,7 +471,15 @@ fn list_where(filter: &CommandFilter) -> (String, Vec<String>) {
     let vis = &filter.visibility;
     let mut server_terms = Vec::new();
     if vis.all_server_commands {
-        server_terms.push("1 = 1".to_owned());
+        server_terms.push(
+            if vis.hide_private_servers {
+                "NOT EXISTS (SELECT 1 FROM game_servers g WHERE g.id = commands.server_id \
+                 AND g.is_private)"
+            } else {
+                "1 = 1"
+            }
+            .to_owned(),
+        );
     }
     if !vis.servers.is_empty() {
         let list: Vec<String> = vis.servers.iter().map(|s| bind(s)).collect();
@@ -500,11 +515,19 @@ fn list_where(filter: &CommandFilter) -> (String, Vec<String>) {
     if let Some(host) = &filter.host_id {
         clauses.push(format!("host_id = {}", bind(host)));
     }
-    if let Some(state) = &filter.state {
-        clauses.push(format!("state = {}", bind(state)));
+    if !filter.states.is_empty() {
+        let list: Vec<String> = filter.states.iter().map(|s| bind(s)).collect();
+        clauses.push(format!("state IN ({})", list.join(", ")));
+    }
+    if let Some(since) = &filter.since {
+        clauses.push(format!("updated_at >= {}", bind(since)));
     }
     if let Some(kind) = &filter.kind {
         clauses.push(format!("kind = {}", bind(kind)));
+    }
+    if !filter.exclude_kinds.is_empty() {
+        let list: Vec<String> = filter.exclude_kinds.iter().map(|k| bind(k)).collect();
+        clauses.push(format!("kind NOT IN ({})", list.join(", ")));
     }
     if let Some(q) = &filter.q {
         let pattern = format!("%{}%", escape_like(q));
@@ -876,8 +899,10 @@ mod tests {
             visibility: CommandVisibility::default(),
             server_id: None,
             host_id: None,
-            state: None,
+            states: Vec::new(),
+            since: None,
             kind: None,
+            exclude_kinds: Vec::new(),
             q: None,
             sort: CommandSort::Created,
             descending: false,

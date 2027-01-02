@@ -391,8 +391,8 @@ pub struct GameServerQuery {
     pub game_id: Option<String>,
     /// Only servers on this host.
     pub host_id: Option<String>,
-    /// Only servers in this actual state.
-    pub actual_state: Option<String>,
+    /// Only servers in one of these actual states; empty for every state.
+    pub actual_states: Vec<String>,
     /// Only servers this account owns.
     pub owner_id: Option<String>,
     /// Only servers this account marked as favorite.
@@ -410,7 +410,7 @@ impl GameServerQuery {
             q: None,
             game_id: None,
             host_id: None,
-            actual_state: None,
+            actual_states: Vec::new(),
             owner_id: None,
             favorite_of: None,
             sort: GameServerSort::Name,
@@ -787,13 +787,18 @@ fn filter(query: &GameServerQuery) -> (String, Vec<String>) {
     for (column, value) in [
         ("game_id", &query.game_id),
         ("host_id", &query.host_id),
-        ("actual_state", &query.actual_state),
         ("owner_id", &query.owner_id),
     ] {
         if let Some(value) = value {
             binds.push(value.clone());
             clauses.push(format!("{column} = ${}", binds.len()));
         }
+    }
+    if !query.actual_states.is_empty() {
+        let first = binds.len() + 1;
+        binds.extend(query.actual_states.iter().cloned());
+        let list: Vec<String> = (first..=binds.len()).map(|n| format!("${n}")).collect();
+        clauses.push(format!("actual_state IN ({})", list.join(", ")));
     }
     if let Some(user) = &query.favorite_of {
         binds.push(user.clone());

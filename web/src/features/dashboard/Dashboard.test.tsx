@@ -24,8 +24,22 @@ vi.mock("@/lib/ws/useTopic", () => ({
 vi.mock("@tanstack/react-router", () => ({
 	useRouterState: () => [],
 	useRouteContext: () => ({}),
-	Link: ({ to, children, ...rest }: { to: string; children: ReactNode }) => (
-		<a href={to} {...rest}>
+	Link: ({
+		to,
+		search,
+		params,
+		children,
+		...rest
+	}: {
+		to: string;
+		search?: Record<string, string>;
+		params?: Record<string, string>;
+		children?: ReactNode;
+	}) => (
+		<a
+			href={`${Object.values(params ?? {}).reduce((path, value) => path.replace(/\$\w+/, value), to)}${search && Object.keys(search).length > 0 ? `?${new URLSearchParams(search)}` : ""}`}
+			{...rest}
+		>
 			{children}
 		</a>
 	),
@@ -107,6 +121,35 @@ describe("DashboardPage", () => {
 		expect(within(favorites).getByText("Running")).toBeInTheDocument();
 		expect(within(favorites).getByRole("button", { name: "Stop Alpha" })).toBeInTheDocument();
 		expect(await screen.findByText("CPU 40%")).toBeInTheDocument();
+	});
+
+	it("links every tile to the list it counts, and issue titles to their page", async () => {
+		stub({
+			summary: summary({
+				attention: [
+					{ kind: "activity_failed", entity_kind: "server", entity_id: "s9", name: "Gamma", status: "failed", reason: "boom", at: null },
+					{ kind: "host_offline", entity_kind: "host", entity_id: "h9", name: "Delta", status: "offline", reason: "x", at: null },
+				],
+			}),
+		});
+		render(wrap(<DashboardPage />));
+		const tiles = within(await screen.findByRole("list", { name: "Summary" })).getAllByRole("link");
+		expect(tiles.map((tile) => tile.getAttribute("href"))).toEqual([
+			"/servers?state=running",
+			"/servers?state=stopped",
+			"/servers?state=crashed%2Cfailed",
+			"/servers?state=installing%2Cupdating",
+			"/hosts?status=online",
+			"/hosts?status=offline",
+			"/activity?state=open",
+			"/activity?state=failed&since=24h",
+		]);
+		expect(tiles[3]).toHaveAccessibleName("0 Updating servers, show these servers");
+		expect(tiles[3]).toHaveAccessibleDescription("installing or updating");
+		const issues = screen.getByRole("list", { name: "Needs attention" });
+		expect(within(issues).getByRole("link", { name: "Gamma" })).toHaveAttribute("href", "/servers/s9?tab=activity");
+		expect(within(issues).getByRole("link", { name: /^View ?Gamma$/ })).toHaveAttribute("href", "/servers/s9?tab=activity");
+		expect(within(issues).getByRole("link", { name: "Delta" })).toHaveAttribute("href", "/hosts/h9");
 	});
 
 	it("asks favorites only for favorited servers", async () => {
