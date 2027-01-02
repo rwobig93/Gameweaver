@@ -149,6 +149,8 @@ A private server is listed only for its owner, admins and people with a grant on
 
 The new owner gets the Admin level on the server and you lose yours. Only the owner or an admin can do this
 
+If someone else transfers the server at the same moment, one transfer is refused and nothing of it is kept. Reload the page to see the owner
+
 ## Delete a server
 
 1. Open the menu in the header and choose **Delete server**

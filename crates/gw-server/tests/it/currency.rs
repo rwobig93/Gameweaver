@@ -15,11 +15,16 @@ use gw_db::repo::currency::{
     CurrencyRepo, KIND_ADMIN_ADJUST, KIND_CREATE, KIND_DELETE_REFUND, KIND_GRANT, KIND_TRANSFER_IN,
     KIND_TRANSFER_OUT, SqlCurrencyRepo,
 };
+use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
+use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::Outcome;
 use gw_server::currency::ledger::{ENTITY_SERVER, Entry, Ledger, LedgerError};
+use gw_server::error::ApiError;
+use gw_server::rbac::{Authz, EffectiveGrants};
+use gw_server::servers::ownership::ServerTransfer;
 use harness::with_each_backend;
 use serde_json::{Value, json};
 use woven_session::{FakeWoven, Identity, hello, serve};
@@ -147,6 +152,89 @@ async fn create(world: &World, host: &str, name: &str) -> (StatusCode, Value) {
         Some(json!({ "name": name, "host_id": host, "game_id": GAME })),
     )
     .await
+}
+
+/// Turn the currency on with a cost of 2 for the game, and give `extra` to every account in
+/// `users` on top of the starting balance of 3.
+async fn charge_two(world: &World, users: &[&str], extra: i64) {
+    settings(
+        world,
+        json!({ "currency.enabled": true, "currency.charge_own_hosts": true }),
+    )
+    .await;
+    let cost = format!("/api/v1/games/{GAME}/currency-cost");
+    let (status, body) = send(
+        world,
+        Who::Admin,
+        Method::PUT,
+        &cost,
+        Some(json!({ "cost": 2 })),
+    )
+    .await;
+    assert!(status.is_success(), "{body}");
+    for user in users {
+        let (status, body) = send(
+            world,
+            Who::Admin,
+            Method::POST,
+            &format!("/api/v1/users/{user}/currency/adjust"),
+            Some(json!({ "amount": extra })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+}
+
+/// A server on `host` that the admin owns and paid for.
+async fn paid_server(world: &World, host: &str, name: &str) -> String {
+    let (status, created) = create(world, host, name).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+    created["server"]["id"].as_str().unwrap().to_owned()
+}
+
+/// The owner of `server`, which the grant and the server row must agree on.
+async fn owner_of(db: &Db, server: &str) -> String {
+    let row = SqlGameServerRepo::new(db.clone())
+        .get(server)
+        .await
+        .unwrap();
+    let grant = SqlGrantRepo::new(db.clone())
+        .owner_of("server", server)
+        .await
+        .unwrap();
+    assert_eq!(
+        row.owner_id, grant,
+        "the server row and the owner grant agree"
+    );
+    grant.expect("an owner")
+}
+
+/// Check a transfer by the admin without running it.
+async fn checked<'a>(
+    world: &'a World,
+    admin: &'a Authz,
+    server: &str,
+    to: &str,
+) -> ServerTransfer<'a> {
+    let row = SqlGameServerRepo::new(world.db().clone())
+        .get(server)
+        .await
+        .unwrap();
+    let ip = "192.0.2.9".parse().unwrap();
+    ServerTransfer::check(&world.app.state, admin, row, to, ip)
+        .await
+        .unwrap()
+}
+
+async fn admin_authz(world: &World) -> Authz {
+    let admin = &world.admin.0;
+    let grants = EffectiveGrants::load(world.db(), &admin.id).await.unwrap();
+    Authz::for_user(admin, Arc::new(grants))
+}
+
+fn recorded(world: &World, action: &str) -> usize {
+    let actions = world.app.audit.actions();
+    actions.iter().filter(|a| **a == action).count()
 }
 
 async fn ledger_matches_balance(db: &Db, user: &str) -> i64 {
@@ -729,7 +817,10 @@ async fn ownership_transfer_moves_the_cost() {
         )
         .await;
         assert_eq!(server["owner_id"], admin.as_str());
+        assert_eq!(owner_of(&db, &id).await, admin);
         assert_eq!(ledger_matches_balance(&db, &admin).await, 1);
+        assert_eq!(ledger_matches_balance(&db, &heir).await, 0);
+        assert_eq!(recorded(&world, "grant.owner_transfer"), 0);
 
         // Once they can, the cost moves.
         send(
@@ -786,7 +877,7 @@ async fn ownership_transfer_moves_the_cost() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_failed_transfer_gives_the_cost_back_to_the_account_that_paid() {
+async fn a_transfer_that_does_not_happen_keeps_the_account_that_paid() {
     with_each_backend(|db, _| async move {
         let world = setup(db.clone()).await;
         let (_port, handle) = serve(&world).await;
@@ -828,8 +919,7 @@ async fn a_failed_transfer_gives_the_cost_back_to_the_account_that_paid() {
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
         assert_eq!(ledger_matches_balance(&db, &admin).await, 1);
 
-        // Ownership cannot go to a service account; the cost returns to the admin, not the
-        // current owner.
+        // Ownership cannot go to a service account; the admin stays the one who paid.
         settings(&world, json!({ "currency.transfer_moves_cost": true })).await;
         let (status, body) = send(
             &world,
@@ -842,6 +932,20 @@ async fn a_failed_transfer_gives_the_cost_back_to_the_account_that_paid() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(ledger_matches_balance(&db, &admin).await, 1);
         assert_eq!(ledger_matches_balance(&db, &heir).await, 0);
+
+        // Naming the current owner is no transfer, so the cost does not move either.
+        let (status, body) = send(
+            &world,
+            Who::Admin,
+            Method::POST,
+            &owner_path,
+            Some(json!({ "user_id": heir })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert_eq!(recorded(&world, "grant.owner_transfer"), 1);
+        assert_eq!(ledger_matches_balance(&db, &admin).await, 1);
+        assert_eq!(ledger_matches_balance(&db, &heir).await, 0);
         let (l, server) = (Ledger::new(db.clone()), id.clone());
         let refunded = Ledger::new(db.clone())
             .transaction(move |tx| {
@@ -851,6 +955,133 @@ async fn a_failed_transfer_gives_the_cost_back_to_the_account_that_paid() {
             .unwrap()
             .expect("refund");
         assert_eq!(refunded.user_id, admin);
+        woven_session::stop(&world, handle).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transfer_that_fails_after_the_cost_moved_changes_nothing() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db.clone()).await;
+        let (_port, handle) = serve(&world).await;
+        let host = Identity::enroll(&world, 56).await.host_id.clone();
+        charge_two(&world, &[], 0).await;
+        let id = paid_server(&world, &host, "Failing").await;
+        let (admin, heir) = (world.admin.0.id.clone(), world.unrelated.0.id.clone());
+        let path = format!("{SERVERS}/{id}/owner");
+        let transfer = || {
+            send(
+                &world,
+                Who::Admin,
+                Method::POST,
+                &path,
+                Some(json!({ "user_id": heir })),
+            )
+        };
+        let grants = SqlGrantRepo::new(db.clone());
+        let before = grants.for_scope("server", &id).await.unwrap();
+
+        // The owner column is written last, after the grant and the cost.
+        authz::refuse_owner_changes(&db, "game_servers").await;
+        let (status, body) = transfer().await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        assert_eq!(owner_of(&db, &id).await, admin);
+        assert_eq!(grants.for_scope("server", &id).await.unwrap(), before);
+        assert_eq!(ledger_matches_balance(&db, &admin).await, 1);
+        let repo = SqlCurrencyRepo::new(db.clone());
+        assert_eq!(repo.count(&heir).await.unwrap(), 0);
+        assert_eq!(repo.balance(&heir).await.unwrap(), None);
+        assert_eq!(recorded(&world, "grant.owner_transfer"), 0);
+        assert_eq!(recorded(&world, "currency.transfer"), 0);
+
+        authz::allow_owner_changes(&db, "game_servers").await;
+        let (status, body) = transfer().await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+        assert_eq!(owner_of(&db, &id).await, heir);
+        assert_eq!(ledger_matches_balance(&db, &admin).await, 3);
+        assert_eq!(ledger_matches_balance(&db, &heir).await, 1);
+        woven_session::stop(&world, handle).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn of_two_transfers_at_once_one_wins_and_pays() {
+    with_each_backend(|db, _| async move {
+        const SERVERS: i64 = 4;
+        let world = setup(db.clone()).await;
+        let (_port, handle) = serve(&world).await;
+        let host = Identity::enroll(&world, 57).await.host_id.clone();
+        let (admin, left, right) = (
+            world.admin.0.id.clone(),
+            world.unrelated.0.id.clone(),
+            world.other_owner.0.id.clone(),
+        );
+        charge_two(&world, &[&admin, &left, &right], 20).await;
+        let authz = admin_authz(&world).await;
+        for n in 0..SERVERS {
+            let id = paid_server(&world, &host, &format!("Raced {n}")).await;
+            let to_left = checked(&world, &authz, &id, &left).await;
+            let to_right = checked(&world, &authz, &id, &right).await;
+            // The second one waits for the first and sees its owner, so the unique owner index is
+            // never what refuses it.
+            let late = |why: &str| why.contains("owner was changed");
+            let outcome = tokio::join!(to_left.commit(), to_right.commit());
+            let winner = match outcome {
+                (Ok(true), Err(ApiError::Conflict(why))) if late(&why) => &left,
+                (Err(ApiError::Conflict(why)), Ok(true)) if late(&why) => &right,
+                other => panic!("one transfer wins and the other conflicts: {other:?}"),
+            };
+            assert_eq!(&owner_of(&db, &id).await, winner);
+        }
+        // Every cost went back to the admin once and was paid by one of the two.
+        assert_eq!(ledger_matches_balance(&db, &admin).await, 23);
+        let paid = 2 * 23
+            - ledger_matches_balance(&db, &left).await
+            - ledger_matches_balance(&db, &right).await;
+        assert_eq!(paid, 2 * SERVERS);
+        let moved = usize::try_from(SERVERS).unwrap();
+        assert_eq!(recorded(&world, "grant.owner_transfer"), moved);
+        assert_eq!(recorded(&world, "currency.transfer"), moved);
+        woven_session::stop(&world, handle).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn servers_swapped_at_once_both_move_their_cost() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db.clone()).await;
+        let (_port, handle) = serve(&world).await;
+        let host = Identity::enroll(&world, 58).await.host_id.clone();
+        let (admin, left, right) = (
+            world.admin.0.id.clone(),
+            world.unrelated.0.id.clone(),
+            world.other_owner.0.id.clone(),
+        );
+        charge_two(&world, &[&admin, &left, &right], 20).await;
+        let authz = admin_authz(&world).await;
+        let first = paid_server(&world, &host, "First").await;
+        let second = paid_server(&world, &host, "Second").await;
+        for (server, to) in [(&first, &left), (&second, &right)] {
+            let moved = checked(&world, &authz, server, to).await.commit().await;
+            assert!(moved.unwrap());
+        }
+        // Each pair pays into the balance the other one takes from.
+        let (mut a, mut b) = (&left, &right);
+        for _ in 0..10 {
+            let there = checked(&world, &authz, &first, b).await;
+            let back = checked(&world, &authz, &second, a).await;
+            let (there, back) = tokio::join!(there.commit(), back.commit());
+            assert!(there.unwrap() && back.unwrap());
+            assert_eq!(&owner_of(&db, &first).await, b);
+            assert_eq!(&owner_of(&db, &second).await, a);
+            std::mem::swap(&mut a, &mut b);
+        }
+        assert_eq!(ledger_matches_balance(&db, &left).await, 21);
+        assert_eq!(ledger_matches_balance(&db, &right).await, 21);
+        assert_eq!(ledger_matches_balance(&db, &admin).await, 23);
         woven_session::stop(&world, handle).await;
     })
     .await;

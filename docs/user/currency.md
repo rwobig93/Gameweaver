@@ -32,7 +32,7 @@ The balance shows in the top bar. Select it for your **History**
 
 - Creating a server on someone else's host costs the game's price. The wizard shows it and grays out hosts you cannot pay for
 - Deleting the server refunds it once
-- Transferring a server refunds the old owner and charges the new one. A new owner who cannot pay is refused
+- Transferring a server refunds the old owner and charges the new one. A new owner who cannot pay is refused, and the server and both balances stay as they were
 
 A balance never goes below zero
 

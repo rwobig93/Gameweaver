@@ -674,6 +674,54 @@ pub async fn set_owner(db: &Db, scope: &Scope, user_id: &str) {
         .unwrap();
 }
 
+/// Make the database refuse every change of the owner column of `table`, until
+/// [`allow_owner_changes`].
+pub async fn refuse_owner_changes(db: &Db, table: &str) {
+    match db {
+        Db::Sqlite(p) => {
+            let sql = format!(
+                "CREATE TRIGGER refuse_owner BEFORE UPDATE OF owner_id ON {table} \
+                 BEGIN SELECT RAISE(ABORT, 'refused by the test'); END"
+            );
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                .execute(&p.writer)
+                .await
+                .unwrap();
+        }
+        Db::Postgres(p) => {
+            let sql = format!(
+                "CREATE FUNCTION refuse_owner() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN RAISE EXCEPTION 'refused by the test'; END $$; \
+                 CREATE TRIGGER refuse_owner BEFORE UPDATE OF owner_id ON {table} \
+                 FOR EACH ROW EXECUTE FUNCTION refuse_owner()"
+            );
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                .execute(&p.pool)
+                .await
+                .unwrap();
+        }
+    }
+}
+
+/// Undo [`refuse_owner_changes`].
+pub async fn allow_owner_changes(db: &Db, table: &str) {
+    match db {
+        Db::Sqlite(p) => {
+            sqlx::raw_sql("DROP TRIGGER refuse_owner")
+                .execute(&p.writer)
+                .await
+                .unwrap();
+        }
+        Db::Postgres(p) => {
+            let sql = format!("DROP TRIGGER refuse_owner ON {table}; DROP FUNCTION refuse_owner()");
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                .execute(&p.pool)
+                .await
+                .unwrap();
+        }
+    }
+}
+
 /// Path patterns the router serves, read from its `Debug` output (axum offers no route
 /// listing). Fails when the format changes so the coverage check never passes vacuously.
 pub fn router_paths<S>(router: &axum::Router<S>) -> BTreeSet<String> {

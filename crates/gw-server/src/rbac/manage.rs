@@ -1075,16 +1075,16 @@ impl<'a> Rbac<'a> {
         Ok(())
     }
 
-    /// Transfer ownership of `scope` to `new_owner_id`. Only the current owner or an Admin
-    /// may; Permission-level holders never can. The new owner gets the Admin level there and
-    /// the previous owner's owner row is removed.
-    pub async fn transfer_owner(
+    /// Check a transfer of `scope` to `new_owner_id`. Only the current owner or an Admin may;
+    /// Permission-level holders never can. Nothing changes until [`OwnerTransfer::apply_in`]
+    /// runs; call [`Self::owner_transferred`] once its transaction committed.
+    pub async fn check_transfer(
         &self,
         authz: &Authz,
         scope: &Scope,
         new_owner_id: &str,
         ip: IpAddr,
-    ) -> Result<(), ApiError> {
+    ) -> Result<OwnerTransfer, ApiError> {
         authz.authorize(scope.kind().view_verb(), Some(scope))?;
         let key = scope.key();
         if !authz.is_admin() && !authz.grants.owns(key) {
@@ -1107,15 +1107,28 @@ impl<'a> Rbac<'a> {
             .owner_of(key.kind.as_str(), &key.id)
             .await
             .map_err(db_error)?;
-        let (repo, row) = (
-            self.grants(),
-            owner_row(key, &owner.id, authz.account_id().unwrap_or("system")),
-        );
-        self.db
-            .tx(move |tx| Box::pin(async move { repo.set_owner_in(tx, &row).await }))
-            .await
-            .map_err(db_error)?;
-        for user in previous.iter().chain(std::iter::once(&owner.id)) {
+        // Cached grants can still name an account whose ownership just went to another one.
+        if !authz.is_admin() && previous.as_deref() != authz.account_id() {
+            return Err(transfer_error(DbError::VersionConflict));
+        }
+        Ok(OwnerTransfer {
+            grants: self.grants(),
+            row: owner_row(key, &owner.id, authz.account_id().unwrap_or("system")),
+            key: key.clone(),
+            previous,
+            new_owner: owner.id,
+        })
+    }
+
+    /// Drop the cached grants of both accounts and audit `transfer`, after its transaction
+    /// committed with a new owner.
+    pub fn owner_transferred(&self, authz: &Authz, transfer: &OwnerTransfer, ip: IpAddr) {
+        let key = &transfer.key;
+        for user in transfer
+            .previous
+            .iter()
+            .chain(std::iter::once(&transfer.new_owner))
+        {
             self.invalidate(&Invalidation::User(user.clone()));
         }
         self.audit(
@@ -1125,9 +1138,59 @@ impl<'a> Rbac<'a> {
                 (key.kind.as_str(), &key.id),
                 Some(ip),
             )
-            .summary(format!("new owner {}", owner.id)),
+            .summary(format!("new owner {}", transfer.new_owner)),
         );
-        Ok(())
+    }
+}
+
+/// A checked ownership transfer, see [`Rbac::check_transfer`].
+#[derive(Debug, Clone)]
+pub struct OwnerTransfer {
+    grants: SqlGrantRepo,
+    row: GrantRow,
+    key: ScopeKey,
+    previous: Option<String>,
+    new_owner: String,
+}
+
+impl OwnerTransfer {
+    /// The account that gets the entity.
+    pub fn new_owner(&self) -> &str {
+        &self.new_owner
+    }
+
+    /// Move the owner row: the new owner gets the Admin level and the previous owner's owner
+    /// row is removed. `false` without a change when the account already owns the entity; the
+    /// caller then changes nothing else either. [`DbError::VersionConflict`] when the owner is
+    /// no longer the one the transfer was checked against.
+    ///
+    /// Lock the entity's row in `tx` first, so two transfers run one after another.
+    pub async fn apply_in(&self, tx: &mut Tx) -> Result<bool, DbError> {
+        let current = self
+            .grants
+            .owner_of_in(tx, self.key.kind.as_str(), &self.key.id)
+            .await?;
+        if current != self.previous {
+            return Err(DbError::VersionConflict);
+        }
+        if current.as_deref() == Some(self.new_owner.as_str()) {
+            return Ok(false);
+        }
+        self.grants.set_owner_in(tx, &self.row).await?;
+        Ok(true)
+    }
+}
+
+/// Map a failed transfer transaction to what the caller sees.
+pub fn transfer_error(error: DbError) -> ApiError {
+    match error {
+        DbError::VersionConflict => {
+            ApiError::Conflict("the owner was changed by another request, try again".into())
+        }
+        DbError::Conflict => {
+            ApiError::Conflict("the change conflicts with another request, try again".into())
+        }
+        other => db_error(other),
     }
 }
 

@@ -299,7 +299,9 @@ impl Ledger {
     }
 
     /// Move the open charge of an entity to `to`: the payer gets it back and `to` pays it.
-    /// `None` when the entity has no open charge or `to` already pays it.
+    /// `None` when the entity has no open charge or `to` already pays it. Both balances change
+    /// in the order of their account ids, so two moves in opposite directions wait for each
+    /// other instead of deadlocking on PostgreSQL.
     pub async fn move_charge_in(
         &self,
         tx: &mut Tx,
@@ -315,7 +317,7 @@ impl Ledger {
         if charge.user_id == to {
             return Ok(None);
         }
-        let cost = charge.amount.saturating_neg();
+        let (cost, from) = (charge.amount.saturating_neg(), charge.user_id.as_str());
         self.open_in(tx, to, starting).await?;
         let entry =
             |user: &str, kind: &'static str, amount: i64, refund_of: Option<String>| Entry {
@@ -328,27 +330,19 @@ impl Ledger {
                 actor_id: actor_id.map(str::to_owned),
                 note: String::new(),
             };
-        let Some(inn) = self
-            .apply_in(tx, &entry(to, KIND_TRANSFER_IN, charge.amount, None))
-            .await?
-        else {
-            return Ok(None);
+        let inn = entry(to, KIND_TRANSFER_IN, charge.amount, None);
+        let out = entry(from, KIND_TRANSFER_OUT, cost, Some(charge.id.clone()));
+        let (inn, out) = if to < from {
+            let inn = self.apply_in(tx, &inn).await?;
+            (inn, self.apply_in(tx, &out).await?)
+        } else {
+            let out = self.apply_in(tx, &out).await?;
+            (self.apply_in(tx, &inn).await?, out)
         };
-        let Some(out) = self
-            .apply_in(
-                tx,
-                &entry(
-                    &charge.user_id,
-                    KIND_TRANSFER_OUT,
-                    cost,
-                    Some(charge.id.clone()),
-                ),
-            )
-            .await?
-        else {
+        match (out, inn) {
+            (Some(out), Some(inn)) => Ok(Some(Moved { out, inn })),
             // Another transfer or refund consumed the charge first; undo this attempt.
-            return Err(LedgerError::ChargeMoved);
-        };
-        Ok(Some(Moved { out, inn }))
+            _ => Err(LedgerError::ChargeMoved),
+        }
     }
 }

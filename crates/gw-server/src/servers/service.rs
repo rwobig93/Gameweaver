@@ -27,7 +27,7 @@ use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::profiles::{KIND_SERVER, KIND_SHARED, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::repo::secrets::SecretRow;
-use gw_db::{Db, DbError};
+use gw_db::{Db, DbError, Tx};
 use gw_gamedef::{Definition, Os, Placeholder, ProfileOverlay, TextRule};
 use gw_protocol::command::{CommandKind, ConfigFile, ConfigScope, DesiredServer};
 use gw_protocol::envelope::capability;
@@ -2052,18 +2052,22 @@ impl ServerService {
         Ok(())
     }
 
-    /// Record `owner_id` as the owner of `row` after the owner grant moved.
-    pub async fn record_owner(&self, row: &GameServerRow, owner_id: &str) -> Result<(), ApiError> {
-        let (repo, id, owner, at) = (
-            self.repo.clone(),
-            row.id.clone(),
-            owner_id.to_owned(),
-            timestamp(now()),
-        );
-        self.db
-            .tx(move |tx| Box::pin(async move { repo.set_owner_in(tx, &id, &owner, &at).await }))
+    /// Lock the row of `server_id` for a change of its owner.
+    pub(super) async fn lock_owner_in(&self, tx: &mut Tx, server_id: &str) -> Result<(), DbError> {
+        self.repo.lock_in(tx, server_id).await
+    }
+
+    /// Record `owner_id` as the owner of `server_id`, in the transaction that moves the owner
+    /// grant.
+    pub(super) async fn record_owner_in(
+        &self,
+        tx: &mut Tx,
+        server_id: &str,
+        owner_id: &str,
+    ) -> Result<(), DbError> {
+        self.repo
+            .set_owner_in(tx, server_id, owner_id, &timestamp(now()))
             .await
-            .map_err(db_error)
     }
 
     /// Audit an event by the server itself about `server_id`.

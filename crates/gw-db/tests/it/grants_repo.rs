@@ -201,6 +201,13 @@ repo_suite!(grant_repo_suite, |db: Db| async move {
         Err(DbError::Conflict)
     ));
     set_owner(&db, second).await.expect("transfer");
+    let inside = repo.clone();
+    assert_eq!(
+        db.tx(move |tx| Box::pin(async move { inside.owner_of_in(tx, "server", "s-1").await }))
+            .await
+            .expect("owner inside a transaction"),
+        Some(bob.clone())
+    );
     assert_eq!(
         repo.owner_of("server", "s-1").await.expect("owner"),
         Some(bob.clone())

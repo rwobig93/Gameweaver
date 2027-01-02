@@ -16,9 +16,9 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use anyhow::Context;
-use gw_db::DbError;
 use gw_db::repo::currency::{CurrencyRepo, TransactionRow};
 use gw_db::repo::game_servers::GameServerRow;
+use gw_db::{DbError, Tx};
 use serde_json::json;
 
 pub use ledger::{Entry, Ledger, LedgerError, MAX_AMOUNT, Moved};
@@ -336,68 +336,47 @@ impl Currency {
         })
     }
 
-    /// Move the cost of `server` to `new_owner` before ownership changes. 402 when the new
-    /// owner cannot pay; 409 when another request consumed the charge first. Returns the
-    /// two ledger rows when something moved, the first naming the account that had paid.
-    pub async fn move_cost(
+    /// Move the cost of `server_id` to `new_owner` in the transaction that changes the owner.
+    /// `None` when nothing moves: no open charge, the new owner already pays it, or `config`
+    /// has the currency or the move switched off. [`LedgerError::Insufficient`] when the new
+    /// owner cannot pay. Call [`Self::cost_moved`] after the commit.
+    pub async fn move_cost_in(
         &self,
-        authz: Option<&Authz>,
-        server: &GameServerRow,
+        tx: &mut Tx,
+        config: &Config,
+        server_id: &str,
         new_owner: &str,
-        ip: Option<IpAddr>,
-    ) -> Result<Option<Moved>, ApiError> {
-        let config = self.config();
+        actor_id: Option<&str>,
+    ) -> Result<Option<Moved>, LedgerError> {
         if !config.enabled || !config.transfer_moves_cost {
             return Ok(None);
         }
-        let (ledger, id, to, actor, starting) = (
-            self.ledger.clone(),
-            server.id.clone(),
-            new_owner.to_owned(),
-            authz.and_then(|a| a.account_id()).map(str::to_owned),
-            config.starting_balance,
-        );
-        let moved = self
-            .ledger
-            .transaction(move |tx| {
-                Box::pin(async move {
-                    ledger
-                        .move_charge_in(
-                            tx,
-                            ledger::ENTITY_SERVER,
-                            &id,
-                            &to,
-                            actor.as_deref(),
-                            starting,
-                        )
-                        .await
-                })
-            })
+        self.ledger
+            .move_charge_in(
+                tx,
+                ledger::ENTITY_SERVER,
+                server_id,
+                new_owner,
+                actor_id,
+                config.starting_balance,
+            )
             .await
-            .map_err(|e| match e {
-                LedgerError::Db(DbError::Conflict) => ApiError::not_found("no such user"),
-                other => policy::api_error(other, &config.name),
-            })?;
-        let Some(moved) = moved else {
-            return Ok(None);
-        };
-        let mut event = AuditEvent::new(
-            "currency.transfer",
-            authz.map_or(AuditActor::System { name: "currency" }, audit_actor),
-        )
-        .target("server", &server.id)
-        .summary(format!(
-            "moved the cost of server {} ({}) from user {} to user {}",
-            crate::audit::summary::label(&server.name),
-            moved.inn.amount.abs(),
-            moved.out.user_id,
-            moved.inn.user_id
-        ));
-        if let Some(ip) = ip {
-            event = event.ip(ip);
-        }
-        self.auth.audit(event);
-        Ok(Some(moved))
+    }
+
+    /// Audit a cost that moved with the ownership of `server`.
+    pub fn cost_moved(&self, authz: &Authz, server: &GameServerRow, moved: &Moved, ip: IpAddr) {
+        self.auth.audit(
+            AuditEvent::new("currency.transfer", audit_actor(authz))
+                .target("server", &server.id)
+                .ip(ip)
+                .summary(format!(
+                    "moved the cost of server {} ({}) from user {} to user {}",
+                    crate::audit::summary::label(&server.name),
+                    moved.inn.amount.abs(),
+                    moved.out.user_id,
+                    moved.inn.user_id
+                )),
+        );
     }
 
     /// Give back the open charge of a removed server, once.

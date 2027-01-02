@@ -18,6 +18,7 @@ pub mod license;
 pub mod limits;
 pub mod logs;
 pub mod metrics;
+pub mod ownership;
 pub mod ports;
 pub mod required_values;
 pub mod schedules;

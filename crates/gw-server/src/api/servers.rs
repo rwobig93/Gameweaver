@@ -37,11 +37,11 @@ use crate::auth::tokens::require_session;
 use crate::catalog::profiles::ProfileRules;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
-use crate::rbac::manage::Rbac;
 use crate::rbac::{Authz, Policy, Routes, Verb};
 use crate::servers::ServerService;
 use crate::servers::create::CreateRequest;
 use crate::servers::limits::ServerLimits;
+use crate::servers::ownership::ServerTransfer;
 use crate::servers::required_values::field_of;
 use crate::servers::service::{
     DeleteOutcome, PasswordChange, PasswordKind, PatchOutcome, ServerAction, ServerPatch,
@@ -1304,7 +1304,8 @@ struct NewOwner {
 }
 
 /// Transfer ownership of the server. Only its owner or an Admin may; the new owner gets the
-/// Admin level on it and the previous owner loses theirs.
+/// Admin level on it and the previous owner loses theirs. What the server cost moves along
+/// when `currency.transfer_moves_cost` is on. Naming the current owner changes nothing.
 #[utoipa::path(
     post,
     path = "/api/v1/servers/{id}/owner",
@@ -1331,31 +1332,10 @@ async fn transfer_owner(
 ) -> Result<StatusCode, ApiError> {
     let servers = state.servers()?;
     let row = servers.authorized(&authz, &id, VIEW).await?;
-    let rbac = Rbac::new(&state)?;
-    let currency = crate::currency::Currency::of(&state)?;
-    let scope = scope_of(&row);
-    let moved = if authz.is_admin() || authz.grants.owns(scope.key()) {
-        currency
-            .move_cost(Some(&authz), &row, &body.user_id, Some(ip.addr))
-            .await?
-    } else {
-        None
-    };
-    if let Err(error) = rbac
-        .transfer_owner(&authz, &scope, &body.user_id, ip.addr)
-        .await
-    {
-        // The cost goes back to the account that paid it, which need not be the owner.
-        if let Some(moved) = moved
-            && let Err(undo) = currency
-                .move_cost(Some(&authz), &row, &moved.out.user_id, Some(ip.addr))
-                .await
-        {
-            tracing::warn!(%undo, server = %row.id, "cannot give back the cost of a failed ownership transfer");
-        }
-        return Err(error);
-    }
-    servers.record_owner(&row, &body.user_id).await?;
+    ServerTransfer::check(&state, &authz, row, &body.user_id, ip.addr)
+        .await?
+        .commit()
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

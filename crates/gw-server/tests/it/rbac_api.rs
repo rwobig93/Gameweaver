@@ -7,13 +7,13 @@ use crate::{auth_support, authz, harness};
 use auth_support::{Call, Reply, all_sessions};
 use authz::{Case, Ctx, Relation, Who, World, authz_cases, case, insert_grant};
 use axum::http::{Method, StatusCode};
-use gw_db::repo::grants::{GLOBAL_SCOPE, GrantPrincipal};
+use gw_db::repo::grants::{GLOBAL_SCOPE, GrantPrincipal, GrantRepo, SqlGrantRepo};
 use gw_db::repo::roles::{ADMIN_ROLE_ID, USER_ROLE_ID, VIEWER_ROLE_ID};
 use gw_server::audit::AuditOutcome;
 use gw_server::auth::AuthError;
 use gw_server::auth::accounts::Accounts;
 use gw_server::rbac::catalog::{Level, Verb};
-use gw_server::rbac::manage::Rbac;
+use gw_server::rbac::manage::{OwnerTransfer, Rbac, transfer_error};
 use gw_server::rbac::scope::Scope;
 use gw_server::rbac::{Authz, EffectiveGrants};
 use harness::with_each_backend;
@@ -890,6 +890,14 @@ async fn built_in_roles_are_protected_and_require_no_mfa() {
     .await;
 }
 
+async fn apply(world: &World, transfer: &OwnerTransfer) -> Result<bool, gw_db::DbError> {
+    let transfer = transfer.clone();
+    world
+        .db()
+        .tx(move |tx| Box::pin(async move { transfer.apply_in(tx).await }))
+        .await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ownership_transfers_only_through_owner_or_admin() {
     with_each_backend(|db, _| async move {
@@ -901,20 +909,23 @@ async fn ownership_transfers_only_through_owner_or_admin() {
         let member = world.fresh_member().await;
         let holder = authz_for(&world, &world.levels[&Level::Permission].0).await;
         let refused = rbac
-            .transfer_owner(&holder, &scope, &member, ip)
+            .check_transfer(&holder, &scope, &member, ip)
             .await
             .unwrap_err();
         assert_eq!(refused.code(), "grant_exceeds_actor");
         let stranger = authz_for(&world, &world.unrelated.0).await;
         let hidden = rbac
-            .transfer_owner(&stranger, &scope, &member, ip)
+            .check_transfer(&stranger, &scope, &member, ip)
             .await
             .unwrap_err();
         assert_eq!(hidden.code(), "not_found");
         let owner = authz_for(&world, &world.owner.0).await;
-        rbac.transfer_owner(&owner, &scope, &member, ip)
+        let transfer = rbac
+            .check_transfer(&owner, &scope, &member, ip)
             .await
             .unwrap();
+        assert!(apply(&world, &transfer).await.unwrap());
+        rbac.owner_transferred(&owner, &transfer, ip);
         let new_owner = EffectiveGrants::load(world.db(), &member).await.unwrap();
         assert!(new_owner.owns(scope.key()));
         assert!(new_owner.has(Verb::ServerDelete, Some(&scope)));
@@ -926,6 +937,56 @@ async fn ownership_transfers_only_through_owner_or_admin() {
         let bare = Scope::server(world.entities.server_own.clone());
         assert!(!old_owner.has(Verb::ServerView, Some(&bare)));
         assert!(old_owner.has(Verb::ServerView, Some(&scope)));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transfer_is_refused_when_the_owner_changed_since_its_check() {
+    with_each_backend(|db, _| async move {
+        let world = World::new(db).await;
+        let rbac = Rbac::new(&world.app.state).unwrap();
+        let grants = SqlGrantRepo::new(world.db().clone());
+        let ip = "192.0.2.9".parse().unwrap();
+        let server = world.entities.server_own.clone();
+        let scope = Scope::server(server.clone());
+        let (first, second) = (world.fresh_member().await, world.fresh_member().await);
+        let admin = authz_for(&world, &world.admin.0).await;
+        let owner = authz_for(&world, &world.owner.0).await;
+
+        // Naming the current owner keeps even the grant row.
+        let before = grants.for_scope("server", &server).await.unwrap();
+        let same = rbac
+            .check_transfer(&admin, &scope, &world.owner.0.id, ip)
+            .await
+            .unwrap();
+        assert!(!apply(&world, &same).await.unwrap());
+        assert_eq!(grants.for_scope("server", &server).await.unwrap(), before);
+
+        let to_first = rbac
+            .check_transfer(&admin, &scope, &first, ip)
+            .await
+            .unwrap();
+        let to_second = rbac
+            .check_transfer(&owner, &scope, &second, ip)
+            .await
+            .unwrap();
+        assert!(apply(&world, &to_first).await.unwrap());
+        let late = transfer_error(apply(&world, &to_second).await.unwrap_err());
+        assert_eq!(late.code(), "conflict");
+        assert_eq!(
+            grants.owner_of("server", &server).await.unwrap(),
+            Some(first.clone())
+        );
+        let loser = EffectiveGrants::load(world.db(), &second).await.unwrap();
+        assert!(!loser.owns(scope.key()));
+
+        // Grants cached before the change still name the previous owner.
+        let stale = rbac
+            .check_transfer(&owner, &scope, &second, ip)
+            .await
+            .unwrap_err();
+        assert_eq!(stale.code(), "conflict");
     })
     .await;
 }

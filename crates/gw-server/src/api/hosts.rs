@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
+use gw_db::repo::host_allotment::{HostAllotmentRepo, SqlHostAllotmentRepo};
 use gw_db::repo::host_metrics::{HostMetricsRepo, HostMetricsRow, SqlHostMetricsRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, HostTelemetryRepo, HostTelemetryRow, SqlHostRepo};
 use gw_db::repo::woven_certs::{SqlWovenCertRepo, WovenCertRepo};
@@ -21,14 +22,14 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 
 use super::auth::JsonBody;
 use super::list::{ListDoc, ListPage, ListParams, ListQuery, ListSpec, SortDir};
-use super::openapi::{BadRequest, Forbidden, NotFound, Unauthorized};
+use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use super::permission_summary::PermissionSummary;
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, parse_timestamp, timestamp};
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
-use crate::rbac::manage::{Rbac, audit_actor};
+use crate::rbac::manage::{Rbac, audit_actor, transfer_error};
 use crate::rbac::{Authz, Policy, Routes, Scope, Verb};
 use crate::servers::ports::MIN_PORT;
 use crate::woven::hosts::Hosts;
@@ -702,7 +703,8 @@ fn clean_port_ranges(raw: &str) -> Result<String, ApiError> {
 }
 
 /// Rename a host, set its port ranges or transfer its ownership. Needs `host.manage` on the
-/// host; transferring ownership also needs to be its owner or an Admin.
+/// host; transferring ownership also needs to be its owner or an Admin. All of it applies or
+/// none of it, and naming the current owner changes nothing.
 #[utoipa::path(
     patch,
     path = "/api/v1/hosts/{id}",
@@ -717,6 +719,7 @@ fn clean_port_ranges(raw: &str) -> Result<String, ApiError> {
         Unauthorized,
         Forbidden,
         NotFound,
+        Conflict,
     ),
 )]
 async fn patch(
@@ -740,35 +743,49 @@ async fn patch(
         .as_deref()
         .map(clean_port_ranges)
         .transpose()?;
-    if let Some(owner) = &body.owner_id {
-        Rbac::new(&state)?
-            .transfer_owner(&authz, &Scope::host(host.id.clone()), owner, ip.addr)
-            .await?;
-    }
+    let rbac = Rbac::new(&state)?;
+    let transfer = match &body.owner_id {
+        Some(owner) => Some(
+            rbac.check_transfer(&authz, &Scope::host(host.id.clone()), owner, ip.addr)
+                .await?,
+        ),
+        None => None,
+    };
     let db = state.db()?.clone();
-    let (repo, host_id, owner, edit_name, edit_ranges) = (
+    let (repo, allotments, host_id, new_owner, edit_name, edit_ranges) = (
         SqlHostRepo::new(db.clone()),
+        SqlHostAllotmentRepo::new(db.clone()),
         host.id.clone(),
-        body.owner_id.clone(),
+        transfer.clone(),
         name.clone(),
         ranges.clone(),
     );
-    db.tx(move |tx| {
-        Box::pin(async move {
-            if let Some(name) = &edit_name {
-                repo.set_name_in(tx, &host_id, name).await?;
-            }
-            if let Some(ranges) = &edit_ranges {
-                repo.set_port_ranges_in(tx, &host_id, ranges).await?;
-            }
-            if let Some(owner) = &owner {
-                repo.set_owner_in(tx, &host_id, owner).await?;
-            }
-            Ok(())
+    let transferred = db
+        .tx(move |tx| {
+            Box::pin(async move {
+                let mut transferred = false;
+                if let Some(transfer) = &new_owner {
+                    allotments.lock_in(tx, &host_id).await?;
+                    transferred = transfer.apply_in(tx).await?;
+                    if transferred {
+                        repo.set_owner_in(tx, &host_id, transfer.new_owner())
+                            .await?;
+                    }
+                }
+                if let Some(name) = &edit_name {
+                    repo.set_name_in(tx, &host_id, name).await?;
+                }
+                if let Some(ranges) = &edit_ranges {
+                    repo.set_port_ranges_in(tx, &host_id, ranges).await?;
+                }
+                Ok(transferred)
+            })
         })
-    })
-    .await
-    .map_err(ApiError::internal)?;
+        .await
+        .map_err(transfer_error)?;
+    if let Some(transfer) = transfer.as_ref().filter(|_| transferred) {
+        rbac.owner_transferred(&authz, transfer, ip.addr);
+    }
     let renamed = name.as_ref().filter(|new| **new != host.name);
     let object = match renamed {
         Some(new) => format!(
@@ -783,15 +800,17 @@ async fn patch(
         &[
             ("name", renamed.is_some()),
             ("port ranges", ranges.is_some()),
-            ("owner", body.owner_id.is_some()),
+            ("owner", transferred),
         ],
     );
-    state.auth.audit(
-        AuditEvent::new("host.update", audit_actor(&authz))
-            .target("host", &host.id)
-            .ip(ip.addr)
-            .summary(summary),
-    );
+    if name.is_some() || ranges.is_some() || transferred {
+        state.auth.audit(
+            AuditEvent::new("host.update", audit_actor(&authz))
+                .target("host", &host.id)
+                .ip(ip.addr)
+                .summary(summary),
+        );
+    }
     let row = SqlHostRepo::new(state.db()?.clone())
         .get(&host.id)
         .await

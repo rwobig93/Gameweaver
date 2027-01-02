@@ -10,7 +10,9 @@ use std::time::Duration;
 use auth_support::Call;
 use authz::{Relation, Who, World, authz_cases, case};
 use axum::http::{Method, StatusCode};
+use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::host_metrics::{HostMetricsRepo, HostMetricsRow, SqlHostMetricsRepo};
+use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
 use gw_protocol::envelope::Body;
 use gw_protocol::event::Event;
 use gw_protocol::inventory::{InstallKind, Inventory, WovenBuild};
@@ -616,6 +618,85 @@ async fn a_host_is_renamed_and_its_port_ranges_and_owner_change() {
             unknown.status == StatusCode::NOT_FOUND || unknown.status == StatusCode::BAD_REQUEST,
             "{unknown:?}"
         );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_transfer_applies_as_a_whole_or_not_at_all() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db.clone()).await;
+        let host = world.entities.host_own.clone();
+        let owner = world.owner.0.id.clone();
+        let (left, right) = (world.unrelated.0.id.clone(), world.other_owner.0.id.clone());
+        let cookie = world.session_for(Who::Admin).await.unwrap();
+        let owner_cookie = world.session_for(Who::Owner).await.unwrap();
+        let patch_as = |cookie: &str, body: Value| {
+            let call = Call::new(Method::PATCH, &format!("{HOSTS}/{host}"))
+                .cookie(cookie)
+                .json(body);
+            world.app.send(call.build())
+        };
+        let patch = |body: Value| patch_as(&cookie, body);
+        let (hosts, grants) = (SqlHostRepo::new(db.clone()), SqlGrantRepo::new(db.clone()));
+        let owned_by = async || {
+            let (row, grant) = (
+                hosts.get(&host).await.unwrap(),
+                grants.owner_of("host", &host).await.unwrap(),
+            );
+            assert_eq!(
+                row.owner_id, grant,
+                "the host row and the owner grant agree"
+            );
+            grant.expect("an owner")
+        };
+        let recorded = |action: &str| {
+            let actions = world.app.audit.actions();
+            actions.iter().filter(|a| **a == action).count()
+        };
+        let named = patch(json!({ "name": "Before" })).await;
+        assert_eq!(named.status, StatusCode::OK, "{named:?}");
+        let (transfers, updates) = (recorded("grant.owner_transfer"), recorded("host.update"));
+
+        // A failure after the grant moved leaves the name and the owner.
+        let before = grants.for_scope("host", &host).await.unwrap();
+        authz::refuse_owner_changes(&db, "hosts").await;
+        let failed = patch(json!({ "name": "After", "owner_id": left })).await;
+        assert_eq!(failed.status, StatusCode::INTERNAL_SERVER_ERROR);
+        authz::allow_owner_changes(&db, "hosts").await;
+        assert_eq!(grants.for_scope("host", &host).await.unwrap(), before);
+        assert_eq!(owned_by().await, owner);
+        assert_eq!(hosts.get(&host).await.unwrap().name, "Before");
+
+        // Naming the current owner changes and records nothing.
+        let same = patch(json!({ "owner_id": owner })).await;
+        assert_eq!(same.status, StatusCode::OK, "{same:?}");
+        assert_eq!(grants.for_scope("host", &host).await.unwrap(), before);
+        assert_eq!(recorded("grant.owner_transfer"), transfers);
+        assert_eq!(recorded("host.update"), updates);
+
+        // The owner gives the host to two accounts at once: one gets it. The other request is
+        // refused as a conflict, or as not allowed when it only starts after the first.
+        let (one, two) = tokio::join!(
+            patch_as(&owner_cookie, json!({ "owner_id": left, "name": "Left" })),
+            patch_as(&owner_cookie, json!({ "owner_id": right, "name": "Right" })),
+        );
+        let (won, lost, winner, name) = if one.status == StatusCode::OK {
+            (one, two, &left, "Left")
+        } else {
+            (two, one, &right, "Right")
+        };
+        assert_eq!(won.status, StatusCode::OK, "{won:?}");
+        assert!(
+            matches!(
+                lost.status,
+                StatusCode::CONFLICT | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+            ),
+            "{lost:?}"
+        );
+        assert_eq!(&owned_by().await, winner);
+        assert_eq!(hosts.get(&host).await.unwrap().name, name);
+        assert_eq!(recorded("grant.owner_transfer"), transfers + 1);
     })
     .await;
 }

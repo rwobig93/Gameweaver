@@ -121,7 +121,7 @@ CPU, memory and network values arrive every 15 seconds while the host is connect
 | Call | Purpose |
 | --- | --- |
 | `GET /api/v1/hosts`, `GET /api/v1/hosts/{id}` | List (`filter[status]`, `filter[version]`, `filter[owner]`, `q`) and read |
-| `PATCH /api/v1/hosts/{id}` | Change `name`, `port_ranges` or `owner_id` |
+| `PATCH /api/v1/hosts/{id}` | Change `name`, `port_ranges` or `owner_id`, all of them or none. 409 when another request changed the owner first |
 | `GET /api/v1/hosts/{id}/metrics?range=1h` | History for `5m`, `1h`, `24h` or `7d` |
 | `GET`, `PUT /api/v1/hosts/{id}/allotment` | Sharing and limits; making a host public needs `"confirm_public": true` |
 | `GET`, `PUT`, `DELETE /api/v1/hosts/{id}/watch` | Your watch |

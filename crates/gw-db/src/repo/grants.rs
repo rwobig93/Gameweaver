@@ -191,6 +191,14 @@ pub trait GrantRepo: Send + Sync {
         scope_type: &str,
         scope_id: &str,
     ) -> impl Future<Output = Result<Option<String>, DbError>> + Send;
+    /// The owner of an entity inside `tx`. It stays the owner until `tx` ends only while the
+    /// caller holds the lock on the entity's row.
+    fn owner_of_in(
+        &self,
+        tx: &mut Tx,
+        scope_type: &str,
+        scope_id: &str,
+    ) -> impl Future<Output = Result<Option<String>, DbError>> + Send;
     /// Make `grant` (an Admin-level user grant flagged owner) the entity's owner row,
     /// replacing any previous owner row and the new owner's own Admin-level grant there.
     fn set_owner_in(
@@ -418,6 +426,21 @@ impl GrantRepo for SqlGrantRepo {
                 .bind(true)
                 .fetch_optional(e)
                 .await?);
+        Ok(owner.flatten())
+    }
+
+    async fn owner_of_in(
+        &self,
+        tx: &mut Tx,
+        scope_type: &str,
+        scope_id: &str,
+    ) -> Result<Option<String>, DbError> {
+        let owner: Option<Option<String>> = on_tx!(tx, |c| sqlx::query_scalar(sql::OWNER)
+            .bind(scope_type)
+            .bind(scope_id)
+            .bind(true)
+            .fetch_optional(c)
+            .await?);
         Ok(owner.flatten())
     }
 

@@ -444,6 +444,10 @@ pub trait GameServerRepo: Send + Sync {
         tx: &mut Tx,
         id: &str,
     ) -> impl Future<Output = Result<GameServerRow, DbError>> + Send;
+    /// Lock the row of `id` until the transaction ends, so changes of one server's owner run
+    /// one after another; [`DbError::NotFound`] when the id is unknown. On SQLite the
+    /// transaction already holds the only writer.
+    fn lock_in(&self, tx: &mut Tx, id: &str) -> impl Future<Output = Result<(), DbError>> + Send;
     /// Every server matching the query.
     fn list(
         &self,
@@ -685,6 +689,8 @@ mod sql {
     pub const GET_GENERATED: &str = "SELECT password_generated, admin_password_generated, \
          rcon_password_generated FROM game_servers WHERE id = $1";
     pub const GET_DEGRADED: &str = "SELECT degraded_steps FROM game_servers WHERE id = $1";
+    pub const LOCK_PG: &str = "SELECT id FROM game_servers WHERE id = $1 FOR UPDATE";
+    pub const LOCK_SQLITE: &str = "SELECT id FROM game_servers WHERE id = $1";
     pub const SET_OWNER: &str = "UPDATE game_servers SET owner_id = $2, updated_at = $3, \
         version = version + 1 WHERE id = $1";
     pub const SET_PORTS: &str = "UPDATE game_servers SET game_port = $2, peer_port = $3, \
@@ -933,6 +939,24 @@ impl GameServerRepo for SqlGameServerRepo {
             .bind(id)
             .fetch_one(c)
             .await?))
+    }
+
+    async fn lock_in(&self, tx: &mut Tx, id: &str) -> Result<(), DbError> {
+        let found: Option<String> = match tx.conn() {
+            TxConn::Sqlite(c) => {
+                sqlx::query_scalar(sql::LOCK_SQLITE)
+                    .bind(id)
+                    .fetch_optional(c)
+                    .await?
+            }
+            TxConn::Postgres(c) => {
+                sqlx::query_scalar(sql::LOCK_PG)
+                    .bind(id)
+                    .fetch_optional(c)
+                    .await?
+            }
+        };
+        found.map(|_| ()).ok_or(DbError::NotFound)
     }
 
     async fn list(&self, query: &GameServerQuery) -> Result<Vec<GameServerRow>, DbError> {

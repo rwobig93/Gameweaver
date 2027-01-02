@@ -327,6 +327,7 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
                     T1,
                 )
                 .await?;
+            write.lock_in(tx, &id).await?;
             write.set_owner_in(tx, &id, &owner, T1).await?;
             write
                 .set_secret_in(tx, &id, SecretColumn::RconPassword, None, false, T1)
@@ -339,6 +340,12 @@ repo_suite!(game_server_repo_suite, |db: Db| async move {
     assert_eq!((now.game_port, now.query_port), (Some(27015), Some(27016)));
     assert_eq!(now.owner_id.as_deref(), Some(f.other.as_str()));
     assert_eq!(now.version, 5);
+    let locking = repo.clone();
+    assert!(matches!(
+        db.tx(move |tx| Box::pin(async move { locking.lock_in(tx, "no-such-server").await }))
+            .await,
+        Err(DbError::NotFound)
+    ));
     let (write, id) = (repo.clone(), alpha.id.clone());
     let revision = db
         .tx(move |tx| Box::pin(async move { write.bump_config_revision_in(tx, &id, T1).await }))
