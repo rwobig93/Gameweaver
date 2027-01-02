@@ -84,7 +84,9 @@ export function PreferencesForm() {
 						options={MOTION_PREFERENCES.map((value) => ({ value, label: MOTION_LABELS[value] }))}
 						onValueChange={(value) => isMotionPreference(value) && motion.setPreference(value)}
 					/>
-					<Switch label="Gamer Mode" checked={gamerMode} onCheckedChange={setGamerMode} />
+					<span className="rainbow-label">
+						<Switch label="Gamer Mode" checked={gamerMode} onCheckedChange={setGamerMode} />
+					</span>
 				</div>
 			</Section>
 			<Section

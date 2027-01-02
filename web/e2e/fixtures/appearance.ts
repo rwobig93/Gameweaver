@@ -20,7 +20,7 @@ const LIGHT_PALETTE = {
 export type ThemeChoice = "dark" | "darker" | "hackerman" | "bright" | "light-custom";
 
 /** Puts a theme on the browser and the mocked account, so signed-in and public layouts agree. */
-export async function applyTheme(page: Page, world: World, choice: ThemeChoice): Promise<void> {
+export async function applyTheme(page: Page, world: World, choice: ThemeChoice, { gamer = false }: { gamer?: boolean } = {}): Promise<void> {
 	const custom = choice === "light-custom";
 	const id = custom ? "custom-1" : choice;
 	const { name: _, ...palette } = LIGHT_PALETTE;
@@ -34,10 +34,13 @@ export async function applyTheme(page: Page, world: World, choice: ThemeChoice):
 		},
 		[id, custom ? colors : null] as const,
 	);
+	if (gamer) {
+		await page.addInitScript(() => window.localStorage.setItem("gw.gamer", "on"));
+	}
 	world.route("GET", /^\/me\/preferences$/, () => ({
 		json: {
 			theme: id,
-			gamer_mode: false,
+			gamer_mode: gamer,
 			motion: "system",
 			drawer_open: false,
 			density: "comfortable",

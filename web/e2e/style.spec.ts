@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { applyTheme, type ThemeChoice } from "./fixtures/appearance";
 import { World } from "./fixtures/world";
 
@@ -64,6 +64,146 @@ test.describe("background", () => {
 });
 
 const INFINITE = "document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations === Infinity && a.playState === 'running').length";
+
+test.describe("Gamer Mode", () => {
+	const CRASHED = "00000000-0000-4000-8000-0000000000b2";
+
+	async function dashboard(page: Page, theme: ThemeChoice = "dark"): Promise<World> {
+		const world = new World(page);
+		world.servers.push(world.makeServer("Broken", "crashed", CRASHED));
+		await applyTheme(page, world, theme);
+		await world.install();
+		await page.goto("/");
+		await expect(page.getByRole("heading", { name: "Your servers" })).toBeVisible();
+		return world;
+	}
+
+	async function flip(page: Page): Promise<void> {
+		await page.getByRole("button", { name: /Account and settings for/ }).click();
+		await page.getByRole("switch", { name: "Gamer Mode" }).click();
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+	}
+
+	const card = (page: Page, name: string) =>
+		page
+			.locator("div[data-running], div.border-status-error")
+			.filter({ has: page.getByRole("link", { name }) })
+			.first();
+	const heading = (page: Page) => page.getByRole("heading", { name: "Your servers" });
+	const tile = (page: Page) => page.getByRole("list", { name: "Summary" }).getByRole("listitem").first().locator("> div");
+
+	/** What the browser draws for the element, its ring and halo, and its title. */
+	const look = (target: Locator) =>
+		target.evaluate((element) => {
+			const pick = (node: Element, pseudo?: string) => {
+				const style = getComputedStyle(node, pseudo);
+				return (
+					[style.backgroundImage, style.animationName, style.inset, style.borderColor, style.webkitTextFillColor]
+						.join("|")
+						// A moving ring is at another angle on every read
+						.replace(/from [\d.]+deg/g, "from Xdeg")
+				);
+			};
+			const text = element.querySelector("h2 span, h3 span");
+			return { before: pick(element, "::before"), after: pick(element, "::after"), text: text ? pick(text) : "" };
+		});
+
+	test("the switch in the avatar panel changes running cards, headings and tiles, and back", async ({ page }) => {
+		await dashboard(page);
+		const running = card(page, "Survival").first();
+		const head = heading(page).locator("..");
+		const targets = { running, head, tile: tile(page), crashed: card(page, "Broken") };
+		const read = async () => ({
+			running: await look(targets.running),
+			head: await look(targets.head),
+			tile: await look(targets.tile),
+			crashed: await look(targets.crashed),
+		});
+		const off = await read();
+
+		await flip(page);
+		const on = await read();
+		expect(on.running.before).toContain("conic-gradient(from Xdeg, rgb(255, 0, 0)");
+		expect(on.running.before).toContain("rainbow-rotate|-2px");
+		expect(on.running.text).toContain("linear-gradient");
+		expect(on.running.text).toContain("rgba(0, 0, 0, 0)");
+		expect(on.head.after).toContain("conic-gradient");
+		expect(on.head.text).toContain("linear-gradient");
+		expect(on.tile.after).toContain("conic-gradient");
+		expect(on.crashed).toEqual(off.crashed);
+		// The status label never turns into a rainbow
+		await expect(running.locator("h3 ~ *").first()).not.toHaveCSS("-webkit-text-fill-color", "rgba(0, 0, 0, 0)");
+		await expect(page.getByText("Gameweaver", { exact: true })).toHaveCSS("animation-name", "rainbow-text");
+
+		await flip(page);
+		expect(await read()).toEqual(off);
+	});
+
+	test("tiles move only under the pointer, and reduced motion keeps the colors still", async ({ page }) => {
+		await page.emulateMedia({ reducedMotion: "no-preference" });
+		await dashboard(page);
+		await flip(page);
+		const ring = () => tile(page).evaluate((element) => getComputedStyle(element, "::after").animationName);
+		expect(await ring()).toBe("none");
+		await tile(page).hover();
+		expect(await ring()).toBe("rainbow-rotate");
+
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		expect(await ring()).toBe("none");
+		expect((await look(card(page, "Survival"))).before).toContain("conic-gradient");
+		expect(await page.evaluate(INFINITE)).toBe(0);
+	});
+
+	test("forced colors leave no transparent text", async ({ page }) => {
+		await page.emulateMedia({ forcedColors: "active" });
+		await dashboard(page);
+		await flip(page);
+		await expect(heading(page).locator("span")).not.toHaveCSS("-webkit-text-fill-color", "rgba(0, 0, 0, 0)");
+		await expect(heading(page).locator("span")).toHaveCSS("background-image", "none");
+	});
+
+	for (const theme of ["dark", "darker", "hackerman", "bright", "light-custom"] as const) {
+		test(`rainbow text stays readable in the ${theme} theme`, async ({ page }) => {
+			await dashboard(page, theme);
+			await flip(page);
+			await page.getByRole("button", { name: /Account and settings for/ }).click();
+			// The open panel hides the page from role queries
+			const texts = [
+				page.locator("main h2 span", { hasText: "Your servers" }),
+				page.locator("main h3 span", { hasText: "Survival" }).first(),
+				page.locator("label", { hasText: "Gamer Mode" }),
+			];
+			for (const text of texts) {
+				const ratio = await text.evaluate((element) => {
+					const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D;
+					const luminance = (color: string): number => {
+						context.fillStyle = color;
+						context.fillRect(0, 0, 1, 1);
+						const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => {
+							const channel = value / 255;
+							return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+						});
+						return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+					};
+					let surface: Element | null = element;
+					while (surface && getComputedStyle(surface).backgroundColor === "rgba(0, 0, 0, 0)") {
+						surface = surface.parentElement;
+					}
+					const back = luminance(getComputedStyle(surface as Element).backgroundColor);
+					const stops = getComputedStyle(element).backgroundImage.match(/(?:oklab|oklch|color|rgba?)\([^()]*\)/g) ?? [];
+					return Math.min(
+						...stops.map((stop) => {
+							const front = luminance(stop);
+							return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
+						}),
+					);
+				});
+				expect(ratio).toBeGreaterThanOrEqual(4.5);
+			}
+		});
+	}
+});
 
 test.describe("style preview", () => {
 	test("animates the background and effects with full motion", async ({ page }) => {

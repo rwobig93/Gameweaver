@@ -49,6 +49,7 @@ export function HostCard({ host, now = Date.now }: HostCardProps) {
 			subtitle={`${host.os} ${host.arch}`}
 			status={<StatusBadge state={host.status} />}
 			alertState={online ? undefined : "error"}
+			active={online}
 		>
 			{online ? (
 				load ? (

@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { SystemList } from "@/components/status";
 import { Card, GameArt } from "@/components/ui";
+import { cx } from "@/components/ui/cx";
 import type { Game } from "./api";
 import classes from "./Games.module.css";
 
@@ -19,7 +20,7 @@ export function GameCard({ game, showName }: GameCardProps) {
 	const named = showName || !hasArt;
 	const systemsId = useId();
 	return (
-		<Card interactive className={classes.card}>
+		<Card interactive className={cx(classes.card, "border-rainbow")}>
 			<Link to="/games/$gameId" params={{ gameId: game.id }} className={classes.link} aria-label={game.name} aria-describedby={systemsId}>
 				<GameArt kind="cover" src={url} lazy onFallback={() => setFailed(url)} />
 				<span className={named ? classes.name : classes.foot}>

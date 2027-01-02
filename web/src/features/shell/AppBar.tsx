@@ -32,7 +32,7 @@ export function AppBar({ session, overlayNav }: AppBarProps) {
 				<MdMenu />
 			</IconButton>
 			<BrandMark size={28} decorative />
-			<span className={classes.appName}>Gameweaver</span>
+			<span className={`${classes.appName} rainbow-text rainbow-live`}>Gameweaver</span>
 			<span className={classes.spacer} />
 			{session.permissions.admin || session.permissions.verbs.includes("jobs.manage") ? <JobToasts /> : null}
 			<NotificationBell userId={session.user.id} />

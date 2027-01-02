@@ -11,7 +11,7 @@ The web app targets WCAG 2.2 level AA. Automated axe checks cover every route in
 - Data: the spec runs on the mocked World, no `gw-server` needed. `web/e2e/fixtures/showcase.ts` puts something on every page; a new page that reads new endpoints gets their answers there.
 - Run: `pnpm exec playwright test --project=a11y` in `web/` (add `--grep` to narrow it); `pnpm test:e2e` includes it. The pipeline job `test:web-ui` runs it with the [visual baselines](testing.md#visual-baselines), and `just test-ui` does the same locally.
 
-Gamer Mode is off in these runs. Axe cannot measure text over the animated background, which dark schemes draw at full strength, so no text sits on it directly: every block of text is on an opaque surface ([page layout](web.md#page-layout)), and contrast is judged from the surface tokens.
+Gamer Mode is off in these runs, except that the dashboard is also scanned with it on in Dark and Bright. `e2e/style.spec.ts` checks the contrast of rainbow text in every theme, which axe cannot judge, and that forced colors leave no transparent text. Axe cannot measure text over the animated background, which dark schemes draw at full strength, so no text sits on it directly: every block of text is on an opaque surface ([page layout](web.md#page-layout)), and contrast is judged from the surface tokens.
 
 ## Contrast token changes
 

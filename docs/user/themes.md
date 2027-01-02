@@ -47,14 +47,23 @@ Set **Motion** under **Account > Preferences** or in the avatar panel:
 | Choice | Effect |
 | --- | --- |
 | Follow system | Uses your system's "reduce motion" setting |
-| Reduced | No looping animation, still background |
+| Reduced | No looping or sliding animation, still background |
 | Full | Always animated |
 
 Animation pauses while the tab is hidden
 
 ## Gamer Mode
 
-**Gamer Mode** adds rainbow text and borders, with glows on hover and on running servers
+Turn on **Gamer Mode** in the panel behind your avatar, or under **Account > Preferences**. Status colors and status labels do not change
+
+| Where | Effect |
+| --- | --- |
+| Running servers and online hosts shown as cards | Moving rainbow ring with a glow, and a rainbow name |
+| Number tiles, game cards and section headings | Rainbow ring that moves while you point at it or focus it |
+| Section headings, the app name and the switch itself | Rainbow text |
+
+With reduced motion the colors stay and nothing moves. A high contrast mode of your system turns the effects off
+
 
 ## Accessibility
 

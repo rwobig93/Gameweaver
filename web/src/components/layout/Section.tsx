@@ -43,7 +43,7 @@ export function Section({ title, level = 2, tone, actions, flush = false, footer
 	const Heading = `h${level}` as const;
 	return (
 		<section aria-labelledby={headingId} {...rest} className={cx(classes.section, tone ? classes[tone] : undefined, className)}>
-			<div className={classes.head}>
+			<div className={cx(classes.head, "border-rainbow")}>
 				<Heading id={headingId} ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={classes.title}>
 					{collapse ? (
 						<button
@@ -56,10 +56,10 @@ export function Section({ title, level = 2, tone, actions, flush = false, footer
 							onClick={collapse.onToggle}
 						>
 							{collapse.open ? <MdExpandLess aria-hidden="true" /> : <MdExpandMore aria-hidden="true" />}
-							{title}
+							<span className="rainbow-text">{title}</span>
 						</button>
 					) : (
-						title
+						<span className="rainbow-text">{title}</span>
 					)}
 				</Heading>
 				{actions ? <div className={classes.actions}>{actions}</div> : null}

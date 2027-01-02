@@ -85,6 +85,21 @@ test.describe("a11y: routes", () => {
 	}
 });
 
+test.describe("a11y: Gamer Mode", () => {
+	for (const theme of ["dark", "bright"] as const) {
+		test(`the dashboard (${theme})`, async ({ page }) => {
+			const world = new World(page);
+			new Showcase(world).install();
+			await applyTheme(page, world, theme, { gamer: true });
+			await world.install();
+			await page.goto("/");
+			await settle(page);
+			await expect(page.locator("html")).toHaveAttribute("data-gamer", "");
+			await expectNoBlockingViolations(page, `/ ${theme} with Gamer Mode`);
+		});
+	}
+});
+
 test.describe("a11y: keyboard pass", () => {
 	/** Whether the focused element is inside the open dialog. */
 	const focusInDialog = (page: Page) => page.evaluate(() => document.querySelector('[role="dialog"]')?.contains(document.activeElement) ?? false);

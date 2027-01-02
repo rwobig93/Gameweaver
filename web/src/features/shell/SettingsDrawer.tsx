@@ -63,7 +63,9 @@ export function SettingsDrawer({ session }: { session: Session }) {
 						onChange={setTheme}
 					/>
 				</div>
-				<Switch label="Gamer Mode" checked={gamerMode} onCheckedChange={setGamerMode} />
+				<span className="rainbow-label">
+					<Switch label="Gamer Mode" checked={gamerMode} onCheckedChange={setGamerMode} />
+				</span>
 				<Select
 					label="Motion"
 					value={motion.preference}

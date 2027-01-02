@@ -30,6 +30,7 @@ export function HostCard({ host, serverCount, now = Date.now }: HostCardProps) {
 			status={<StatusBadge state={host.status} />}
 			subtitle={`${host.os} ${host.arch} - Woven ${host.woven_version || "unknown"}`}
 			alertState={online ? undefined : "error"}
+			active={online}
 		>
 			{host.update_available ? (
 				<div>

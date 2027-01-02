@@ -121,11 +121,22 @@ Dark and Darker use their own opaque surface, text and border colors, with cards
 ### Effects
 
 - `background.css`: the fixed dot-matrix background (`.background-perlin-noise`, rendered by `ThemeBackground`: `aria-hidden`, `pointer-events: none`, behind content). The mask image is `public/images/perlin-noise-mask.png`. Dark schemes draw it at full strength with near-white gradient ends; light schemes use the muted text color and opacity 0.6. The field is sized by the window (`100vw` by `100lvh`) with its mask placed from the top left, and `base.css` reserves the scrollbar gutter (`scrollbar-gutter: stable`, and no second margin from the dialog scroll lock), so neither the dots nor the page column move when a scrollbar or a dialog appears. `e2e/style.spec.ts` checks this with scrollbars shown.
-- `animations.css`: alert pulses and glows, status borders, and the Gamer Mode rainbow effects.
+- `animations.css`: alert pulses and glows, status borders, and the Gamer Mode rainbow effects (in the `components` layer, see below).
 - `effects.css`: hover elevation for interactive cards (`.game-card-lift`).
-- `reduced-motion.css`: disables animations when the OS asks for reduced motion (unless `data-motion="full"`) or `data-motion="reduced"`, and pauses animations while `data-hidden` is set.
+- `reduced-motion.css`: disables animations and transitions when the OS asks for reduced motion (unless `data-motion="full"`) or `data-motion="reduced"`, and pauses animations while `data-hidden` is set.
 
-Gamer Mode effects (`.rainbow-text`, `.border-rainbow`, `.border-rainbow-glow`) only apply under `:root[data-gamer]`. Blurred halos (`.border-rainbow-glow`, `.border-status-default`) render on hover, and the rainbow glow also when the element has `data-running`; `.border-status-success` and `.border-status-error` always animate.
+Gamer Mode effects only apply under `:root[data-gamer]`, and not under `forced-colors`, so no text turns transparent. Shared parts carry the classes all the time, so pages never ask for the mode. The rules sit in `@layer components`: module styles would beat them in the `animations` layer.
+
+| Class | Effect | Carried by |
+| --- | --- | --- |
+| `.rainbow-text` | Gradient text, each hue mixed with `--gw-ink` (with the app bar text color in the bar). Put it on an inline element around the text | App name, section titles, titles of running or `active` cards |
+| `.rainbow-label` | Wrapper that does the same to the `label` inside it | The Gamer Mode switch |
+| `.border-rainbow` | Ring that follows the border radius; moves only on hover or focus | `StatTile`, section headers, game cards |
+| `.border-rainbow-glow` | Ring and blurred halo when the element has `data-running` (or on hover) | `EntityCard` with `alertState="running"` or `active` (an online host) |
+
+Looping motion is limited to the app name, the switch label and running cards. Running cards get `content-visibility: auto`, so those outside the window are not rendered; `overflow-clip-margin` keeps the halo from being clipped. Crashed, warning and offline cards keep their status border, and status badges never change.
+
+Blurred halos (`.border-status-default`) render on hover; `.border-status-success` and `.border-status-error` always animate.
 
 ### Add an effect
 
@@ -241,11 +252,12 @@ xterm.js has no nonce hook, so a per-response nonce does not fix it. The server 
 - `_authed.tsx` is the guard layout: `beforeLoad` loads `GET /api/v1/session` (cached 30 s in `SessionClient`) and redirects to `/login?return_to=<path>`. `cleanReturnTo` accepts only same-origin relative paths (it mirrors the server's `clean_return_to`); use it wherever a `return_to` is read or written. `_authed/$.tsx` is the catch-all, so unknown paths ask for sign-in first and 404 inside the shell.
 - `staticData.crumb` (a string or a function of the match) gives each route its breadcrumb and page title (`<page> - Gameweaver`). After a navigation `useRouteFocus` focuses the `<h1>` inside `<main id="main-content">`, or `<main>` itself. Pages that render outside the shell wrap content in `Main`.
 - The desktop navigation rail is sticky under the app bar, one viewport tall, and scrolls on its own when the entries do not fit
+- Opening or closing the rail transitions its width (225 ms). Labels are always rendered at the open width and the rail clips them, so icons stay put; closed labels become invisible once the transition ends, and the link takes its name from `aria-label`. Nothing transitions on first load or when the window crosses 768px, because the rail is mounted in its final state
 - `app/nav.ts` is append-only: add `{id, label, icon, to, verb, bottom?}`. `verb` is a global verb (`null` for everyone); admins see every entry. `bottom: true` puts the entry in the bottom bar under 768px.
 - `RouteErrorBoundary` is the default error component. A chunk load failure reloads the page once per build id (`sessionStorage` key `gw.chunk-reload.<build id>`, `ChunkReloadGuard`); the second failure shows `ErrorState`. `app/buildId.ts` reads `VITE_GW_BUILD_ID` and falls back to `dev` until the build id is baked in.
 - `/__style` is `routes/[_]_style.tsx` (the `[_]` escape keeps the leading underscores from making it a pathless layout). In production the route only throws not-found and the preview import is removed from the bundle.
 - `routes/login.tsx` and `routes/setup.tsx` render the pages from `features/auth/`. Drawers (`Drawer.tsx`) wrap Radix Dialog, slide in and out with CSS keyframes (Radix keeps a closing one until its animation ends) and return focus to the opener on close, unless the page has already moved it elsewhere.
-- Playwright: `e2e/shell.spec.ts` mocks `/api/v1/session` and covers the skip link, title and focus, nav persistence, the 375px overlay, 320px overflow, the sign-in redirect and the chunk-reload guard.
+- Playwright: `e2e/shell.spec.ts` mocks `/api/v1/session` and covers the skip link, title and focus, nav persistence, the 375px overlay, 320px overflow, the sign-in redirect, the rail animation, the settings and navigation drawers and the chunk-reload guard.
 
 ## Data and realtime
 

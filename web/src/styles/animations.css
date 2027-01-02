@@ -79,49 +79,12 @@
 		}
 	}
 
-	/* Gamer Mode: rainbow effects only apply while the root carries data-gamer */
-	:root[data-gamer] .border-rainbow {
-		--rainbow-angle: 0deg;
-		border: 1px solid;
-		border-radius: var(--gw-radius-lg, 8px);
-		border-image: conic-gradient(from var(--rainbow-angle), red, yellow, lime, aqua, blue, magenta, red) 1;
-		animation: 2s rainbow-rotate linear infinite;
-	}
-
-	:root[data-gamer] .rainbow-text {
-		background: linear-gradient(45deg, #6666ff, #0099ff, #00ff00, #ff3399, #6666ff);
-		-webkit-background-clip: text;
-		background-clip: text;
-		-webkit-text-fill-color: transparent;
-		color: transparent;
-		animation: rainbow-text 5s ease-in-out infinite;
-		background-size: 400% 100%;
-	}
-
 	/* Glow halos are the costly part (blur), so they only render on hover or for running widgets */
 	.border-rainbow-glow,
 	.border-status-default,
 	.border-status-success,
 	.border-status-error {
 		position: relative;
-	}
-
-	:root[data-gamer] :is(.border-rainbow-glow:hover, .border-rainbow-glow[data-running])::before,
-	:root[data-gamer] :is(.border-rainbow-glow:hover, .border-rainbow-glow[data-running])::after {
-		content: "";
-		position: absolute;
-		inset: 0;
-		pointer-events: none;
-		background: conic-gradient(from var(--rainbow-angle), red, yellow, lime, aqua, blue, magenta, red);
-		background-size: 200%;
-		z-index: -1;
-		animation: 2s rainbow-rotate linear infinite;
-		width: 100%;
-		border-radius: var(--gw-radius-lg, 8px);
-	}
-	:root[data-gamer] :is(.border-rainbow-glow:hover, .border-rainbow-glow[data-running])::after {
-		filter: blur(6px);
-		transform: translate3d(0, 0, 0);
 	}
 
 	/* Idle or unknown status: gradient halo on hover only */
@@ -226,6 +189,95 @@
 	@keyframes border-status-rotate {
 		to {
 			--border-status-angle: 360deg;
+		}
+	}
+}
+
+/* Gamer Mode: effects apply only while the root carries data-gamer. Component modules set their own border and color,
+   which beat anything in the animations layer. Forced colors keep the system's colors, so no text turns transparent. */
+@layer components {
+	.rainbow-label {
+		display: contents;
+	}
+
+	@media (forced-colors: none) {
+		/* Vivid hues mixed with the ink of the scheme: pale on dark surfaces, deep on light ones */
+		:root[data-gamer] :is(.rainbow-text, .rainbow-label label) {
+			--rainbow-base: var(--gw-ink);
+			--rainbow-share: 55%;
+			background: linear-gradient(
+				90deg,
+				color-mix(in oklab, #4d4dff var(--rainbow-share), var(--rainbow-base)),
+				color-mix(in oklab, #09f var(--rainbow-share), var(--rainbow-base)),
+				color-mix(in oklab, #0f0 var(--rainbow-share), var(--rainbow-base)),
+				color-mix(in oklab, #f39 var(--rainbow-share), var(--rainbow-base)),
+				color-mix(in oklab, #4d4dff var(--rainbow-share), var(--rainbow-base))
+			);
+			background-size: 200% 100%;
+			-webkit-background-clip: text;
+			background-clip: text;
+			/* `color` stays, for underlines and for tools that judge contrast from it */
+			-webkit-text-fill-color: transparent;
+		}
+
+		/* The app bar has its own text color, which need not follow the scheme */
+		:root[data-gamer] header .rainbow-text {
+			--rainbow-base: var(--gw-appbar-text);
+			--rainbow-share: 40%;
+		}
+
+		:root[data-gamer] :is(.rainbow-live, .rainbow-label label, [data-running] .rainbow-text, .border-rainbow:is(:hover, :focus-within) .rainbow-text) {
+			animation: rainbow-text 5s ease-in-out infinite;
+		}
+
+		/* A ring that follows the radius; it moves only under the pointer or focus, as a page can hold hundreds */
+		:root[data-gamer] .border-rainbow {
+			position: relative;
+		}
+
+		:root[data-gamer] .border-rainbow::after {
+			content: "";
+			position: absolute;
+			inset: 0;
+			padding: 2px;
+			pointer-events: none;
+			background: conic-gradient(from var(--rainbow-angle), red, yellow, lime, aqua, blue, magenta, red);
+			border-radius: inherit;
+			mask:
+				linear-gradient(#000 0 0) content-box,
+				linear-gradient(#000 0 0);
+			mask-composite: exclude;
+		}
+
+		:root[data-gamer] .border-rainbow:is(:hover, :focus-within)::after {
+			animation: 2s rainbow-rotate linear infinite;
+		}
+
+		/* The ring reaches past the card and the halo lies behind it; both replace the running border */
+		:root[data-gamer] :is(.border-rainbow-glow:hover, .border-rainbow-glow[data-running])::before,
+		:root[data-gamer] :is(.border-rainbow-glow:hover, .border-rainbow-glow[data-running])::after {
+			content: "";
+			position: absolute;
+			inset: -2px;
+			z-index: -1;
+			width: auto;
+			pointer-events: none;
+			background: conic-gradient(from var(--rainbow-angle), red, yellow, lime, aqua, blue, magenta, red);
+			border-radius: calc(var(--gw-radius-lg, 8px) + 2px);
+			animation: 2s rainbow-rotate linear infinite;
+		}
+
+		:root[data-gamer] :is(.border-rainbow-glow:hover, .border-rainbow-glow[data-running])::after {
+			inset: 0;
+			filter: blur(6px);
+			transform: translate3d(0, 0, 0);
+		}
+
+		/* Cards outside the window are not rendered, so they cost nothing; the margin keeps the halo from being clipped */
+		:root[data-gamer] .border-rainbow-glow[data-running] {
+			content-visibility: auto;
+			contain-intrinsic-block-size: auto 320px;
+			overflow-clip-margin: 16px;
 		}
 	}
 }

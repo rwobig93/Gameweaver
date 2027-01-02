@@ -13,7 +13,7 @@ export interface StatTileProps {
 /** One headline figure; it is not interactive. */
 export function StatTile({ label, value, detail, tone = "neutral" }: StatTileProps) {
 	return (
-		<div className={cx(classes.tile, classes[tone])}>
+		<div className={cx(classes.tile, classes[tone], "border-rainbow")}>
 			<span className={classes.value}>{value}</span>
 			<span className={classes.label}>{label}</span>
 			{detail ? <span className={classes.detail}>{detail}</span> : null}
