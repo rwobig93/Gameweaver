@@ -9,5 +9,5 @@
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
-effectiveUntil = 2027-03-31
-reason = "Not reachable: chrono is unmaintained (informational, no fixed version) and appears in Cargo.lock only as an optional dependency of croner; the workspace builds croner with the jiff feature, so chrono is never compiled (cargo tree shows no chrono). Accepted 2026-12-19; re-check when croner or chrono changes."
+effectiveUntil = 2027-06-30
+reason = "Not reachable: chrono is unmaintained (informational, no fixed version) and appears in Cargo.lock only as an optional dependency of croner; the workspace builds croner with the jiff feature, so chrono is never compiled (cargo tree shows no chrono). Accepted 2026-12-19, renewed 2027-01-01 (croner 5.1.3 still declares chrono); re-check when croner or chrono changes."

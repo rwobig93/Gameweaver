@@ -47,11 +47,9 @@ Re-check the globs when bumping these crates. cargo-deny can also pin a bypass t
 
 ### Duplicate versions
 
-`multiple-versions = "warn"` stays: the duplicates come from upstream crates that move at different speeds and cannot be unified from this repository. On 2026-12-21 there were 20 (base64, block-buffer, constant_time_eq, cpufeatures, crypto-common, digest, getrandom, hashbrown, io-lifetimes, miniz_oxide, nom, rand, rand_core, sha1, syn, synstructure, tower-http, untrusted, windows-link and windows-sys); none is a security concern.
+`multiple-versions = "warn"` stays: the duplicates come from upstream crates that move at different speeds and cannot be unified from this repository. On 2027-01-01 there were 19 (base64, block-buffer, constant_time_eq, cpufeatures, crypto-common, digest, getrandom, hashbrown, io-lifetimes, miniz_oxide, nom, rand, rand_core, sha1, syn, synstructure, untrusted, windows-link and windows-sys); none is a security concern.
 
 `windows-sys` (0.61.2 and 0.101.0) is accepted. The workspace pins 0.101.0 for the crates that call it directly (gw-common, gw-shim, gw-woven). 0.61.2 is the version tokio, mio, socket2, zip, rustix, rustls-platform-verifier and windows-service 0.8.1 use, and `cap-primitives` uses 0.61.2 alongside 0.101.0 through `fs-set-times`, `io-extras` and `winx`; lowering the workspace pin to 0.61 would remove no duplicate. Revisit when windows-service and tokio move to a newer windows-sys.
-
-`tower-http` 0.6 and 0.7 is also a duplicate: 0.7.1 is the workspace pin and 0.6.11 comes from reqwest.
 
 ### Unused dependencies
 
@@ -91,7 +89,7 @@ Scripts install with `pnpm install --frozen-lockfile`, and `web/package.json` us
 | Check | Result |
 |---|---|
 | `cargo deny check advisories bans licenses sources` (0.22.3) | clean; 21 warnings (20 duplicate crates, 1 unused license entry, now removed) |
-| `osv-scanner` 2.8.0 over `Cargo.lock` (427 packages) and `web/pnpm-lock.yaml` (581 packages) | no issues; one ignore (RUSTSEC-2026-0543, chrono, expires 2027-03-31, see `osv-scanner.toml`) |
+| `osv-scanner` 2.8.0 over `Cargo.lock` (427 packages) and `web/pnpm-lock.yaml` (581 packages) | no issues; one ignore (RUSTSEC-2026-0543, chrono, renewed on 2027-01-01 until 2027-06-30, see `osv-scanner.toml`) |
 | `pnpm audit` | no known vulnerabilities |
 | Production web licenses (`pnpm licenses list --prod`) | MIT, 0BSD, Unlicense, OFL-1.1 (fonts) and MPL-2.0 OR Apache-2.0 (dompurify, dual licensed); no GPL or AGPL |
 | Rust licenses | every crate in the four-target graph is on the allow list, so no GPL or AGPL ships in the binaries |

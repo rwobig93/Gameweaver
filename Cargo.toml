@@ -93,7 +93,7 @@ lettre = { version = "0.11.26", default-features = false, features = ["smtp-tran
 
 # Outbound HTTP (gw-common `net`). rustls-no-provider: the client receives a rustls config
 # built with the aws-lc-rs provider explicitly; the default `rustls` feature would pick one.
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
+reqwest = { version = "0.13.6", default-features = false, features = ["rustls-no-provider"] }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 # ID token signatures through aws-lc-rs; default-features off drops PEM parsing.
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs"] }
