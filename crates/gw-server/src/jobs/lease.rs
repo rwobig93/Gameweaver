@@ -22,8 +22,15 @@
 //! clocks all stood still, as in a virtual machine that was suspended, learns of the pause with
 //! the next renewal at the latest. Work that a job hands to other tasks is not held back, so jobs
 //! await what they start.
+//!
+//! # One process
+//!
+//! SQLite supports one server process, so there is nobody to fence off, and a job that writes for
+//! long holds the only connection the renewal could use. There ([`LeaseTimes::fenced`] is off) a job
+//! goes on however old the last renewal is, and this process never takes the lease of work it
+//! still does for a dead one. A lease that a crash left behind goes as above.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -31,6 +38,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures_util::task::AtomicWaker;
+use gw_db::Db;
 use gw_db::repo::job_runs::JobLeaseRow;
 use jiff::Timestamp;
 use tokio::sync::Notify;
@@ -54,6 +62,18 @@ pub struct LeaseTimes {
     /// How long the counter of another process has to stand still before its lease is removed.
     /// Must be longer than `hold_for`.
     pub free_after: Duration,
+    /// Whether a job stops when its lease gets older than `hold_for`.
+    pub fenced: bool,
+}
+
+impl LeaseTimes {
+    /// The times for the processes that use `db`.
+    pub fn of(db: &Db) -> Self {
+        Self {
+            fenced: matches!(db, Db::Postgres(_)),
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for LeaseTimes {
@@ -62,8 +82,16 @@ impl Default for LeaseTimes {
             renew_every: Duration::from_secs(10),
             hold_for: Duration::from_secs(45),
             free_after: Duration::from_secs(60),
+            fenced: true,
         }
     }
+}
+
+/// The runs of this process that work without being fenced.
+static WORKING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn working() -> MutexGuard<'static, BTreeSet<String>> {
+    WORKING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A moment on both clocks of the machine.
@@ -116,6 +144,9 @@ impl Lease {
         times: LeaseTimes,
         taken: Mark,
     ) -> Self {
+        if !times.fenced {
+            working().insert(run_id.to_owned());
+        }
         Self {
             job: job.to_owned(),
             run_id: run_id.to_owned(),
@@ -137,6 +168,9 @@ impl Lease {
     /// steady clock stands still while some machines sleep, and the time of day can be set back.
     fn left(&self) -> Duration {
         self.confirmed().map_or(Duration::ZERO, |mark| {
+            if !self.times.fenced {
+                return self.times.hold_for;
+            }
             let age = mark
                 .steady
                 .elapsed()
@@ -171,11 +205,19 @@ impl Lease {
                 Ok(Err(error)) => error.to_string(),
                 Err(_) => "no answer".to_owned(),
             };
-            tracing::warn!(
-                job = self.job,
-                error = trouble,
-                "cannot renew the job lease"
-            );
+            if self.times.fenced {
+                tracing::warn!(
+                    job = self.job,
+                    error = trouble,
+                    "cannot renew the job lease"
+                );
+            } else {
+                tracing::debug!(
+                    job = self.job,
+                    error = trouble,
+                    "the job lease is not renewed yet"
+                );
+            }
             if !self.holds() {
                 return self.lose(Lost::Unconfirmed);
             }
@@ -186,6 +228,14 @@ impl Lease {
     fn lose(&self, why: Lost) -> Lost {
         *self.confirmed() = None;
         why
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if !self.times.fenced {
+            working().remove(&self.run_id);
+        }
     }
 }
 
@@ -235,13 +285,17 @@ struct Seen {
 
 impl Watch {
     /// Whether the counter of `lease` stood still for `free_after`. The row was read by a
-    /// statement sent at `asked` and answered by now.
+    /// statement sent at `asked` and answered by now. Never for work that this process still does
+    /// unfenced: a job that holds the writer keeps the counter from moving.
     pub(super) fn is_dead(
         &self,
         lease: &JobLeaseRow,
         asked: Instant,
         free_after: Duration,
     ) -> bool {
+        if working().contains(&lease.run_id) {
+            return false;
+        }
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         match seen.get(&lease.job) {
             Some(last) if last.run_id == lease.run_id && last.beat == lease.beat => {

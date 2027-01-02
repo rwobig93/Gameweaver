@@ -7,7 +7,9 @@ use gw_protocol::browser::JobLogLine;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use super::filter::TextFilter;
 use super::live::{counters_of, unsigned};
+use super::progress::MAX_LINE;
 
 /// The account that started a run.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -58,8 +60,10 @@ pub struct RunView {
     pub progress_at: Option<String>,
 }
 
-impl From<JobRunRow> for RunView {
-    fn from(row: JobRunRow) -> Self {
+impl RunView {
+    /// `row` as it is shown. Its message goes through `filter` here too, because versions before
+    /// 0.5.0 stored it as it was. The row keeps it: jobs read what they wrote themselves.
+    pub(super) fn of(row: JobRunRow, filter: &TextFilter) -> Self {
         let counters = counters_of(&row);
         Self {
             id: row.id,
@@ -67,7 +71,7 @@ impl From<JobRunRow> for RunView {
             started_at: row.started_at,
             finished_at: row.finished_at,
             outcome: row.outcome,
-            message: row.message,
+            message: filter.clean(&row.message, MAX_LINE),
             trigger: row.trigger_kind,
             started_by: row.started_by.map(|id| RunStarter {
                 id,

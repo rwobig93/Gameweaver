@@ -451,8 +451,8 @@ async fn a_run_shows_its_progress_and_log_and_can_be_canceled() {
     .await;
 }
 
-/// Holds a write transaction while it reports.
-struct Writer(gw_db::Db);
+/// Holds a write transaction while it reports so often.
+struct Writer(gw_db::Db, i64);
 
 impl Job for Writer {
     fn name(&self) -> &'static str {
@@ -467,12 +467,12 @@ impl Job for Writer {
     fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
             ctx.progress.stage("before", None);
-            let progress = ctx.progress.clone();
+            let (progress, steps) = (ctx.progress.clone(), self.1);
             self.0
                 .tx(move |_| {
                     Box::pin(async move {
                         // Long enough for many writes of the progress, which all have to wait.
-                        for _ in 0..50 {
+                        for _ in 0..steps {
                             progress.stage("inside", None);
                             progress.advance(1);
                             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -508,7 +508,7 @@ async fn a_job_reports_from_inside_a_write_transaction() {
             progress_every: Duration::from_millis(1),
             ..SchedulerOptions::default()
         };
-        let jobs = scheduler_of(&db, Writer(db.clone()), options);
+        let jobs = scheduler_of(&db, Writer(db.clone(), 50), options);
         let id = jobs.trigger("test.writer").await.unwrap();
         tokio::time::timeout(Duration::from_secs(60), jobs.join())
             .await
@@ -528,6 +528,33 @@ async fn a_job_reports_from_inside_a_write_transaction() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_job_may_write_for_longer_than_its_lease_holds() {
+    with_each_backend(|db, _| async move {
+        // The lease of a job that holds the only writer of SQLite is not renewed all that time.
+        let options = SchedulerOptions {
+            lease: LeaseTimes {
+                renew_every: Duration::from_millis(100),
+                hold_for: Duration::from_millis(1500),
+                free_after: Duration::from_secs(3),
+                ..LeaseTimes::of(&db)
+            },
+            ..SchedulerOptions::default()
+        };
+        let jobs = scheduler_of(&db, Writer(db.clone(), 1000), options);
+        let id = jobs.trigger("test.writer").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(90), jobs.join())
+            .await
+            .expect("the job ends");
+        let run = jobs.run(&id).await.unwrap();
+        assert_eq!(
+            (run.outcome.as_str(), run.message.as_str()),
+            ("success", "written")
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_run_of_a_killed_server_ends_and_the_job_is_free() {
     with_each_backend(|db, _| async move {
         let options = SchedulerOptions {
@@ -536,6 +563,7 @@ async fn the_run_of_a_killed_server_ends_and_the_job_is_free() {
                 renew_every: Duration::from_millis(50),
                 hold_for: Duration::from_millis(300),
                 free_after: Duration::from_millis(600),
+                ..LeaseTimes::of(&db)
             },
             progress_every: Duration::from_millis(10),
             ..SchedulerOptions::default()

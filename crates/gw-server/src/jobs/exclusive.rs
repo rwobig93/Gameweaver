@@ -4,7 +4,8 @@
 //! own, with a row of `job_locks` like that of a job:
 //!
 //! - Work under one key never runs twice at the same time, in this process or another one. It
-//!   takes no further step while its lease is not confirmed and is dropped when the lease is gone.
+//!   takes no further step while its lease is not confirmed (where several processes can share the
+//!   database) and is dropped when the lease is gone.
 //! - The lease is released when the work ends. When the process crashed or the caller dropped the
 //!   work, others may take the key once they watched the lease stand still for
 //!   [`LeaseTimes::free_after`], which is about a minute.
@@ -41,10 +42,11 @@ impl std::fmt::Debug for Exclusive {
 impl Exclusive {
     /// Work guarded by leases in `db`.
     pub fn new(db: Db) -> Self {
+        let times = LeaseTimes::of(&db);
         Self::with(
             Arc::new(SqlJobRunRepo::new(db)),
             Arc::new(SystemClock),
-            LeaseTimes::default(),
+            times,
         )
     }
 

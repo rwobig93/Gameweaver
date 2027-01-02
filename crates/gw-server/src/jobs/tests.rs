@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gw_db::repo::job_run_log::{LOG_HEAD, LOG_TAIL};
-use gw_db::repo::job_runs::{JobLeaseRow, JobRunRow, outcome};
+use gw_db::repo::job_runs::{JobLeaseRow, JobRunQuery, JobRunRow, outcome};
 use gw_protocol::browser::{EventPayload, JobRunEvent};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -86,6 +86,15 @@ struct Server {
 
 impl Server {
     async fn start(store: &Arc<MemoryStore>, timeout: Duration, work: Work) -> Self {
+        Self::start_with(store, timeout, work, LeaseTimes::default()).await
+    }
+
+    async fn start_with(
+        store: &Arc<MemoryStore>,
+        timeout: Duration,
+        work: Work,
+        lease: LeaseTimes,
+    ) -> Self {
         let (clock, shutdown) = (WallClock::new(), CancellationToken::new());
         let jobs = JobScheduler::new(
             vec![Arc::new(Made { work, timeout })],
@@ -95,6 +104,7 @@ impl Server {
             shutdown.clone(),
             SchedulerOptions {
                 jitter_fraction: 0.0,
+                lease,
                 ..SchedulerOptions::default()
             },
         );
@@ -468,6 +478,148 @@ async fn an_operator_cancels_a_run() {
     let next = server.jobs.trigger(JOB).await.unwrap();
     pass(2).await;
     assert_eq!(in_turns(&steps), [id, next]);
+    server.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_cannot_be_canceled_once_its_work_has_ended() {
+    let store = Arc::new(MemoryStore::default());
+    let server = Server::start(&store, LONG, stepping(&Steps::default(), 2)).await;
+    store.finishes_hang.store(true, Ordering::SeqCst);
+    let id = server.jobs.trigger(JOB).await.unwrap();
+    pass(1).await;
+    assert_eq!(run_of(&store, &id).outcome, outcome::RUNNING);
+    pass(3).await;
+    // The work is done, its end is not recorded yet.
+    assert_eq!(run_of(&store, &id).outcome, outcome::RUNNING);
+    assert!(matches!(
+        server.jobs.cancel(&id).await,
+        Err(JobError::NotRunning)
+    ));
+    // The server does not wait for the record for ever.
+    let stopped = Instant::now();
+    server.stop().await;
+    assert!(stopped.elapsed() <= Duration::from_secs(5));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_that_was_accepted_shows_even_when_the_work_ends_at_once() {
+    let store = Arc::new(MemoryStore::default());
+    let deaf = work(|_| {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok(JobReport::new("all done"))
+        })
+    });
+    let server = Server::start(&store, LONG, deaf).await;
+    let id = server.jobs.trigger(JOB).await.unwrap();
+    settle().await;
+    tokio::time::advance(Duration::from_secs(5)).await;
+    server.jobs.cancel(&id).await.unwrap();
+    settle().await;
+    let run = run_of(&store, &id);
+    assert_eq!(
+        (run.outcome.as_str(), run.message.as_str()),
+        (outcome::CANCELED, "canceled by an operator; all done")
+    );
+    server.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_shutdown_gives_a_job_time_to_end() {
+    let store = Arc::new(MemoryStore::default());
+    let polite = work(|ctx| {
+        Box::pin(async move {
+            ctx.cancel.cancelled().await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            Ok(JobReport::new("3 of 9 done"))
+        })
+    });
+    let server = Server::start(&store, LONG, polite).await;
+    let id = server.jobs.trigger(JOB).await.unwrap();
+    settle().await;
+    server.stop().await;
+    let run = run_of(&store, &id);
+    assert_eq!(
+        (run.outcome.as_str(), run.message.as_str()),
+        (outcome::CANCELED, "stopped by server shutdown; 3 of 9 done")
+    );
+
+    // One that an operator canceled before has no more time than the others.
+    let steps = Steps::default();
+    let server = Server::start(&store, LONG, stepping(&steps, 900)).await;
+    let id = server.jobs.trigger(JOB).await.unwrap();
+    settle().await;
+    server.jobs.cancel(&id).await.unwrap();
+    settle().await;
+    let stopped = Instant::now();
+    server.stop().await;
+    assert_eq!(stopped.elapsed(), Duration::from_secs(3));
+    assert_eq!(run_of(&store, &id).message, "canceled by an operator");
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_fencing_a_job_goes_on_however_late_its_lease_is() {
+    let store = Arc::new(MemoryStore::default());
+    let times = LeaseTimes {
+        fenced: false,
+        ..LeaseTimes::default()
+    };
+    let steps = Steps::default();
+    let server = Server::start_with(&store, LONG, stepping(&steps, 300), times).await;
+    // Another holder in the same process, as the exclusive work of the catalog is one.
+    let clock = WallClock::new() as Arc<dyn Clock>;
+    let other = Exclusive::with(Arc::clone(&store) as Arc<dyn JobStore>, clock, times);
+    store.renewals_hang.store(true, Ordering::SeqCst);
+    let id = server.jobs.trigger(JOB).await.unwrap();
+    for _ in 0..28 {
+        pass(10).await;
+        assert_eq!(other.run(JOB, async {}).await.unwrap(), None);
+    }
+    pass(30).await;
+    let run = run_of(&store, &id);
+    assert_eq!(
+        (run.outcome.as_str(), run.message.as_str()),
+        (outcome::SUCCESS, "all steps")
+    );
+    assert_eq!(steps.lock().unwrap().len(), 300);
+    assert!(store.leases.lock().unwrap().is_empty());
+
+    // What a crash left behind goes as before.
+    store.claim_lease(JOB, "gone", "dead").await.unwrap();
+    pass(55).await;
+    assert!(server.jobs.trigger(JOB).await.is_err());
+    pass(25).await;
+    server.jobs.trigger(JOB).await.unwrap();
+    server.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn messages_of_earlier_versions_are_filtered_when_they_are_read() {
+    let store = Arc::new(MemoryStore::default());
+    let raw = "cannot read https://example.org/feed?key=abcdef from 203.0.113.7";
+    store.runs.lock().unwrap().push(JobRunRow {
+        id: "old".to_owned(),
+        job: JOB.to_owned(),
+        outcome: outcome::FAILED.to_owned(),
+        message: raw.to_owned(),
+        ..JobRunRow::default()
+    });
+    let server = Server::start(&store, LONG, stepping(&Steps::default(), 1)).await;
+    let last = server.jobs.get(JOB).await.unwrap().last_run.unwrap();
+    let query = JobRunQuery {
+        job: JOB.to_owned(),
+        limit: 5,
+        ..JobRunQuery::default()
+    };
+    let listed = server.jobs.runs(&query).await.unwrap().0.remove(0);
+    for run in [last, listed, server.jobs.run("old").await.unwrap()] {
+        assert!(run.message.starts_with("cannot read "), "{}", run.message);
+        for hidden in ["abcdef", "203.0.113.7"] {
+            assert!(!run.message.contains(hidden), "{}", run.message);
+        }
+    }
+    assert_eq!(run_of(&store, "old").message, raw);
     server.stop().await;
 }
 

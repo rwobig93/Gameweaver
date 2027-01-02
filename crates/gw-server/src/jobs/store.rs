@@ -190,6 +190,8 @@ pub(crate) mod memory {
         pub renewals_fail: AtomicBool,
         /// Renewals never answer while set.
         pub renewals_hang: AtomicBool,
+        /// The end of a run is never recorded while set.
+        pub finishes_hang: AtomicBool,
     }
 
     impl MemoryStore {
@@ -223,6 +225,9 @@ pub(crate) mod memory {
             message: &'a str,
         ) -> StoreFuture<'a, bool> {
             Box::pin(async move {
+                if self.finishes_hang.load(Ordering::SeqCst) {
+                    std::future::pending::<()>().await;
+                }
                 let changed = self.change_running(id, |run| {
                     run.finished_at = Some(finished_at.to_owned());
                     run.outcome = outcome.to_owned();

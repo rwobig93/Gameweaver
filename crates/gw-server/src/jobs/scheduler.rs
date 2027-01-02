@@ -4,8 +4,12 @@
 //! overlap: a process-local guard rejects a second start until the run before is gone, and a
 //! database lease rejects a start while another server process works on the job (see
 //! [`super::lease`]). Every run is recorded, and a task of its own stores what the job reports.
+//!
+//! When the server stops, the jobs are asked to end and get a few seconds together, see
+//! [`SchedulerOptions::shutdown_grace`].
 
-use std::sync::{Arc, Mutex};
+use std::future::Future;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -41,6 +45,9 @@ const RECORD_TRIES: u32 = 10;
 const RECORD_PAUSE: Duration = Duration::from_secs(2);
 /// Pause before a requested run is tried again while the job runs.
 const REQUEST_PAUSE: Duration = Duration::from_secs(5);
+/// Longest wait for the database with the end of a run, after the time the runs got to end at a
+/// shutdown.
+const SHUTDOWN_WRITES: Duration = Duration::from_secs(2);
 /// The message of a run whose process is gone.
 const SERVER_STOPPED: &str = "the server stopped during this run";
 
@@ -57,6 +64,10 @@ pub struct SchedulerOptions {
     pub sweep_every: Duration,
     /// Time a job gets to end by itself after it was canceled or ran too long.
     pub cancel_grace: Duration,
+    /// Time all jobs together get to end by themselves when the server stops. With the writes after
+    /// it, it has to fit in the shortest time something waits for the server: Windows gives a
+    /// service 5 seconds when the system shuts down, Docker 10 and the systemd unit 30.
+    pub shutdown_grace: Duration,
     /// Shortest time between two writes of the progress of a run.
     pub progress_every: Duration,
 }
@@ -69,6 +80,7 @@ impl Default for SchedulerOptions {
             lease: LeaseTimes::default(),
             sweep_every: Duration::from_secs(15),
             cancel_grace: Duration::from_secs(10),
+            shutdown_grace: Duration::from_secs(3),
             progress_every: Duration::from_secs(1),
         }
     }
@@ -109,6 +121,8 @@ struct Running {
     id: String,
     /// Fires when an operator cancels the run.
     stop: CancellationToken,
+    /// The job is done; only the records of the run are left to write.
+    ended: bool,
 }
 
 struct Entry {
@@ -123,6 +137,22 @@ impl Entry {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Ask the run `id` to end; `false` when it does not work any more.
+    fn cancel(&self, id: &str) -> bool {
+        let state = self.state();
+        let run = state.run.as_ref().filter(|run| run.id == id && !run.ended);
+        run.inspect(|run| run.stop.cancel()).is_some()
+    }
+
+    /// Refuse to cancel the run from here on; whether somebody did before.
+    fn end_work(&self) -> bool {
+        let mut state = self.state();
+        state.run.as_mut().is_some_and(|run| {
+            run.ended = true;
+            run.stop.is_cancelled()
+        })
     }
 }
 
@@ -159,6 +189,8 @@ struct Shared {
     clock: Arc<dyn Clock>,
     tz: TimeZone,
     shutdown: CancellationToken,
+    /// When the time of the jobs to end is over, once the server stops.
+    stop_by: OnceLock<Instant>,
     options: SchedulerOptions,
     holder: String,
     watch: Watch,
@@ -225,6 +257,7 @@ impl JobScheduler {
                 clock,
                 tz,
                 shutdown,
+                stop_by: OnceLock::new(),
                 options,
                 holder: gw_db::new_id(),
                 watch: Watch::default(),
@@ -245,7 +278,10 @@ impl JobScheduler {
             Arc::new(SystemClock),
             deps.tz.clone(),
             shutdown,
-            SchedulerOptions::default(),
+            SchedulerOptions {
+                lease: LeaseTimes::of(&deps.db),
+                ..SchedulerOptions::default()
+            },
             TextFilter::new([deps.config.paths.data_dir.clone()]),
         );
         if let Some(bus) = &deps.events {
@@ -405,17 +441,16 @@ impl JobScheduler {
 
     /// Ask the run `id` to end; it is stopped when it does not within a short time.
     pub async fn cancel(&self, id: &str) -> Result<RunView, JobError> {
-        let running = self.shared.entries.iter().find_map(|entry| {
+        let here = self.shared.entries.iter().find(|entry| {
             let state = entry.state();
-            state.run.clone().filter(|run| run.id == id)
+            state.run.as_ref().is_some_and(|run| run.id == id)
         });
         let run = self.run(id).await?;
-        match running {
-            Some(running) => running.stop.cancel(),
-            None if run.outcome == outcome::RUNNING => return Err(JobError::Elsewhere),
-            None => return Err(JobError::NotRunning),
+        match here {
+            Some(entry) if entry.cancel(id) => Ok(run),
+            None if run.outcome == outcome::RUNNING => Err(JobError::Elsewhere),
+            _ => Err(JobError::NotRunning),
         }
-        Ok(run)
     }
 
     /// Who may read the runs of `name`.
@@ -437,14 +472,16 @@ impl JobScheduler {
     /// The run `id`.
     pub async fn run(&self, id: &str) -> Result<RunView, JobError> {
         let run = self.shared.store.get_run(id).await?;
-        run.map(RunView::from).ok_or(JobError::NotFound)
+        run.map(|run| self.shared.run_view(run))
+            .ok_or(JobError::NotFound)
     }
 
     /// A page of runs and how many there are in total.
     pub async fn runs(&self, query: &JobRunQuery) -> Result<(Vec<RunView>, u64), JobError> {
         self.shared.entry(&query.job)?;
         let (rows, total) = self.shared.store.find_runs(query).await?;
-        Ok((rows.into_iter().map(RunView::from).collect(), total))
+        let runs = rows.into_iter().map(|run| self.shared.run_view(run));
+        Ok((runs.collect(), total))
     }
 
     /// Up to `limit` log lines of the run `id` after number `after`.
@@ -540,8 +577,18 @@ impl Shared {
             overridden: effective.overridden,
             next_run: effective.enabled.then_some(next_run).flatten().map(stamp),
             running,
-            last_run: last_run.map(RunView::from),
+            last_run: last_run.map(|run| self.run_view(run)),
         })
+    }
+
+    fn run_view(&self, run: JobRunRow) -> RunView {
+        RunView::of(run, &self.filter)
+    }
+
+    /// When the runs have to be over. Ask only when the server stops: the time starts with the
+    /// first call, for all of them.
+    fn stop_by(&self) -> Instant {
+        *(self.stop_by).get_or_init(|| Instant::now() + self.options.shutdown_grace)
     }
 
     /// Wait until `due`, a wake-up or shutdown.
@@ -687,6 +734,7 @@ impl Shared {
         entry.state().run = Some(Running {
             id: run.id.clone(),
             stop: stop.clone(),
+            ended: false,
         });
         if let Err(error) = self.store.insert_run(&run).await {
             entry.state().run = None;
@@ -768,37 +816,62 @@ impl Shared {
         let (result, message) = self.supervise(entry, &lease, &stop, &cancel, handle).await;
         let message = progress.clean(&message);
 
-        quiet.cancel();
-        if tokio::time::timeout(LAST_WRITE, &mut writer).await.is_err() {
+        let records = async {
+            quiet.cancel();
+            if tokio::time::timeout(LAST_WRITE, &mut writer).await.is_err() {
+                writer.abort();
+            }
+            if progress.is_used() {
+                match result {
+                    outcome::SUCCESS => progress.info(&message),
+                    outcome::CANCELED => progress.warn(&message),
+                    _ => progress.error(&message),
+                }
+                if !matches!(
+                    tokio::time::timeout(LAST_WRITE, reporter.flush()).await,
+                    Ok(true)
+                ) {
+                    tracing::warn!(job = name, "cannot store the last progress of a job");
+                }
+            }
+            self.record(&run, result, &message).await;
+            self.release(&run).await;
+        };
+        // What is not written in time, the next start of the server finds and marks interrupted.
+        if self.before_exit(records).await.is_none() {
             writer.abort();
+            tracing::warn!(
+                job = name,
+                "the server stops before the end of a run is recorded"
+            );
         }
-        if progress.is_used() {
-            match result {
-                outcome::SUCCESS => progress.info(&message),
-                outcome::CANCELED => progress.warn(&message),
-                _ => progress.error(&message),
-            }
-            if !matches!(
-                tokio::time::timeout(LAST_WRITE, reporter.flush()).await,
-                Ok(true)
-            ) {
-                tracing::warn!(job = name, "cannot store the last progress of a job");
-            }
-        }
-        self.record(&run, result, &message).await;
-        self.release(&run).await;
         entry.state().run = None;
         drop(guard);
-        match self.store.get_run(&run.id).await {
-            Ok(Some(run)) => self.live.changed(&run),
-            Ok(None) => {}
-            Err(error) => tracing::debug!(job = name, %error, "cannot read a finished run"),
+        match self.before_exit(self.store.get_run(&run.id)).await {
+            Some(Ok(Some(run))) => self.live.changed(&run),
+            Some(Ok(None)) | None => {}
+            Some(Err(error)) => {
+                tracing::debug!(job = name, %error, "cannot read a finished run");
+            }
         }
         tracing::debug!(job = name, outcome = result, "job run finished");
     }
 
+    /// Do `work`; `None` when the server stops and cannot wait for it any longer.
+    async fn before_exit<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        tokio::select! {
+            biased;
+            done = work => Some(done),
+            () = async {
+                self.shutdown.cancelled().await;
+                tokio::time::sleep_until(self.stop_by() + SHUTDOWN_WRITES).await;
+            } => None,
+        }
+    }
+
     /// Wait for the end of the job and see to it that there is one. Returns only when the task
-    /// of the job is gone, and keeps the lease until then if it can.
+    /// of the job is gone, and keeps the lease until then if it can. The run cannot be canceled
+    /// any more then, and a cancel before that shows in how it ended.
     async fn supervise(
         &self,
         entry: &Entry,
@@ -812,25 +885,34 @@ impl Shared {
         tokio::pin!(lost);
         let limit = tokio::time::sleep(entry.job.timeout());
         tokio::pin!(limit);
+        let by_operator = || (outcome::CANCELED, "canceled by an operator".to_owned());
         let mut stopping: Option<(Ending, Instant)> = None;
+        let mut exiting = false;
         let ending = loop {
             let asked = stopping.is_some();
             let end_of_grace = stopping.as_ref().map(|(_, end)| *end);
             let reason = tokio::select! {
                 biased;
                 finished = &mut handle => {
-                    return ending_of(finished, stopping.map(|(ending, _)| ending));
+                    let canceled = entry.end_work();
+                    let stopped = stopping.map(|(ending, _)| ending);
+                    return ending_of(finished, stopped.or_else(|| canceled.then(by_operator)));
                 }
-                () = self.shutdown.cancelled() => {
-                    break (outcome::CANCELED, "stopped by server shutdown".to_owned());
+                // The job has heard of it already, its token is a child of this one.
+                () = self.shutdown.cancelled(), if !exiting => {
+                    exiting = true;
+                    let (ending, end) = stopping.take().unwrap_or_else(|| {
+                        let why = "stopped by server shutdown".to_owned();
+                        ((outcome::CANCELED, why), self.stop_by())
+                    });
+                    stopping = Some((ending, end.min(self.stop_by())));
+                    continue;
                 }
                 why = &mut lost => break (outcome::CANCELED, match why {
                     Lost::Taken => "stopped: another server process took the job over",
                     Lost::Unconfirmed => "stopped: the database did not answer in time",
                 }.to_owned()),
-                () = stop.cancelled(), if !asked => {
-                    (outcome::CANCELED, "canceled by an operator".to_owned())
-                }
+                () = stop.cancelled(), if !asked => by_operator(),
                 () = &mut limit, if !asked => {
                     (outcome::TIMEOUT, "exceeded the time limit".to_owned())
                 }
@@ -853,6 +935,7 @@ impl Shared {
                 _ = &mut lost => {}
             }
         };
+        entry.end_work();
         ending_of(finished, Some(ending))
     }
 
@@ -1316,6 +1399,30 @@ mod tests {
             sched.trigger("busy").await,
             Err(JobError::Invalid(_))
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn jobs_that_ignore_a_shutdown_get_one_time_together() {
+        let jobs = ["one", "two", "three"].map(|name| {
+            let mut probe = Probe::new(name, Schedule::Interval(Duration::from_secs(3600)));
+            probe.work = Duration::from_secs(1000);
+            Arc::new(probe)
+        });
+        let store = Arc::new(MemoryStore::default());
+        let shutdown = CancellationToken::new();
+        let sched = scheduler(&jobs, Arc::clone(&store), shutdown.clone());
+        sched.start().await;
+        for job in &jobs {
+            sched.trigger(job.name).await.unwrap();
+        }
+        settle().await;
+        let stopped = Instant::now();
+        shutdown.cancel();
+        sched.join().await;
+        assert_eq!(stopped.elapsed(), Duration::from_secs(3));
+        let runs = store.runs.lock().unwrap();
+        assert!(runs.iter().all(|run| run.outcome == outcome::CANCELED));
+        assert_eq!(runs[0].message, "stopped by server shutdown");
     }
 
     #[test]
