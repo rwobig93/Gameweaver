@@ -117,6 +117,8 @@ After a confirmed update, choose **Rollback** on **Admin > Updates**.
 - Within 7 days, this also restores the database from before the update. Changes made since then are undone, except the audit log
 - After 7 days, you can roll back only the program, and only if the update did not change the database. Otherwise [restore a backup](backup-and-recovery.md)
 
+With PostgreSQL, a rollback that restores the database needs the [PostgreSQL client tools](#postgresql-client-tools). When they are missing or do not fit, the page shows the reason in place of **Rollback** and nothing is stopped. Fix it, then reload the page
+
 After a database restore, everyone is signed out. The page lists the account and permission changes that were undone, so you can make them again.
 
 A failed update rolls back by itself.
@@ -274,7 +276,7 @@ To see what happened, run `sudo journalctl -u gameweaver-update@server.service -
 | The update was refused and nothing changed | Read the reason in `helper.log`, then download the release again |
 | The update was refused because the installed package is not in the update helper's cache | [Keep the installed package](#keep-the-installed-package-for-rollbacks), then update again |
 | The update was rolled back | Read the server log of the new version. Automatic updates skip that version |
-| Apply says `pg_tools_missing` or `pg_restore_not_permitted` | See [PostgreSQL client tools](#postgresql-client-tools) |
+| Apply or rollback says `pg_tools_missing` or `pg_restore_not_permitted` | See [PostgreSQL client tools](#postgresql-client-tools) |
 | The log says restoring the database snapshot failed | Start the server again, it retries. If it still fails, rename the schema `<schema>_pre_restore_<time>` back to `<schema>` as the database owner |
 | Apply or restore says `database.pg_schema` is `public` | Move Gameweaver to its own schema (the default is `gameweaver`) |
 | Apply says the version failed on this server before | Read the earlier reason on the page, then confirm to try again |

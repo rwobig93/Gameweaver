@@ -100,6 +100,37 @@ pub mod codes {
     pub const ACK_REQUIRED: &str = "ack_no_db_rollback_required";
 }
 
+/// Why a rollback that restores the database cannot run, and what to do about it.
+fn restore_refusal(code: &str, problem: &PgToolProblem) -> String {
+    let fix = if code == codes::PG_TOOLS_MISSING {
+        "install pg_dump and pg_restore that fit the database server, or name their folder in updates.pg_bin_dir and restart"
+    } else {
+        "correct this on the database server"
+    };
+    format!(
+        "{}: {}; the rollback restores the database, so it cannot run: {fix}, then try again",
+        problem.tool, problem.reason
+    )
+}
+
+/// Withdraws a rollback that would restore the database when `pg` says it cannot.
+fn require_restore(
+    plan: UpdateRollbackView,
+    pg: Option<&(&'static str, PgToolProblem)>,
+) -> UpdateRollbackView {
+    match pg {
+        Some((code, problem)) if plan.mode == UpdateRollbackMode::WithDatabase => {
+            UpdateRollbackView {
+                mode: UpdateRollbackMode::None,
+                reason: Some(restore_refusal(code, problem)),
+                db_window_ends_at: None,
+                ..plan
+            }
+        }
+        _ => plan,
+    }
+}
+
 fn conflict(code: &'static str, message: impl Into<String>) -> ApiError {
     ApiError::Coded {
         status: StatusCode::CONFLICT,
@@ -1325,7 +1356,16 @@ impl UpdateService {
     // ----- rollback ----------------------------------------------------------------------
 
     /// What a rollback would do now.
-    pub fn rollback_plan(&self, status: Option<&PublishedStatus>) -> UpdateRollbackView {
+    pub async fn rollback_plan(&self, status: Option<&PublishedStatus>) -> UpdateRollbackView {
+        let plan = self.offered_rollback(status);
+        if plan.mode != UpdateRollbackMode::WithDatabase {
+            return plan;
+        }
+        require_restore(plan, self.pg_precheck().await.as_ref())
+    }
+
+    /// The rollback the update record allows, before the PostgreSQL pre-check.
+    fn offered_rollback(&self, status: Option<&PublishedStatus>) -> UpdateRollbackView {
         let none = |reason: &str| UpdateRollbackView {
             mode: UpdateRollbackMode::None,
             reason: Some(reason.to_owned()),
@@ -1403,7 +1443,7 @@ impl UpdateService {
             ));
         }
         let status = self.published();
-        let plan = self.rollback_plan(status.as_ref());
+        let plan = self.offered_rollback(status.as_ref());
         let attempt = status.as_ref().and_then(|s| s.attempt.clone());
         let (Some(attempt), Some(to)) = (attempt, plan.to_version.clone()) else {
             return Err(conflict(
@@ -1425,7 +1465,12 @@ impl UpdateService {
                 ));
             }
             UpdateRollbackMode::BinaryOnly => None,
-            UpdateRollbackMode::WithDatabase => attempt.db_snapshot.clone(),
+            UpdateRollbackMode::WithDatabase => {
+                if let Some((code, problem)) = self.pg_precheck().await {
+                    return Err(conflict(code, restore_refusal(code, &problem)));
+                }
+                attempt.db_snapshot.clone()
+            }
         };
         let to_version = Version::parse(&to).map_err(ApiError::internal)?;
         let actor_name = actor.display();
@@ -1539,6 +1584,7 @@ impl UpdateService {
                 tokens_revoked: r.tokens_revoked,
             })
             .collect();
+        let rollback = require_restore(self.offered_rollback(published.as_ref()), pg.as_ref());
         UpdateStatusView {
             current_version: self.version.to_string(),
             install_kind: self.install.name().to_owned(),
@@ -1567,7 +1613,7 @@ impl UpdateService {
             maintenance: self.maintenance.is_on(),
             maintenance_reason: Some(self.maintenance.reason()).filter(|r| !r.is_empty()),
             attempt: attempt_view(state.as_ref(), attempt),
-            rollback: self.rollback_plan(published.as_ref()),
+            rollback,
             restores,
             failed_versions: trust
                 .failed_versions()

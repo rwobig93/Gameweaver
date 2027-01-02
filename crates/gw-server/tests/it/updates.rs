@@ -1529,19 +1529,31 @@ async fn rollback_restores_the_database_within_seven_days_and_the_binary_only_af
             &rig.fetch,
             Install::Managed(InstallKind::Tarball),
         );
-        let plan = service.rollback_plan(Some(&published(
-            TrustState::default(),
-            Some(attempt.clone()),
-        )));
+        let service = match pg_major(&db).await {
+            Some(major) => Arc::new(
+                Arc::into_inner(service)
+                    .expect("sole owner")
+                    .with_pg(installed_tools(major)),
+            ),
+            None => service,
+        };
+        let plan = service
+            .rollback_plan(Some(&published(
+                TrustState::default(),
+                Some(attempt.clone()),
+            )))
+            .await;
         assert_eq!(plan.mode, UpdateRollbackMode::WithDatabase, "{plan:?}");
         assert!(plan.db_window_ends_at.is_some());
 
         // A tampered snapshot is not offered.
         std::fs::write(&snapshot.path, b"changed").unwrap();
-        let plan = service.rollback_plan(Some(&published(
-            TrustState::default(),
-            Some(attempt.clone()),
-        )));
+        let plan = service
+            .rollback_plan(Some(&published(
+                TrustState::default(),
+                Some(attempt.clone()),
+            )))
+            .await;
         assert_ne!(plan.mode, UpdateRollbackMode::WithDatabase);
         std::fs::write(&snapshot.path, b"snapshot bytes").unwrap();
 
@@ -1569,10 +1581,12 @@ async fn rollback_restores_the_database_within_seven_days_and_the_binary_only_af
         );
         let mut world = rig.world;
         world.app.state = world.app.state.clone().with_updates(Arc::clone(&service));
-        let plan = service.rollback_plan(Some(&published(
-            TrustState::default(),
-            Some(attempt.clone()),
-        )));
+        let plan = service
+            .rollback_plan(Some(&published(
+                TrustState::default(),
+                Some(attempt.clone()),
+            )))
+            .await;
         assert_eq!(plan.mode, UpdateRollbackMode::BinaryOnly, "{plan:?}");
         let (code, reply) = call(
             &world,
@@ -1620,9 +1634,65 @@ async fn rollback_restores_the_database_within_seven_days_and_the_binary_only_af
             &rig.fetch,
             Install::Managed(InstallKind::Tarball),
         );
-        let plan = service.rollback_plan(Some(&published(TrustState::default(), Some(attempt))));
+        let plan = service
+            .rollback_plan(Some(&published(TrustState::default(), Some(attempt))))
+            .await;
         assert_eq!(plan.mode, UpdateRollbackMode::None);
         assert!(plan.reason.unwrap().contains("restore a database backup"));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_rollback_without_usable_tools_is_refused_before_anything_stops() {
+    with_each_backend(|db, _| async move {
+        // Tools that cannot restore into this server; SQLite needs none.
+        let server = pg_major(&db).await;
+        let tools = match server {
+            Some(server) if server <= 16 => 17,
+            Some(server) => server - 1,
+            None => 1,
+        };
+        let rig = rig_with(
+            db,
+            Options {
+                pg: Some(installed_tools(tools)),
+                ..Options::default()
+            },
+        )
+        .await;
+        let snapshot = snapshot_file(&rig);
+        let attempt = confirmed("1.2.0", "1.3.0", Some(snapshot));
+        write_status(&rig.paths, &published(TrustState::default(), Some(attempt)));
+
+        let plan = status(&rig.world).await["rollback"].clone();
+        let (code, reply) = call(
+            &rig.world,
+            Who::Admin,
+            Method::POST,
+            "/api/v1/updates/rollback",
+            Some(json!({ "ack_no_db_rollback": true })),
+        )
+        .await;
+        if server.is_none() {
+            assert_eq!(plan["mode"], "with_database", "{plan}");
+            assert_eq!(code, StatusCode::ACCEPTED, "{reply}");
+            return;
+        }
+        assert_eq!(plan["mode"], "none", "{plan}");
+        assert_eq!(plan["to_version"], "1.2.0");
+        let reason = plan["reason"].as_str().unwrap();
+        assert!(
+            reason.contains(&format!("is version {tools}"))
+                && reason.contains("updates.pg_bin_dir"),
+            "{reason}"
+        );
+        assert_eq!(code, StatusCode::CONFLICT, "{reply}");
+        assert_eq!(reply["code"], "pg_tools_missing");
+        assert_eq!(rig.launcher.starts.load(Ordering::SeqCst), 0);
+        assert!(!rig.service.maintenance().is_on());
+        assert!(!rig.paths.state_file().exists());
+        assert!(!rig.paths.spool.join("update-request.json").exists());
     })
     .await;
 }
