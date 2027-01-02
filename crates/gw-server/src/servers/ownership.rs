@@ -53,6 +53,10 @@ impl<'a> ServerTransfer<'a> {
     /// Transfer the server; `false` when the account already owns it. 402 when the new owner
     /// cannot pay the cost that moves along, 409 when the owner changed since
     /// [`Self::check`]; nothing changes then.
+    ///
+    /// The owner grant and the owner column can name different accounts, for example after a
+    /// transfer of an earlier version broke off. When the grant names the account already, only
+    /// the column is corrected: the cost went along with the grant or was not to move.
     pub async fn commit(self) -> Result<bool, ApiError> {
         let config = self.currency.config();
         let name = config.name.clone();
@@ -69,16 +73,24 @@ impl<'a> ServerTransfer<'a> {
             .transaction(move |tx| {
                 Box::pin(async move {
                     service.lock_owner_in(tx, &server_id).await?;
-                    if !owner.apply_in(tx).await? {
-                        return Ok(None);
-                    }
-                    let moved = currency
-                        .move_cost_in(tx, &config, &server_id, owner.new_owner(), actor.as_deref())
-                        .await?;
-                    service
+                    let granted = owner.apply_in(tx).await?;
+                    let moved = if granted {
+                        currency
+                            .move_cost_in(
+                                tx,
+                                &config,
+                                &server_id,
+                                owner.new_owner(),
+                                actor.as_deref(),
+                            )
+                            .await?
+                    } else {
+                        None
+                    };
+                    let recorded = service
                         .record_owner_in(tx, &server_id, owner.new_owner())
                         .await?;
-                    Ok(Some(moved))
+                    Ok((granted || recorded).then_some(moved))
                 })
             })
             .await

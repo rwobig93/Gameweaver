@@ -1007,6 +1007,47 @@ async fn a_transfer_that_fails_after_the_cost_moved_changes_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_transfer_corrects_an_owner_column_that_lags_behind_the_grant() {
+    with_each_backend(|db, _| async move {
+        let world = setup(db.clone()).await;
+        let (_port, handle) = serve(&world).await;
+        let host = Identity::enroll(&world, 57).await.host_id.clone();
+        charge_two(&world, &[], 0).await;
+        let id = paid_server(&world, &host, "Lagging").await;
+        let (admin, heir) = (world.admin.0.id.clone(), world.unrelated.0.id.clone());
+        let servers = SqlGameServerRepo::new(db.clone());
+        // The grant says admin, who paid; the column says somebody else.
+        let (write, server, other) = (servers.clone(), id.clone(), heir.clone());
+        db.tx(move |tx| {
+            Box::pin(async move { write.set_owner_in(tx, &server, &other, "2026-01-01").await })
+        })
+        .await
+        .unwrap();
+        let (paid, unpaid) = (
+            ledger_matches_balance(&db, &admin).await,
+            SqlCurrencyRepo::new(db.clone()).count(&heir).await.unwrap(),
+        );
+        let path = format!("{SERVERS}/{id}/owner");
+        for _ in 0..2 {
+            let body = Some(json!({ "user_id": admin }));
+            let (status, body) = send(&world, Who::Admin, Method::POST, &path, body).await;
+            assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+            let row = servers.get(&id).await.unwrap();
+            assert_eq!(row.owner_id.as_deref(), Some(admin.as_str()));
+            assert_eq!(owner_of(&db, &id).await, admin);
+            // The second request finds nothing left to do.
+            assert_eq!(recorded(&world, "grant.owner_transfer"), 1);
+        }
+        assert_eq!(ledger_matches_balance(&db, &admin).await, paid);
+        let repo = SqlCurrencyRepo::new(db.clone());
+        assert_eq!(repo.count(&heir).await.unwrap(), unpaid);
+        assert_eq!(recorded(&world, "currency.transfer"), 0);
+        woven_session::stop(&world, handle).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn of_two_transfers_at_once_one_wins_and_pays() {
     with_each_backend(|db, _| async move {
         const SERVERS: i64 = 4;

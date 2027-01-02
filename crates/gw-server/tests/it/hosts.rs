@@ -12,7 +12,7 @@ use authz::{Relation, Who, World, authz_cases, case};
 use axum::http::{Method, StatusCode};
 use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::host_metrics::{HostMetricsRepo, HostMetricsRow, SqlHostMetricsRepo};
-use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
+use gw_db::repo::hosts::{HostRepo, HostTelemetryRepo, SqlHostRepo};
 use gw_protocol::envelope::Body;
 use gw_protocol::event::Event;
 use gw_protocol::inventory::{InstallKind, Inventory, WovenBuild};
@@ -672,6 +672,19 @@ async fn a_host_transfer_applies_as_a_whole_or_not_at_all() {
         let same = patch(json!({ "owner_id": owner })).await;
         assert_eq!(same.status, StatusCode::OK, "{same:?}");
         assert_eq!(grants.for_scope("host", &host).await.unwrap(), before);
+        assert_eq!(recorded("grant.owner_transfer"), transfers);
+        assert_eq!(recorded("host.update"), updates);
+
+        // Unless the host row names somebody else than the grant: then it is corrected.
+        let (write, id, other) = (hosts.clone(), host.clone(), left.clone());
+        db.tx(move |tx| Box::pin(async move { write.set_owner_in(tx, &id, &other).await }))
+            .await
+            .unwrap();
+        let corrected = patch(json!({ "owner_id": owner })).await;
+        assert_eq!(corrected.body["owner_id"], owner.as_str(), "{corrected:?}");
+        assert_eq!(grants.for_scope("host", &host).await.unwrap(), before);
+        assert_eq!(owned_by().await, owner);
+        let (transfers, updates) = (transfers + 1, updates + 1);
         assert_eq!(recorded("grant.owner_transfer"), transfers);
         assert_eq!(recorded("host.update"), updates);
 

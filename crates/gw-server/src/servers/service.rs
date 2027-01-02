@@ -2179,13 +2179,13 @@ impl ServerService {
     }
 
     /// Record `owner_id` as the owner of `server_id`, in the transaction that moves the owner
-    /// grant.
+    /// grant; `false` when it is recorded already.
     pub(super) async fn record_owner_in(
         &self,
         tx: &mut Tx,
         server_id: &str,
         owner_id: &str,
-    ) -> Result<(), DbError> {
+    ) -> Result<bool, DbError> {
         self.repo
             .set_owner_in(tx, server_id, owner_id, &timestamp(now()))
             .await

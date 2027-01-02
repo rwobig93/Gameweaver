@@ -297,14 +297,14 @@ pub trait HostTelemetryRepo: Send + Sync {
         id: &str,
         ranges: &str,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
-    /// Set the owner column; [`DbError::NotFound`] when the id is unknown and
-    /// [`DbError::Conflict`] when the account does not exist.
+    /// Set the owner column; `false` without a change when it names `owner_id` already or the id
+    /// is unknown. [`DbError::Conflict`] when the account does not exist.
     fn set_owner_in(
         &self,
         tx: &mut Tx,
         id: &str,
         owner_id: &str,
-    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
 }
 
 mod telemetry_sql {
@@ -314,7 +314,8 @@ mod telemetry_sql {
     pub const SET_INVENTORY: &str = "UPDATE hosts SET inventory_json = $2, inventory_at = $3, install_kind = $4, target = $5 WHERE id = $1";
     pub const SET_NAME: &str = "UPDATE hosts SET name = $2 WHERE id = $1";
     pub const SET_PORT_RANGES: &str = "UPDATE hosts SET port_ranges = $2 WHERE id = $1";
-    pub const SET_OWNER: &str = "UPDATE hosts SET owner_id = $2 WHERE id = $1";
+    pub const SET_OWNER: &str =
+        "UPDATE hosts SET owner_id = $2 WHERE id = $1 AND (owner_id IS NULL OR owner_id <> $2)";
 }
 
 impl HostTelemetryRepo for SqlHostRepo {
@@ -416,8 +417,12 @@ impl HostTelemetryRepo for SqlHostRepo {
         set_text_in(tx, telemetry_sql::SET_PORT_RANGES, id, ranges).await
     }
 
-    async fn set_owner_in(&self, tx: &mut Tx, id: &str, owner_id: &str) -> Result<(), DbError> {
-        set_text_in(tx, telemetry_sql::SET_OWNER, id, owner_id).await
+    async fn set_owner_in(&self, tx: &mut Tx, id: &str, owner_id: &str) -> Result<bool, DbError> {
+        match set_text_in(tx, telemetry_sql::SET_OWNER, id, owner_id).await {
+            Ok(()) => Ok(true),
+            Err(DbError::NotFound) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 }
 

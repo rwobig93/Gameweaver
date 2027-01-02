@@ -766,11 +766,12 @@ async fn patch(
                 let mut transferred = false;
                 if let Some(transfer) = &new_owner {
                     allotments.lock_in(tx, &host_id).await?;
-                    transferred = transfer.apply_in(tx).await?;
-                    if transferred {
-                        repo.set_owner_in(tx, &host_id, transfer.new_owner())
-                            .await?;
-                    }
+                    let granted = transfer.apply_in(tx).await?;
+                    // Also when the grant names the account already: the column can lag behind.
+                    let recorded = repo
+                        .set_owner_in(tx, &host_id, transfer.new_owner())
+                        .await?;
+                    transferred = granted || recorded;
                 }
                 if let Some(name) = &edit_name {
                     repo.set_name_in(tx, &host_id, name).await?;

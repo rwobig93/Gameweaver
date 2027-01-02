@@ -519,14 +519,15 @@ pub trait GameServerRepo: Send + Sync {
         &self,
         id: &str,
     ) -> impl Future<Output = Result<Vec<SecretColumn>, DbError>> + Send;
-    /// Set the owner column and bump the version.
+    /// Set the owner column and bump the version; `false` without a change when it names
+    /// `owner_id` already or the id is unknown.
     fn set_owner_in(
         &self,
         tx: &mut Tx,
         id: &str,
         owner_id: &str,
         at: &str,
-    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
     /// Set the four ports and bump the version.
     fn set_ports_in(
         &self,
@@ -690,7 +691,7 @@ mod sql {
     pub const LOCK_PG: &str = "SELECT id FROM game_servers WHERE id = $1 FOR UPDATE";
     pub const LOCK_SQLITE: &str = "SELECT id FROM game_servers WHERE id = $1";
     pub const SET_OWNER: &str = "UPDATE game_servers SET owner_id = $2, updated_at = $3, \
-        version = version + 1 WHERE id = $1";
+        version = version + 1 WHERE id = $1 AND (owner_id IS NULL OR owner_id <> $2)";
     pub const SET_PORTS: &str = "UPDATE game_servers SET game_port = $2, peer_port = $3, \
         query_port = $4, rcon_port = $5, updated_at = $6, version = version + 1 WHERE id = $1";
     pub const BUMP_REVISION: &str = "UPDATE game_servers SET config_revision = config_revision + 1, \
@@ -1306,14 +1307,15 @@ impl GameServerRepo for SqlGameServerRepo {
         id: &str,
         owner_id: &str,
         at: &str,
-    ) -> Result<(), DbError> {
-        one(in_tx!(tx, |c| sqlx::query(sql::SET_OWNER)
+    ) -> Result<bool, DbError> {
+        let changed = in_tx!(tx, |c| sqlx::query(sql::SET_OWNER)
             .bind(id)
             .bind(owner_id)
             .bind(at)
             .execute(c)
             .await?
-            .rows_affected()))
+            .rows_affected());
+        Ok(changed > 0)
     }
 
     async fn set_ports_in(

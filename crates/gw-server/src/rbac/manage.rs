@@ -1161,8 +1161,8 @@ impl OwnerTransfer {
 
     /// Move the owner row: the new owner gets the Admin level and the previous owner's owner
     /// row is removed. `false` without a change when the account already owns the entity; the
-    /// caller then changes nothing else either. [`DbError::VersionConflict`] when the owner is
-    /// no longer the one the transfer was checked against.
+    /// caller then only corrects the owner column of the entity. [`DbError::VersionConflict`] when
+    /// the owner is no longer the one the transfer was checked against.
     ///
     /// Lock the entity's row in `tx` first, so two transfers run one after another.
     pub async fn apply_in(&self, tx: &mut Tx) -> Result<bool, DbError> {

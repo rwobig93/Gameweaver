@@ -44,6 +44,7 @@ mod preferences_repo;
 mod profile_layers;
 mod profiles_repo;
 mod roles_repo;
+mod recorded_owners;
 mod secrets_repo;
 mod server_metrics_repo;
 mod server_schedules_repo;
