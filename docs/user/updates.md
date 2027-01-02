@@ -60,6 +60,10 @@ A server that uses one keeps running after the update, but it does not start aga
 
 When other Gameweaver servers [follow your catalog](games.md#follow-an-upstream-catalog), update them first. Version 0.2.0 refuses every game that has a license agreement; it keeps what it has of such a game.
 
+## Several server processes on one database
+
+When several Gameweaver server processes use the same PostgreSQL database, stop all of them before the update and start them again with the new version.
+
 ## Update the server from the web UI
 
 You need the `system.update` permission. Admins have it.

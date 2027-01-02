@@ -30,7 +30,7 @@ Gameweaver adds every game of the catalog that you do not have, at its first sta
 
 - A game on the **Games** page costs nothing: Gameweaver checks for versions of a game and downloads its files only once the game has a server. Only the pictures and [texts](#texts-from-steam) of Steam games are fetched
 - No license is accepted for you
-- Games you made or changed stay as they are. When one of them has the Steam app id of a server in the catalog, or the same short name, no second game is added
+- Games you made or changed stay as they are. When one of them has the Steam app id of a server in the catalog, or the same short name, no second game is added. The same goes for a game you [unlinked](#link-and-unlink-a-game), also when you gave it another short name
 - A game you [delete](games.md#remove-a-game) stays away
 
 To choose the games yourself, an Admin turns off **Add catalog games automatically** in **Admin > Settings**. To have it off from the first start, set `GW_SETTING__CATALOG__AUTO_ADD=false`, see [configuration](configuration.md)
@@ -43,7 +43,7 @@ To choose the games yourself, an Admin turns off **Add catalog games automatical
 2. To get games back that somebody deleted, select **Include removed games**
 3. Choose **Add**. The page of the run opens and says which games were added, and why one was not
 
-While a check of the catalog runs, the run waits for its end
+While a check of the catalog runs, the run waits for its end. If Gameweaver restarts during a run with **Include removed games**, choose **Add all** with that option again: the rest of the removed games is not added by itself
 
 ## Where your settings come from
 
@@ -67,7 +67,7 @@ A catalog update reaches `Creative` for every setting that neither **Family** no
 
 Two sources describe a game that follows the catalog and has a Steam app: its catalog entry and its Steam store page. By default the text of Steam shows. This is about the description, developers, publishers and genres. The name, the systems and everything a server needs always come from the catalog
 
-An Admin chooses the source with **Texts of games** in the **Game catalog** section of **Admin > Settings**. A change applies at once
+An Admin chooses the source with **Texts of games** in the **Game catalog** section of **Admin > Settings**. A change shows within seconds
 
 | Choice | What a game shows |
 | --- | --- |
