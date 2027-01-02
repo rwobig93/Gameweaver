@@ -3,7 +3,7 @@
 //! One task per job waits for the next due time and runs the job. Two runs of one job never
 //! overlap: a process-local guard rejects a second start until the run before is gone, and a
 //! database lease rejects a start while another server process works on the job (see
-//! [`super::lease`]). Every run is recorded, and a task of its own stores what the job reports.
+//! `jobs::lease`). Every run is recorded, and a task of its own stores what the job reports.
 //!
 //! When the server stops, the jobs are asked to end and get a few seconds together, see
 //! [`SchedulerOptions::shutdown_grace`].

@@ -6,7 +6,7 @@
 //! - **State**: the command stays `queued` and a row of `install_waits` holds it back from the
 //!   dispatcher. A state of its own would have to be known to every filter, count, retention rule
 //!   and label, and to the check constraint of the table. This way they all see a queued
-//!   activity, and a command without a file cannot be sent, because only [`release`] or the end of
+//!   activity, and a command without a file cannot be sent, because only `release` or the end of
 //!   the command removes the row. The phase says what it waits for.
 //! - **When**: the check is on and downloads a file for the system of the host, and the game has no
 //!   such file ([`FILE_WAIT`]) or has one while the last check is older than [`STALE_AFTER`]
@@ -14,7 +14,7 @@
 //!   and so is one whose older file the host could not use. Nothing is stored or charged then.
 //! - **Download**: [`GameChecks`] runs one check per game at a time in all server processes
 //!   together, for the hourly job too, and every waiting install gets its outcome. Each process
-//!   runs at most [`MAX_CHECKS`] of them for waiting installs.
+//!   runs at most `MAX_CHECKS` of them for waiting installs.
 //! - **Going on**: with the file there, the install is planned from what is stored by then: license,
 //!   definition, file and the record of the sent profile. What does not fit any more ends it with
 //!   the same code an install request answers. A file uploaded by hand counts as well.

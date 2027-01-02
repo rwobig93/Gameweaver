@@ -1,6 +1,6 @@
 //! Work outside a job run that only one task may do at a time, across every server process.
 //!
-//! [`Exclusive`] gives the guarantees of [`super::lease`] to a piece of work under a key of its
+//! [`Exclusive`] gives the guarantees of `jobs::lease` to a piece of work under a key of its
 //! own, with a row of `job_locks` like that of a job:
 //!
 //! - Work under one key never runs twice at the same time, in this process or another one. It
