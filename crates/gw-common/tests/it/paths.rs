@@ -737,6 +737,98 @@ fn remove_planted_links_removes_links_and_leaves_targets_intact() {
     );
 }
 
+/// Tags a file in the temp dir as Windows Data Deduplication does. The data is made up, as a
+/// game could do it, so no volume with that feature is needed.
+#[cfg(windows)]
+const REPARSE_TAG_DEDUP: u32 = 0x8000_0013;
+
+#[cfg(windows)]
+fn tagged(path: &Path, tag: u32) {
+    fs::write(path, b"content").unwrap();
+    fs_meta::set_reparse_tag(path, tag).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn remove_planted_links_keeps_a_deduplicated_file_and_nothing_else_with_a_tag() {
+    let fx = Fixture::new();
+    let c = fx.confined();
+    c.create_dir_all("saves").unwrap();
+    c.create_dir_all("dedup-folder").unwrap();
+    let saves = fx.root.join("saves");
+    tagged(&saves.join("world.db"), REPARSE_TAG_DEDUP);
+    fs_meta::set_reparse_tag(&fx.root.join("dedup-folder"), REPARSE_TAG_DEDUP).unwrap();
+    tagged(&saves.join("unknown"), 0x8000_7777);
+    tagged(&saves.join("surrogate"), 0xA000_0013);
+    tagged(&fx.outside.join("other.db"), REPARSE_TAG_DEDUP);
+    fs::hard_link(fx.outside.join("other.db"), saves.join("planted.db")).unwrap();
+    junction(&fx.outside, &saves.join("junction"));
+
+    let mut removed: Vec<_> = c
+        .remove_planted_links("")
+        .unwrap()
+        .into_iter()
+        .map(|l| (l.path, l.kind))
+        .collect();
+    removed.sort_by(|a, b| a.0.cmp(&b.0));
+    let expected = [
+        "dedup-folder",
+        "saves/junction",
+        "saves/planted.db",
+        "saves/surrogate",
+        "saves/unknown",
+    ]
+    .map(|path| (path.to_owned(), PlantedLinkKind::Link));
+    assert_eq!(removed, expected);
+    let left = c.list_dir("saves").unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        (left[0].name.as_str(), left[0].kind),
+        ("world.db", EntryKind::Link)
+    );
+    assert_eq!(c.remove_planted_links("").unwrap(), []);
+    // Only the planted name went, not the file it also named.
+    assert!(fs::symlink_metadata(fx.outside.join("other.db")).is_ok());
+    c.remove("saves/world.db").unwrap();
+    assert_eq!(c.list_dir("saves").unwrap(), []);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_deduplicated_file_is_refused_by_every_reader_with_its_own_reason() {
+    fn deduplicated<T: std::fmt::Debug>(result: Result<T, FsError>) -> bool {
+        let error = result.unwrap_err();
+        error.code() == "untrusted_file"
+            && error.to_string().contains("deduplicated by Windows")
+            && matches!(
+                error,
+                FsError::Untrusted {
+                    reason: UntrustedReason::Deduplicated,
+                    ..
+                }
+            )
+    }
+    let fx = Fixture::new();
+    let c = fx.confined();
+    tagged(&fx.root.join("world.db"), REPARSE_TAG_DEDUP);
+    let owner = current_owner(&fx.outside.join("secret.txt"));
+    assert!(deduplicated(c.open_read_untrusted("world.db", &owner)));
+    let walked: Vec<_> = c
+        .walk_untrusted("", &owner)
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(
+        matches!(
+            walked.as_slice(),
+            [WalkEntry::Skipped { path, reason: UntrustedReason::Deduplicated }] if path == "world.db"
+        ),
+        "{walked:?}"
+    );
+    // Which check refuses it depends on whether the system has the filter of Data Deduplication.
+    assert!(c.open_read("world.db").is_err());
+}
+
 // ---------------------------------------------------------------------------------------------
 // Atomic writes
 

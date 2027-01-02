@@ -24,10 +24,11 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_DISPOSITION_FLAG_DELETE,
+    BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_FLAG_DELETE,
     FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
-    FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FileDispositionInfo, FileDispositionInfoEx,
-    GetFileInformationByHandle, SetFileInformationByHandle,
+    FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FileAttributeTagInfo, FileDispositionInfo,
+    FileDispositionInfoEx, GetFileInformationByHandle, GetFileInformationByHandleEx,
+    SetFileInformationByHandle,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
@@ -56,6 +57,69 @@ pub(crate) fn by_handle(file: &File) -> io::Result<ByHandle> {
         volume: info.dwVolumeSerialNumber,
         index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
     })
+}
+
+/// Reparse tag of the object behind `file`, which must have been opened with
+/// `FILE_FLAG_OPEN_REPARSE_POINT`. Zero for an object that is no reparse point.
+pub(crate) fn reparse_tag(file: &File) -> io::Result<u32> {
+    // The struct holds two u32 values, so the cast cannot truncate.
+    #[allow(clippy::cast_possible_truncation)]
+    const SIZE: u32 = size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32;
+    let mut info = FILE_ATTRIBUTE_TAG_INFO::default();
+    // SAFETY: the handle belongs to `file`, which outlives the call; `info` is a live
+    // FILE_ATTRIBUTE_TAG_INFO and the size passed is its exact size.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&raw mut info).cast::<c_void>(),
+            SIZE,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info.ReparseTag)
+}
+
+/// Gives the file or empty directory `path` a reparse point with the Microsoft `tag`.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn set_reparse_tag(path: &std::path::Path, tag: u32) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    // REPARSE_DATA_BUFFER: tag, data length, reserved, then 8 bytes of data.
+    const SIZE: u32 = 16;
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let data: [u32; 4] = [tag, 8, 0, 0];
+    let mut returned = 0;
+    // SAFETY: the handle belongs to `file`, which outlives the call; `data` is a live, aligned
+    // buffer of `SIZE` bytes; the control code writes no output, so that buffer is null with size
+    // zero; `returned` is a live out-parameter, and without OVERLAPPED the call is synchronous.
+    let ok = unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_SET_REPARSE_POINT,
+            data.as_ptr().cast::<c_void>(),
+            SIZE,
+            ptr::null_mut(),
+            0,
+            &raw mut returned,
+            ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Owner SID of the object behind `file` in string form (`S-1-5-...`).

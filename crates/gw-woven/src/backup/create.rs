@@ -8,7 +8,7 @@ use std::time::UNIX_EPOCH;
 use gw_common::fs_meta::{EntryKind, FileOwner};
 use gw_common::hash::{HashAlgorithm, Hasher};
 use gw_common::paths::{Confined, FsError, UntrustedReason, WalkEntry};
-use gw_protocol::backup::{BackupSkipped, MAX_BACKUP_SKIPPED};
+use gw_protocol::backup::{BackupSkipped, MAX_BACKUP_SKIPPED, SKIPPED_DEDUPLICATED};
 use uuid::Uuid;
 
 use super::{BackupError, BackupLayout, CreateReport, CreateRequest, glob_match, plan_path};
@@ -133,6 +133,7 @@ struct Archiver<'a, W: Write> {
 fn reason_code(reason: UntrustedReason) -> &'static str {
     match reason {
         UntrustedReason::Link => "link",
+        UntrustedReason::Deduplicated => SKIPPED_DEDUPLICATED,
         UntrustedReason::HardLinked(_) => "hard_linked",
         UntrustedReason::ForeignOwner => "foreign_owner",
         UntrustedReason::NotRegular => "not_regular",
@@ -144,6 +145,13 @@ fn reason_code(reason: UntrustedReason) -> &'static str {
 impl<W: Write> Archiver<'_, W> {
     fn skip(&mut self, path: &str, reason: &str) {
         self.skipped_total += 1;
+        // The server warns about deduplicated files from this list, so a full one still has one.
+        if self.skipped.len() == MAX_BACKUP_SKIPPED
+            && reason == SKIPPED_DEDUPLICATED
+            && !self.skipped.iter().any(|s| s.reason == reason)
+        {
+            self.skipped.pop();
+        }
         if self.skipped.len() < MAX_BACKUP_SKIPPED {
             self.skipped.push(BackupSkipped {
                 path: path.chars().take(1024).collect(),

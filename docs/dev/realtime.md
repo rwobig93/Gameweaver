@@ -128,7 +128,7 @@ Channels with no `owner_id` are instance-wide and receive every event of their t
 | Producer | Where | Fires |
 | --- | --- | --- |
 | `server_crashed` | `servers/events.rs` `notify_failure` (`Recipients::server`: owner plus watchers who can still view) | On the transition into `crashed` or `failed`, throttled to once per server per 10 minutes |
-| `backup_failed` | `servers/backups.rs` `announce_failure` (`Recipients::server`, as for crashes) | When `BackupRepo::finish` moves a pending backup to `failed`, so once per backup |
+| `backup_failed` | `servers/backups.rs` `announce_failure` (`Recipients::server`, as for crashes) | When `BackupRepo::finish` moves a pending backup to `failed`, so once per backup. Also, as a warning (`announce_deduplicated`), when it moves one to `ready` that left out files with the reason `deduplicated` |
 | `host_offline` | `hosts/offline.rs` `HostOfflineNotices` (`Recipients::host`: owner plus watchers who can still see the host; started in `main` after the email service) | When a session ends and the host has not returned within the 2 minute grace; shutdown, revoke and server-requested disconnects are not announced; once per loss |
 | `update_available` | `updates/self_update.rs` | Per release, to `system.update` holders |
 

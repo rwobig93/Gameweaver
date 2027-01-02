@@ -78,8 +78,8 @@ pub fn routes() -> Routes {
 struct SkippedView {
     /// Path relative to the server directory.
     path: String,
-    /// `link`, `hard_linked`, `foreign_owner`, `not_regular`, `invalid_name`, `too_deep`,
-    /// `missing` or `changed_while_read`.
+    /// `link`, `deduplicated`, `hard_linked`, `foreign_owner`, `not_regular`, `invalid_name`,
+    /// `too_deep`, `missing` or `changed_while_read`.
     reason: String,
 }
 

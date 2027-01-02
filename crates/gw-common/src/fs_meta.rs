@@ -15,7 +15,8 @@ pub enum EntryKind {
     File,
     /// A real directory (not a link to one).
     Dir,
-    /// A symbolic link, or on Windows any reparse point (junction, symlink, mount point, ...).
+    /// A symbolic link, or on Windows any reparse point (junction, symlink, mount point, ...),
+    /// also a file that Windows deduplicated ([`HandleInfo::deduplicated`]).
     Link,
     /// Anything else: FIFO, socket or device.
     Other,
@@ -33,6 +34,11 @@ pub struct HandleInfo {
     /// Device (Unix) or volume serial (Windows) and inode or file index; equal ids mean the
     /// same object.
     pub id: (u64, u64),
+    /// Windows Data Deduplication moved the content of this file to the store of the volume and
+    /// left a reparse point, so `kind` is [`EntryKind::Link`] although it leads to no other
+    /// path. Read through such a handle, the file gives the placeholder and not its content.
+    /// Always false on Unix.
+    pub deduplicated: bool,
 }
 
 /// Owner of a file: a uid on Unix, a SID on Windows.
@@ -109,6 +115,14 @@ pub fn owner(file: &File) -> io::Result<FileOwner> {
     imp::owner(file)
 }
 
+/// Turns the file or empty directory `path` into a reparse point with a Microsoft `tag` and
+/// made-up data, as any account that may write to it can. Opening it in the normal way fails
+/// unless a file system filter knows the tag.
+#[cfg(all(windows, any(test, feature = "test-support")))]
+pub fn set_reparse_tag(path: &std::path::Path, tag: u32) -> io::Result<()> {
+    crate::fs_meta_windows::set_reparse_tag(path, tag)
+}
+
 #[cfg(unix)]
 mod imp {
     use std::fs::File;
@@ -134,6 +148,7 @@ mod imp {
             links: meta.nlink(),
             len: meta.len(),
             id: (meta.dev(), meta.ino()),
+            deduplicated: false,
         })
     }
 
@@ -154,22 +169,39 @@ mod imp {
     use super::{EntryKind, FileOwner, HandleInfo};
     use crate::fs_meta_windows;
 
+    /// `IO_REPARSE_TAG_DEDUP`: the content of the file is in the chunk store of its volume.
+    const REPARSE_TAG_DEDUP: u32 = 0x8000_0013;
+
+    /// The kind of an entry with these attributes, and whether it is a deduplicated file. `tag`
+    /// is its reparse tag, `None` when it has none or the tag could not be read.
+    ///
+    /// Any reparse point counts as a link: junctions and mount points redirect like symlinks,
+    /// and other tags are never expected inside a confined tree.
+    pub(super) fn classify(attributes: u32, tag: Option<u32>) -> (EntryKind, bool) {
+        let is_dir = attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+        if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            (EntryKind::Link, !is_dir && tag == Some(REPARSE_TAG_DEDUP))
+        } else if is_dir {
+            (EntryKind::Dir, false)
+        } else {
+            (EntryKind::File, false)
+        }
+    }
+
     pub(super) fn handle_info(file: &File) -> io::Result<HandleInfo> {
         let info = fs_meta_windows::by_handle(file)?;
-        // Any reparse point counts as a link: junctions and mount points redirect like
-        // symlinks, and other tags are never expected inside a confined tree.
-        let kind = if info.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            EntryKind::Link
-        } else if info.attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
-            EntryKind::Dir
+        let tag = if info.attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+            None
         } else {
-            EntryKind::File
+            fs_meta_windows::reparse_tag(file).ok()
         };
+        let (kind, deduplicated) = classify(info.attributes, tag);
         Ok(HandleInfo {
             kind,
             links: u64::from(info.links),
             len: info.size,
             id: (u64::from(info.volume), info.index),
+            deduplicated,
         })
     }
 
@@ -202,6 +234,73 @@ mod tests {
             owner(&file).unwrap(),
             owner(&File::open(&path).unwrap()).unwrap()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_file_with_exactly_the_dedup_tag_is_deduplicated() {
+        const FILE: u32 = 0x20;
+        const DIR: u32 = 0x10;
+        const REPARSE: u32 = 0x400;
+        const DEDUP: u32 = 0x8000_0013;
+        let link = (EntryKind::Link, false);
+        for (case, attributes, tag, expected) in [
+            ("file", FILE, None, (EntryKind::File, false)),
+            ("folder", DIR, None, (EntryKind::Dir, false)),
+            (
+                "tag without the attribute",
+                FILE,
+                Some(DEDUP),
+                (EntryKind::File, false),
+            ),
+            (
+                "dedup file",
+                FILE | REPARSE,
+                Some(DEDUP),
+                (EntryKind::Link, true),
+            ),
+            ("dedup folder", DIR | REPARSE, Some(DEDUP), link),
+            ("tag not readable", FILE | REPARSE, None, link),
+            ("no tag", FILE | REPARSE, Some(0), link),
+            ("file symlink", FILE | REPARSE, Some(0xA000_000C), link),
+            ("folder symlink", DIR | REPARSE, Some(0xA000_000C), link),
+            ("junction", DIR | REPARSE, Some(0xA000_0003), link),
+            ("cloud file", FILE | REPARSE, Some(0x9000_001A), link),
+            (
+                "cloud file, other provider",
+                FILE | REPARSE,
+                Some(0x9000_301A),
+                link,
+            ),
+            ("compressed (WOF)", FILE | REPARSE, Some(0x8000_0017), link),
+            (
+                "app execution alias",
+                FILE | REPARSE,
+                Some(0x8000_001B),
+                link,
+            ),
+            (
+                "single instance store",
+                FILE | REPARSE,
+                Some(0x8000_0007),
+                link,
+            ),
+            (
+                "dedup with the name surrogate bit",
+                FILE | REPARSE,
+                Some(0xA000_0013),
+                link,
+            ),
+            (
+                "dedup without the Microsoft bit",
+                FILE | REPARSE,
+                Some(0x0000_0013),
+                link,
+            ),
+            ("unknown", FILE | REPARSE, Some(0x8000_7777), link),
+        ] {
+            assert_eq!(imp::classify(attributes, tag), expected, "{case}");
+        }
     }
 
     #[cfg(windows)]

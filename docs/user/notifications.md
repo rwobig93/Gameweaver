@@ -30,7 +30,7 @@ Your address must be confirmed, and [email](email.md) must be set up
 | Server crashed | A server stopped without being asked, or failed to start |
 | Server stalled | A server stopped answering (not sent yet) |
 | Update available | A newer game, mod or Gameweaver version exists |
-| Backup failed | A backup could not be made |
+| Backup failed | A backup could not be made, or lacks files that [Windows deduplicated](troubleshooting.md#files-are-deduplicated-by-windows) |
 | Host offline | A host has been disconnected for two minutes |
 | Activity failed | A long job such as an install failed (not sent yet) |
 

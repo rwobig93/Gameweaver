@@ -106,6 +106,46 @@ fn extract_request(
     }
 }
 
+/// Files that Windows deduplicated are named as such, also when a full list of other skipped
+/// entries came first.
+#[cfg(windows)]
+#[test]
+fn a_backup_always_reports_a_deduplicated_file() {
+    use gw_protocol::backup::{MAX_BACKUP_SKIPPED, SKIPPED_DEDUPLICATED};
+    const REPARSE_TAG_DEDUP: u32 = 0x8000_0013;
+    let rig = Rig::new();
+    let dir = rig.server("source");
+    for file in ["world/level.dat", "world/old.dat", "server.properties"] {
+        write(&dir.join(file), b"content");
+    }
+    for file in ["world/old.dat", "server.properties"] {
+        gw_common::fs_meta::set_reparse_tag(&dir.join(file), REPARSE_TAG_DEDUP).unwrap();
+    }
+    let report = |request: &CreateRequest| {
+        let report = create::create(request).unwrap();
+        let found: Vec<String> = report
+            .skipped
+            .iter()
+            .filter(|s| s.reason == SKIPPED_DEDUPLICATED)
+            .map(|s| s.path.clone())
+            .collect();
+        (report, found)
+    };
+    let mut request = rig.request(Uuid::new_v4(), Uuid::new_v4(), &dir);
+    let (first, found) = report(&request);
+    assert_eq!(found, ["world/old.dat", "server.properties"]);
+    assert_eq!((first.files, first.skipped_total), (1, 3));
+
+    request.include = (0..MAX_BACKUP_SKIPPED)
+        .map(|n| format!("missing-{n}"))
+        .chain(["world".to_owned(), "server.properties".to_owned()])
+        .collect();
+    let (full, found) = report(&request);
+    assert_eq!(found, ["world/old.dat"]);
+    assert_eq!(full.skipped.len(), MAX_BACKUP_SKIPPED);
+    assert_eq!(full.skipped_total, MAX_BACKUP_SKIPPED as u64 + 2);
+}
+
 #[test]
 fn archive_skips_hard_links_and_restores_into_a_fresh_server() {
     let rig = Rig::new();

@@ -30,6 +30,9 @@ pub const MAX_BACKUP_CHUNK_BYTES: u32 = 384 * 1024;
 pub const MAX_BACKUP_UNSENT: usize = MAX_QUIESCE_COMMANDS * MAX_QUIESCE_STEPS;
 /// Most skipped entries a result lists; the rest are only counted.
 pub const MAX_BACKUP_SKIPPED: usize = MAX_LIST_ITEMS;
+/// [`BackupSkipped::reason`] of a file that Windows Data Deduplication replaced with a
+/// placeholder. When there is one, the list has at least one.
+pub const SKIPPED_DEDUPLICATED: &str = "deduplicated";
 
 /// What a backup archives, relative to the server directory.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,8 +94,8 @@ impl QuiesceVia {
 pub struct BackupSkipped {
     /// Path relative to the server directory.
     pub path: String,
-    /// Why: `link`, `hard_linked`, `foreign_owner`, `not_regular`, `invalid_name`,
-    /// `too_deep` or `missing`.
+    /// Why: `link`, `deduplicated`, `hard_linked`, `foreign_owner`, `not_regular`,
+    /// `invalid_name`, `too_deep`, `missing` or `changed_while_read`.
     pub reason: String,
 }
 

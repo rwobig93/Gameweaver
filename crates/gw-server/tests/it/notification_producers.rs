@@ -13,7 +13,7 @@ use auth_support::Call;
 use authz::{Case, Ctx, Relation, Who, World, authz_cases, case, insert_grant};
 use axum::http::{Method, StatusCode};
 use gw_db::Db;
-use gw_db::repo::commands::FAILED;
+use gw_db::repo::commands::{FAILED, SUCCEEDED};
 use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SqlGameServerRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::grants::{GrantPrincipal, GrantRepo, SqlGrantRepo};
@@ -21,8 +21,9 @@ use gw_db::repo::hosts::{HostTelemetryRepo, SqlHostRepo};
 use gw_db::repo::notification_channels::SqlNotificationChannelRepo;
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::repo::roles::USER_ROLE_ID;
+use gw_protocol::backup::BackupSkipped;
 use gw_protocol::envelope::Body;
-use gw_protocol::event::{Event, ServerRunState};
+use gw_protocol::event::{Event, ResultData, ServerRunState};
 use gw_server::hosts::offline::HostOfflineNotices;
 use gw_server::woven::commands::Finished;
 use harness::with_each_backend;
@@ -480,6 +481,71 @@ async fn a_failed_backup_notifies_once() {
             backups.on_finished(&done).await.unwrap();
             assert_eq!(rig.deliveries(&admin).await, 1);
             assert_eq!(rig.bell(Who::Owner, "Backup of Backed failed").await, 1);
+        })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_without_deduplicated_files_warns_once() {
+    with_each_backend(|db, _| {
+        Box::pin(async move {
+            let (rig, _identity) = Rig::new(db.clone()).await;
+            let server = rig.server("Backed", &rig.owner).await;
+            let backups = Arc::clone(
+                rig.world
+                    .app
+                    .state
+                    .servers()
+                    .unwrap()
+                    .backups
+                    .get()
+                    .unwrap(),
+            );
+            let needle = "Backup of Backed is incomplete";
+            for (reason, warnings) in [("hard_linked", 0), ("deduplicated", 1)] {
+                let (status, body) = rig
+                    .send(
+                        Who::Admin,
+                        Method::POST,
+                        &format!("/api/v1/servers/{server}/backups"),
+                        Some(json!({})),
+                    )
+                    .await;
+                assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+                let id = body["id"].as_str().unwrap();
+                let row = gw_db::repo::backups::BackupRepo::get(backups.repo(), id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let done = Finished {
+                    command_id: row.command_id.unwrap(),
+                    state: SUCCEEDED,
+                    data: Some(ResultData::Backup {
+                        backup_id: id.parse().unwrap(),
+                        size_bytes: 1,
+                        sha256: "0".repeat(64),
+                        files: 1,
+                        skipped: vec![BackupSkipped {
+                            path: "world/level.dat".into(),
+                            reason: reason.into(),
+                        }],
+                        skipped_total: 1,
+                        unsent: Vec::new(),
+                    }),
+                };
+                // The second time the backup is settled already.
+                backups.on_finished(&done).await.unwrap();
+                backups.on_finished(&done).await.unwrap();
+                assert_eq!(rig.bell(Who::Owner, needle).await, warnings, "{reason}");
+                let row = gw_db::repo::backups::BackupRepo::get(backups.repo(), id)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(row.status, "ready");
+            }
+            assert_eq!(rig.bell(Who::Unrelated, needle).await, 0);
+            assert_eq!(rig.bell(Who::Owner, "Backup of Backed failed").await, 0);
         })
     })
     .await;

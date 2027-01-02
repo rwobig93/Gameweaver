@@ -13,7 +13,7 @@ pub enum EventKind {
     ServerStalled,
     /// A newer version of a game, mod or Gameweaver is available.
     UpdateAvailable,
-    /// A backup failed.
+    /// A backup failed, or it lacks files that should be in it.
     BackupFailed,
     /// A host lost its connection.
     HostOffline,

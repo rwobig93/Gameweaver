@@ -308,6 +308,22 @@ async fn links_are_removed_before_the_run_and_a_link_planted_during_it_fails_the
     assert_eq!(rig.env.hand_backs.load(Ordering::SeqCst), 0);
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn a_deduplicated_file_survives_an_install() {
+    let rig = Rig::new().await;
+    let dir = rig.env.prepare_server_dir(rig.server).unwrap();
+    std::fs::write(dir.join("world.db"), b"saved").unwrap();
+    gw_common::fs_meta::set_reparse_tag(&dir.join("world.db"), 0x8000_0013).unwrap();
+    let (installer, _) = rig.installer("success", Some(100 * GIB));
+    let done = installer
+        .install(&rig.job(), &Events::default())
+        .await
+        .unwrap();
+    assert_eq!(done.removed_links, 0);
+    assert!(std::fs::symlink_metadata(dir.join("world.db")).is_ok());
+}
+
 #[tokio::test]
 async fn too_little_disk_space_fails_before_steamcmd_runs() {
     let rig = Rig::new().await;

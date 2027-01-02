@@ -146,6 +146,7 @@ mod confined {
     use std::ffi::{OsStr, OsString};
     use std::fs::File;
     use std::io;
+    use std::mem::discriminant;
     use std::path::{Path, PathBuf};
 
     use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
@@ -252,6 +253,10 @@ mod confined {
         /// The path names a link (or on Windows any reparse point).
         #[error("it is a link")]
         Link,
+        /// Windows Data Deduplication replaced the content with a placeholder, which is all
+        /// that a handle opened without following links can read.
+        #[error("it was deduplicated by Windows")]
+        Deduplicated,
         /// More than one directory entry names the file, so it may be a planted hard link to
         /// a file the game user cannot read itself.
         #[error("it has {0} hard links")]
@@ -695,7 +700,9 @@ mod confined {
         /// Walks `rel` (`""` for the root) without following links and removes every link
         /// planted in it: symlinks and (on Windows) every reparse point are removed as links,
         /// so their targets are untouched, and a regular file with more than one hard link
-        /// loses this directory entry only. Returns what was removed, for logging and audit.
+        /// loses this directory entry only. A file that Windows deduplicated stays when it has
+        /// one hard link: its reparse point leads to the store of the volume and to no other
+        /// path. Returns what was removed, for logging and audit.
         ///
         /// Run it before handing the tree to a tool that writes through links (`SteamCMD`) and
         /// again afterward; a link planted between the walk and the tool's writes is not
@@ -725,31 +732,25 @@ mod confined {
                     let name = entry.file_name();
                     let path = join_lossy(&prefix, &name);
                     let found = probe(&dir, &name).map_err(|e| FsError::io(&path, e))?;
-                    let kind = match found.kind {
-                        EntryKind::Link => PlantedLinkKind::Link,
-                        EntryKind::File if found.links > 1 => {
-                            PlantedLinkKind::HardLink(found.links)
+                    if found.kind == EntryKind::Dir {
+                        if depth_of(&path) > MAX_WALK_DEPTH {
+                            return Err(FsError::Untrusted {
+                                path,
+                                reason: UntrustedReason::TooDeep,
+                            });
                         }
-                        EntryKind::Dir => {
-                            if depth_of(&path) > MAX_WALK_DEPTH {
-                                return Err(FsError::Untrusted {
-                                    path,
-                                    reason: UntrustedReason::TooDeep,
-                                });
-                            }
-                            let sub = dir
-                                .open_dir_nofollow(&name)
-                                .map_err(|e| FsError::io(&path, e))?;
-                            stack.push((sub, path));
-                            continue;
-                        }
-                        EntryKind::File | EntryKind::Other => continue,
+                        let sub = dir
+                            .open_dir_nofollow(&name)
+                            .map_err(|e| FsError::io(&path, e))?;
+                        stack.push((sub, path));
+                        continue;
+                    }
+                    let Some(kind) = planted_link(&found) else {
+                        continue;
                     };
-                    let deleted = delete_entry(&dir, &name, |info| match kind {
-                        PlantedLinkKind::Link => info.kind == EntryKind::Link,
-                        PlantedLinkKind::HardLink(_) => {
-                            info.kind == EntryKind::File && info.links > 1
-                        }
+                    let deleted = delete_entry(&dir, &name, |info| {
+                        planted_link(info)
+                            .is_some_and(|now| discriminant(&now) == discriminant(&kind))
                     })
                     .map_err(|e| FsError::io(&path, e))?;
                     if deleted {
@@ -876,7 +877,7 @@ mod confined {
                             Err(e) => Err(FsError::io(&path, e)),
                         });
                     }
-                    EntryKind::Link => UntrustedReason::Link,
+                    EntryKind::Link => link_reason(&found),
                     EntryKind::Other => UntrustedReason::NotRegular,
                     EntryKind::File => {
                         return Some(match open_untrusted_entry(dir, &name, &self.owner) {
@@ -898,10 +899,34 @@ mod confined {
         if info.kind == EntryKind::File {
             Ok(file)
         } else {
+            let reason = if info.deduplicated {
+                UntrustedReason::Deduplicated
+            } else {
+                UntrustedReason::NotRegular
+            };
             Err(FsError::Untrusted {
                 path: rel.to_owned(),
-                reason: UntrustedReason::NotRegular,
+                reason,
             })
+        }
+    }
+
+    /// Why an entry of the kind [`EntryKind::Link`] is not read.
+    fn link_reason(info: &HandleInfo) -> UntrustedReason {
+        if info.deduplicated {
+            UntrustedReason::Deduplicated
+        } else {
+            UntrustedReason::Link
+        }
+    }
+
+    /// Whether [`Confined::remove_planted_links`] removes this entry, and as what.
+    fn planted_link(info: &HandleInfo) -> Option<PlantedLinkKind> {
+        match info.kind {
+            EntryKind::Link if info.deduplicated && info.links == 1 => None,
+            EntryKind::Link => Some(PlantedLinkKind::Link),
+            EntryKind::File if info.links > 1 => Some(PlantedLinkKind::HardLink(info.links)),
+            EntryKind::File | EntryKind::Dir | EntryKind::Other => None,
         }
     }
 
@@ -930,7 +955,7 @@ mod confined {
         let info = fs_meta::handle_info(&file)?;
         match info.kind {
             EntryKind::File => {}
-            EntryKind::Link => return Ok(Err(UntrustedReason::Link)),
+            EntryKind::Link => return Ok(Err(link_reason(&info))),
             EntryKind::Dir | EntryKind::Other => return Ok(Err(UntrustedReason::NotRegular)),
         }
         if info.links > 1 {
@@ -953,6 +978,7 @@ mod confined {
                 links: meta.nlink(),
                 len: meta.len(),
                 id: (meta.dev(), meta.ino()),
+                deduplicated: false,
             })
         }
         #[cfg(windows)]

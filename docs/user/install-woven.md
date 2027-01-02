@@ -16,6 +16,8 @@ Woven (`gw-woven`) is the service that runs your game servers. Install it on eve
 | Steam games on Linux | SteamCMD needs 32-bit libraries, see [when an install fails](steam.md#when-an-install-fails) |
 | Java games | Install Java on the host, see [manual games](manual-games.md#example-minecraft-java-edition) |
 
+On Windows Server, leave the folder with the game servers out of [Data Deduplication](#data-deduplication-on-windows-server).
+
 On the server, `woven.public_host` must be the name your hosts use to reach it, see [configuration](configuration.md).
 
 ## Install Woven with one command
@@ -292,6 +294,33 @@ To give game servers more or less memory and CPU on Linux, run `sudo systemctl e
 MemoryMax=8G
 CPUQuota=400%
 ```
+
+### Data Deduplication on Windows Server
+
+Data Deduplication is a feature of Windows Server that you turn on per volume. It replaces the content of files with a pointer, by default once they are 3 days old. Gameweaver cannot read such files yet: backups leave them out and the file manager does not open them. Woven before 0.5.0 also deletes them at every Steam install and update, with the saves among them.
+
+If the volume of your game servers uses it, leave their folder out:
+
+1. Update Woven to 0.5.0 or newer
+2. Show the folders that are left out already:
+
+   ```powershell
+   Get-DedupVolume -Volume "D:" | Select-Object -ExpandProperty ExcludeFolder
+   ```
+
+3. Set the new list. It replaces the old one, so name the folders from step 2 again:
+
+   ```powershell
+   Set-DedupVolume -Volume "D:" -ExcludeFolder "D:\GameServers","D:\<folder from step 2>"
+   ```
+
+4. Stop the game servers and restore the files that are deduplicated already. Leaving the folder out does not do that. The volume needs enough free space for their full size:
+
+   ```powershell
+   Get-ChildItem "D:\GameServers" -Recurse -Force -Attributes '!Directory+ReparsePoint' | ForEach-Object { Expand-DedupFile -Path $_.FullName }
+   ```
+
+5. Start the game servers and make a new backup
 
 ## How the host identity is protected
 

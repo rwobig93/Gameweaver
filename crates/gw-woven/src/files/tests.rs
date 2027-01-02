@@ -215,6 +215,26 @@ fn a_hard_linked_file_is_untrusted() {
     assert!(!error.message.contains("host secret"));
 }
 
+#[cfg(windows)]
+#[test]
+fn a_deduplicated_file_is_listed_and_deletable_but_not_read() {
+    let fx = Fixture::new();
+    let file = fx.root.join("world.db");
+    fs::write(&file, b"saved").unwrap();
+    gw_common::fs_meta::set_reparse_tag(&file, 0x8000_0013).unwrap();
+    let c = fx.confined();
+    let error = open_for_read(&c, &fx.me(), "world.db", u64::MAX).unwrap_err();
+    assert_eq!(error.code, "untrusted_file");
+    assert!(
+        error.message.contains("deduplicated by Windows") && !error.message.contains("link"),
+        "{}",
+        error.message
+    );
+    assert_eq!(list(&c, "").unwrap().entries[0].kind, FileKind::File);
+    delete(&c, "world.db", false).unwrap();
+    assert_eq!(list(&c, "").unwrap().entries, []);
+}
+
 #[test]
 fn reads_accept_any_trusted_owner_and_refuse_others() {
     let fx = Fixture::new();

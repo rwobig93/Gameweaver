@@ -29,7 +29,7 @@ use gw_db::{Db, DbError};
 use gw_gamedef::backup::BackupSpec;
 use gw_protocol::backup::{
     BackupPlan, BackupSkipped, BackupUnsent, MAX_BACKUP_CHUNK_BYTES, MAX_BACKUP_INCLUDES, Quiesce,
-    QuiesceVia,
+    QuiesceVia, SKIPPED_DEDUPLICATED,
 };
 use gw_protocol::browser::NotificationLevel;
 use gw_protocol::command::CommandKind;
@@ -837,9 +837,18 @@ impl BackupService {
                 let retain = result.status == STATUS_READY && row.kind == KIND_SCHEDULED;
                 let failed = result.status == STATUS_FAILED;
                 let reason = result.error.clone();
+                let deduplicated = match data {
+                    Some(ResultData::Backup { skipped, .. }) if !failed => {
+                        skipped.iter().find(|s| s.reason == SKIPPED_DEDUPLICATED)
+                    }
+                    _ => None,
+                };
                 let finished = self.repo.finish(&row.id, &result, &at).await?;
                 if finished && failed {
                     self.announce_failure(row, reason.as_deref()).await;
+                }
+                if finished && let Some(example) = deduplicated {
+                    self.announce_deduplicated(row, &example.path).await;
                 }
                 if finished
                     && retain
@@ -864,21 +873,44 @@ impl BackupService {
 
     /// Tell the owner and the watchers that backup `row` failed.
     async fn announce_failure(&self, row: &BackupRow, reason: Option<&str>) {
+        let body = reason.map_or_else(String::new, |reason| reason.chars().take(200).collect());
+        self.announce(row, NotificationLevel::Error, "failed", body)
+            .await;
+    }
+
+    /// Tell them that backup `row` lacks files that Windows deduplicated, such as `example`.
+    async fn announce_deduplicated(&self, row: &BackupRow, example: &str) {
+        let example: String = example.chars().take(200).collect();
+        let body = format!(
+            "Windows deduplicated files of this server, such as `{example}`. They are not in the \
+             backup, and restoring it can delete them."
+        );
+        self.announce(row, NotificationLevel::Warning, "is incomplete", body)
+            .await;
+    }
+
+    async fn announce(
+        &self,
+        row: &BackupRow,
+        level: NotificationLevel,
+        outcome: &str,
+        body: String,
+    ) {
         let Some(servers) = self.servers.upgrade() else {
             return;
         };
         let server = match servers.repo.get(&row.source_server_id).await {
             Ok(server) => server,
             Err(error) => {
-                tracing::debug!(%error, server = %row.source_server_id, "no server to tell about a failed backup");
+                tracing::debug!(%error, server = %row.source_server_id, "no server to tell about a backup");
                 return;
             }
         };
         let event = NotifyEvent {
             kind: EventKind::BackupFailed,
-            level: NotificationLevel::Error,
-            title: format!("Backup of {} failed", server.name),
-            body: reason.map_or_else(String::new, |reason| reason.chars().take(200).collect()),
+            level,
+            title: format!("Backup of {} {outcome}", server.name),
+            body,
             link: Some(format!("/servers/{}", server.id)),
         };
         servers.announce(&server, &event).await;

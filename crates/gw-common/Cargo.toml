@@ -25,8 +25,8 @@ fs = [
     "dep:flate2",
     "dep:lzma-rust2",
 ]
-# Lets tests serve https on this machine with an authority of their own. Never enabled in release
-# builds.
+# Lets tests serve https on this machine with an authority of their own, and make reparse points on
+# Windows. Never enabled in release builds.
 test-support = []
 
 [dependencies]
@@ -56,8 +56,8 @@ proptest.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }
 tempfile.workspace = true
 lzma-rust2 = { workspace = true, features = ["encoder"] }
-# Enables `fs` for the crate's own unit and integration tests.
-gw-common = { path = ".", features = ["fs"] }
+# Enables `fs` and the test helpers for the crate's own unit and integration tests.
+gw-common = { path = ".", features = ["fs", "test-support"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { workspace = true, features = ["fs", "process"] }
