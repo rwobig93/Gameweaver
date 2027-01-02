@@ -732,8 +732,9 @@ async fn patch(
     with_etag(StatusCode::OK, saved, warnings)
 }
 
-/// Remove a profile. Refused with 409 `profile_in_use` while servers use it. Needs
-/// `profile.edit` on the profile, or `game.manage` for a default profile.
+/// Remove a profile. Refused with 409 `game_linked` for the default profile of a game that
+/// follows a catalog, and with 409 `profile_in_use` while servers use it. Needs `profile.edit`
+/// on the profile, or `game.manage` for a default profile.
 #[utoipa::path(
     delete,
     path = "/api/v1/profiles/{id}",
@@ -757,6 +758,19 @@ async fn delete(
 ) -> Result<StatusCode, ApiError> {
     let (repo, row) = find_visible(&state, &authz, &id).await?;
     authorize_edit(&authz, &row)?;
+    // Moving the servers away would not help here, so this reason comes before the usage.
+    if row.kind == KIND_DEFAULT
+        && SqlGameRepo::new(state.db()?.clone())
+            .manager(&row.game_id)
+            .await
+            .map_err(|e| match e {
+                DbError::NotFound => ApiError::not_found("no such profile"),
+                other => ApiError::internal(other),
+            })?
+            .is_linked()
+    {
+        return Err(game_linked());
+    }
     if ProfileUsages::in_use()
         .await
         .map_err(ApiError::internal)?
