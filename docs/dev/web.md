@@ -12,7 +12,7 @@ React SPA in `web/`, built with Vite and served by the Rust backend in productio
 
 ## Scripts
 
-`dev`, `build` (`tsc -b && vite build`), `typecheck`, `lint` (`biome check . && eslint src`), `format`, `test`, `test:e2e`. The dev server proxies `/api` and `/api/ws` to `http://127.0.0.1:8080`.
+`dev`, `build` (`tsc -b && vite build`), `typecheck`, `lint` (`biome check . && eslint src`), `format`, `test`, `test:e2e`. The dev server proxies `/api` and `/api/ws` to `http://127.0.0.1:7080`.
 
 ## TSDoc convention
 
@@ -35,7 +35,7 @@ eslint-plugin-jsx-a11y 6.10.2 declares `eslint ^9` only. `overrides` with `eslin
 
 Configured in `web/pnpm-workspace.yaml` (pnpm 11+ names; `.npmrc` only carries registry and auth settings):
 
-- `minimumReleaseAge: 4320` (minutes, 3 days); `minimumReleaseAgeExclude` lists the exact pins newer than that (`vite@8.4.4`, `msw@3.0.11`) and should be pruned as they mature
+- `minimumReleaseAge: 4320` (minutes, 3 days); there are no `minimumReleaseAgeExclude` entries ([dependencies.md](dependencies.md#web-webpnpm-workspaceyaml) says when a temporary one is allowed)
 - `strictDepBuilds: true` and an empty `allowBuilds` map: dependency lifecycle scripts do not run, and an unreviewed build script fails the install; add `package: true` entries to allow one
 - `blockExoticSubdeps: true`: transitive git or tarball dependencies are rejected
 - `trustPolicy: no-downgrade`: install fails if a package's trust level dropped
@@ -45,7 +45,7 @@ Configured in `web/pnpm-workspace.yaml` (pnpm 11+ names; `.npmrc` only carries r
 
 ## Pinned below latest
 
-- `@babel/core` and `@babel/runtime` 7.29.19, `@babel/plugin-transform-runtime` 7.29.18: the latest 7.29.20 was inside the release-age window; the plugin's peer range is `^7.29.0 || ^8.0.0-rc.1`
+- `@babel/core` 7.29.21, `@babel/runtime` and `@babel/plugin-transform-runtime` 7.29.20: the newest 7.29 releases, held on 7 although 8 exists; the plugin's peer range is `^7.29.0 || ^8.0.0-rc.1`
 - `typescript` is held at 6.0.3 although 7.1.2 exists (see above)
 
 ## Styling
