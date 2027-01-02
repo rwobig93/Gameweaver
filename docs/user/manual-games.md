@@ -44,7 +44,7 @@ A file for Windows or Linux hosts is current for that system only. Such a host i
 
 A game is checked only while it has a server, on any host, running or stopped. Before that the page shows **Checked once the game has a server**, and **Test the check** still works. After its last server is deleted, checks and downloads stop and the files stay
 
-You are notified of a new version. An automatic download is checked against the hash and made current. A file that does not match is deleted and the check shows the error
+You are notified of a new version. An automatic download is checked against the hash and made current. A file that does not match is deleted and the check shows the error. When you uploaded the new version yourself, nothing is downloaded. Your file is made current if the system has no current file yet; an older file you chose stays current
 
 ### The first server
 

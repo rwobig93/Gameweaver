@@ -14,6 +14,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode, header};
 use gw_db::Db;
+use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
 use gw_db::repo::secrets::SqlSecretRepo;
 use gw_server::auth::{now, timestamp};
@@ -257,10 +258,18 @@ pub async fn age_cert(db: &Db, serial: &str, days: i64) {
 
 /// Record a current `binary` file of `game_id` so installs of the manual game can be planned.
 /// Only the row exists; tests that download the file write it themselves.
-pub async fn add_game_file(db: &Db, game_id: &str) -> gw_db::repo::game_files::GameFileRow {
-    use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo};
+pub async fn add_game_file(db: &Db, game_id: &str) -> GameFileRow {
+    add_file(db, game_id, |_| {}).await
+}
+
+/// The same with a `change` to the file.
+pub async fn add_file(
+    db: &Db,
+    game_id: &str,
+    change: impl FnOnce(&mut GameFileRow),
+) -> GameFileRow {
     let id = gw_db::new_id();
-    let row = GameFileRow {
+    let mut row = GameFileRow {
         id: id.clone(),
         game_id: game_id.to_owned(),
         version: "1.0.0".into(),
@@ -275,6 +284,7 @@ pub async fn add_game_file(db: &Db, game_id: &str) -> gw_db::repo::game_files::G
         is_current: true,
         notes: String::new(),
     };
+    change(&mut row);
     let (repo, insert) = (SqlGameFileRepo::new(db.clone()), row.clone());
     db.tx(move |tx| Box::pin(async move { repo.create_in(tx, &insert).await }))
         .await

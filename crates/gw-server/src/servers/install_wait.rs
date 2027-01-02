@@ -48,6 +48,8 @@ use gw_gamedef::Os;
 use gw_protocol::command::CommandKind;
 use gw_protocol::install::ArtifactSource;
 use tokio::sync::Notify;
+#[cfg(feature = "test-support")]
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -103,6 +105,9 @@ pub struct InstallWaits {
     /// Phase and percent last published for each waiting command.
     shown: Mutex<HashMap<String, Shown>>,
     changed: Notify,
+    /// Tells a test that the next install is planned, and waits for the test before it goes on.
+    #[cfg(feature = "test-support")]
+    pub planned: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -124,6 +129,8 @@ impl InstallWaits {
             held: Mutex::default(),
             shown: Mutex::default(),
             changed: Notify::new(),
+            #[cfg(feature = "test-support")]
+            planned: Mutex::default(),
         }
     }
 
@@ -264,6 +271,14 @@ async fn release(
     let commands = service.commands();
     let prepared = commands.prepare(NewCommand::new(host, kind, actor))?;
     let payload = prepared.row().payload_json.clone();
+    #[cfg(feature = "test-support")]
+    {
+        let gate = lock(&service.install_waits.planned).take();
+        if let Some((reached, go)) = gate {
+            let _ = reached.send(());
+            let _ = go.await;
+        }
+    }
     let (files, waits, repo) = (
         SqlGameFileRepo::new(service.db.clone()),
         SqlInstallWaitRepo::new(service.db.clone()),

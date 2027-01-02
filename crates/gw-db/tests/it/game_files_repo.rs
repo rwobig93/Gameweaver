@@ -344,3 +344,51 @@ async fn files_and_their_mods_survive_the_new_archive_format() {
         older_files_stay(pg).await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stored_file_fills_a_missing_current_one_and_replaces_none() {
+    with_each_backend(|db, _| async move {
+        let game = add_game(&db, "alpha").await;
+        let repo = SqlGameFileRepo::new(db.clone());
+        let fill = |file: &GameFileRow, os: &'static str| {
+            let (db, repo) = (db.clone(), repo.clone());
+            let (game, id) = (game.clone(), file.id.clone());
+            async move {
+                db.tx(move |tx| {
+                    Box::pin(async move { repo.fill_current_in(tx, &game, &id, os).await })
+                })
+                .await
+                .expect("fill")
+            }
+        };
+        let current = async || {
+            let listed = repo.list(&game).await.expect("list");
+            let current = listed.into_iter().filter(|file| file.is_current);
+            let mut ids: Vec<String> = current.map(|file| file.id).collect();
+            ids.sort();
+            ids
+        };
+        let of = |os: &str, version: &str| GameFileRow {
+            os: os.to_owned(),
+            ..file(&game, version, T0, false)
+        };
+        let (linux, windows, all) = (of("linux", "1.0"), of("windows", "1.0"), of("", "2.0"));
+        for file in [&linux, &windows, &all] {
+            add(&db, file).await.expect("add");
+        }
+        assert!(!fill(&windows, "linux").await, "it is no file for Linux");
+        assert!(fill(&linux, "linux").await);
+        assert_eq!(current().await, std::slice::from_ref(&linux.id));
+        // The file that somebody chose for Linux stays, also beside one for every system.
+        assert!(!fill(&all, "linux").await);
+        assert!(fill(&all, "windows").await);
+        let mut both = [linux.id.clone(), all.id.clone()];
+        both.sort();
+        assert_eq!(current().await, both);
+        assert!(
+            !fill(&windows, "windows").await,
+            "the file for every system is used"
+        );
+    })
+    .await;
+}

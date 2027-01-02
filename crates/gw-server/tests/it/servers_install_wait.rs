@@ -3,6 +3,7 @@
 //! deletion, a restart and an old file all end the wait.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -10,9 +11,10 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use gw_db::Db;
-use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
+use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo};
 use gw_db::repo::games::{GameRepo, SqlGameRepo};
 use gw_db::repo::install_waits::{InstallWaitRepo, InstallWaitRow, SqlInstallWaitRepo};
+use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_protocol::command::{Command, CommandKind};
 use gw_protocol::event::Outcome;
@@ -23,7 +25,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::authz::{Who, World};
@@ -31,7 +33,7 @@ use crate::game_files_api::{files, job, run, send, set_setting};
 use crate::harness::with_each_backend;
 use crate::servers_manual_install::{game_row, insert_server, profile_row};
 use crate::woven_session::{FakeWoven, Identity, WAIT, hello, serve, stop};
-use crate::woven_support::{add_game_file, rig};
+use crate::woven_support::{add_file, add_game_file, rig};
 
 const SERVERS: &str = "/api/v1/servers";
 const GAME: &str = "00000000-0000-7000-8000-0000000000e1";
@@ -662,6 +664,128 @@ async fn a_wait_that_runs_out_fails() {
         run_out(&db).await;
         let failed = rig.reaches(&install, "failed").await;
         assert_eq!(failed["error_code"], "game_file_timeout");
+        rig.end().await;
+    })
+    .await;
+}
+
+/// An uploaded file of `version` for `os` that is current or not.
+async fn upload(db: &Db, version: &str, os: &str, is_current: bool) -> String {
+    let change = |file: &mut GameFileRow| {
+        version.clone_into(&mut file.version);
+        os.clone_into(&mut file.os);
+        file.is_current = is_current;
+    };
+    add_file(db, GAME, change).await.id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_uploaded_file_that_nobody_chose_serves_the_first_install() {
+    with_each_backend(|db, _| async move {
+        let mut rig = Rig::new(db.clone()).await;
+        // The newest version is here already, so nothing is downloaded.
+        let uploaded = upload(&db, "1.5", "", false).await;
+        let (_, install) = rig.create("First").await;
+        assert_eq!(rig.installs(&install).await, uploaded);
+        assert_eq!(rig.vendor.asked(), (1, 0));
+        let listed = files(&rig.world, GAME).await;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["is_current"], true);
+        rig.end().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_file_that_somebody_chose_stays_the_current_one() {
+    with_each_backend(|db, _| async move {
+        let mut rig = Rig::new(db.clone()).await;
+        let chosen = upload(&db, "1.0", "linux", true).await;
+        let newest = upload(&db, "1.5", "", false).await;
+        let current = async || {
+            let listed = files(&rig.world, GAME).await;
+            let current = listed.iter().filter(|file| file["is_current"] == true);
+            let ids = current.map(|file| file["id"].as_str().unwrap().to_owned());
+            ids.collect::<BTreeSet<_>>()
+        };
+        let (_, install) = rig.create("First").await;
+        // The game had no file for Windows, and the one for Linux stays.
+        until("the file for Windows", async || {
+            (current().await == BTreeSet::from([chosen.clone(), newest.clone()])).then_some(())
+        })
+        .await;
+        assert_eq!(rig.installs(&install).await, chosen);
+
+        // One file for every system that somebody chose stays the only one.
+        let all = upload(&db, "1.1", "", false).await;
+        let (repo, id) = (SqlGameFileRepo::new(db.clone()), all.clone());
+        db.tx(move |tx| Box::pin(async move { repo.set_current_in(tx, GAME, &id).await }))
+            .await
+            .unwrap();
+        checked_at(&db, timestamp(now() - time::Duration::hours(25))).await;
+        let (_, install) = rig.create("Second").await;
+        assert_eq!(rig.installs(&install).await, all);
+        let listed = files(&rig.world, GAME).await;
+        let current = listed.iter().filter(|file| file["is_current"] == true);
+        assert_eq!(current.map(|file| &file["id"]).collect::<Vec<_>>(), [&all]);
+        assert_eq!(rig.vendor.asked(), (2, 0));
+        rig.end().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_replaced_while_the_install_is_planned_is_not_sent() {
+    with_each_backend(|db, _| async move {
+        let mut rig = Rig::new(db.clone()).await;
+        let (planned, go) = (oneshot::channel(), oneshot::channel());
+        let waits = &rig.world.app.state.servers.as_ref().unwrap().install_waits;
+        *waits.planned.lock().unwrap() = Some((planned.0, go.1));
+        let (_, install) = rig.create("First").await;
+        planned.1.await.unwrap();
+        // The plan names the download, and then somebody uploads another file and chooses it.
+        let old = files(&rig.world, GAME).await[0]["id"].clone();
+        let (repo, now) = (
+            SqlGameFileRepo::new(db.clone()),
+            upload(&db, "2.0", "", false).await,
+        );
+        let id = now.clone();
+        db.tx(move |tx| Box::pin(async move { repo.set_current_in(tx, GAME, &id).await }))
+            .await
+            .unwrap();
+        assert_eq!(rig.waits().await.len(), 1, "nothing was sent yet");
+        go.0.send(()).unwrap();
+        let sent = rig.installs(&install).await;
+        assert_eq!(sent, now);
+        assert_ne!(old, *sent);
+        rig.reaches(&install, "succeeded").await;
+        rig.end().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_downloaded_before_the_license_is_accepted() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(db.clone()).await;
+        let server = insert_server(&db, GAME, &rig.host, &rig.world.admin.0.id).await;
+        let repo = SqlGameLicenseRepo::new(db.clone());
+        db.tx(move |tx| {
+            Box::pin(async move {
+                repo.set_in(tx, GAME, Some("https://example.com/eula"))
+                    .await
+            })
+        })
+        .await
+        .unwrap();
+        for action in ["install", "update"] {
+            let path = format!("{SERVERS}/{server}/{action}");
+            let (status, refused) = rig.send(Method::POST, &path, Some(json!({}))).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+            assert_eq!(refused["code"], "acceptance_required", "{refused}");
+        }
+        assert_eq!(rig.waits().await.len(), 0);
+        assert_eq!(rig.vendor.asked(), (0, 0));
         rig.end().await;
     })
     .await;

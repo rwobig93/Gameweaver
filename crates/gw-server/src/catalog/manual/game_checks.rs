@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 use super::files::{FileFormat, FileStore, clean_filename, current_for};
 use super::version_check::{CheckError, CheckSetup, Download, Fetcher, Found, Meter};
 use crate::auth::{now, timestamp};
+use crate::catalog::discovery::os_name;
 use crate::catalog::source::GameSource;
 use crate::catalog::systems::Systems;
 use crate::events::EventBus;
@@ -391,8 +392,9 @@ impl GameChecks {
         Ok(is_new)
     }
 
-    /// Download each artifact of `found` unless a file of that version exists for its system;
-    /// it becomes the current file. One system's failure does not keep the others back.
+    /// Download each artifact of `found`, which becomes the current file. A stored file of that
+    /// version is used instead, see [`Self::use_stored`]. One system's failure does not keep the
+    /// others back.
     async fn auto_fetch(
         &self,
         run: &Run,
@@ -429,6 +431,56 @@ impl GameChecks {
         outcome
     }
 
+    /// Make `file`, which has the version the check found, the current one of each system of `os`
+    /// that has none: somebody uploaded it without choosing it, and an install would find no file.
+    /// An older file that somebody chose stays.
+    async fn use_stored(
+        &self,
+        run: &Run,
+        existing: &[GameFileRow],
+        file: &GameFileRow,
+        os: &str,
+    ) -> Result<(), CheckError> {
+        let has = Systems::of(&run.game);
+        let without: Vec<&str> = [(Os::Windows, has.windows), (Os::Linux, has.linux)]
+            .into_iter()
+            .filter(|(system, supported)| *supported && ["", os_name(*system)].contains(&os))
+            .filter(|(system, _)| current_for(existing, *system).is_none())
+            .map(|(system, _)| os_name(system))
+            .collect();
+        if without.is_empty() {
+            return Ok(());
+        }
+        let (files, asked) = (self.files(), run.row.clone());
+        let (game_id, id) = (run.game.id.clone(), file.id.clone());
+        let filled = self
+            .db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    let wanted = files.wanted_check_in(tx, &game_id).await?;
+                    if !wanted.is_some_and(|now| same_setup(&now, &asked)) {
+                        return Ok(None);
+                    }
+                    let mut filled = false;
+                    for os in without {
+                        filled |= files.fill_current_in(tx, &game_id, &id, os).await?;
+                    }
+                    Ok(Some(filled))
+                })
+            })
+            .await
+            .map_err(stored)?;
+        match filled {
+            None => return Err(CheckError::Stopped),
+            Some(true) => run.progress.info(&format!(
+                "{}: the stored file of version {} is the current one now",
+                run.game.name, file.version
+            )),
+            Some(false) => {}
+        }
+        Ok(())
+    }
+
     async fn fetch_one(
         &self,
         run: &Run,
@@ -438,11 +490,13 @@ impl GameChecks {
     ) -> Result<(), CheckError> {
         let game = &run.game;
         let existing = self.files().list(&game.id).await.map_err(stored)?;
-        let covers = |file: &GameFileRow| {
-            file.version == version && (file.os.is_empty() || file.os == download.os)
+        let covering = |os: &str| {
+            existing
+                .iter()
+                .find(|file| file.version == version && file.os == os)
         };
-        if existing.iter().any(covers) {
-            return Ok(());
+        if let Some(file) = covering(&download.os).or_else(|| covering("")) {
+            return self.use_stored(run, &existing, file, &download.os).await;
         }
         run.set_loading(Some(&download.os));
         let file_id = new_id();

@@ -141,6 +141,16 @@ pub trait GameFileRepo: Send + Sync {
     ) -> impl Future<Output = Result<Option<VersionCheckRow>, DbError>> + Send;
     /// Whether `game_id` has a server, as [`Self::wanted_checks`] counts them.
     fn has_server(&self, game_id: &str) -> impl Future<Output = Result<bool, DbError>> + Send;
+    /// Make file `id` of `game_id` a current one when hosts that run `os` have none; whether it
+    /// did. Unlike [`Self::set_current_in`] it takes the place of no other file, so the current
+    /// file of another system stays.
+    fn fill_current_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+        id: &str,
+        os: &str,
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
     /// Whether file `id` of `game_id` is a current one, inside `tx`.
     fn is_current_in(
         &self,
@@ -191,6 +201,10 @@ mod sql {
         AND (SELECT made.os FROM game_files made WHERE made.id = $2) IN ('', game_files.os)";
     pub const SET_CURRENT: &str =
         "UPDATE game_files SET is_current = TRUE WHERE game_id = $1 AND id = $2";
+    pub const FILL_CURRENT: &str = "UPDATE game_files SET is_current = TRUE \
+        WHERE game_id = $1 AND id = $2 AND os IN ('', $3) AND NOT EXISTS (SELECT 1 \
+        FROM game_files used WHERE used.game_id = $1 AND used.is_current \
+        AND used.os IN ('', $3))";
     pub const DELETE: &str = "DELETE FROM game_files WHERE game_id = $1 AND id = $2";
     pub const CHECK: &str = "SELECT game_id, enabled, auto_fetch, config_json, \
         allowed_download_hosts, configured_by, updated_at, last_checked_at, last_error \
@@ -355,6 +369,31 @@ impl GameFileRepo for SqlGameFileRepo {
             TxConn::Sqlite(c) => run!(c),
             TxConn::Postgres(c) => run!(c),
         })
+    }
+
+    async fn fill_current_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+        id: &str,
+        os: &str,
+    ) -> Result<bool, DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query(sql::FILL_CURRENT)
+                    .bind(game_id)
+                    .bind(id)
+                    .bind(os)
+                    .execute($c)
+                    .await?
+                    .rows_affected()
+            };
+        }
+        let filled = match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        };
+        Ok(filled > 0)
     }
 
     async fn delete_in(&self, tx: &mut Tx, game_id: &str, id: &str) -> Result<(), DbError> {
