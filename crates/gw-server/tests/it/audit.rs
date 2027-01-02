@@ -379,3 +379,28 @@ async fn audit_route_allow_deny_and_404() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_settings_change_names_its_request() {
+    with_each_backend(|db, _| async move {
+        let sink = DbAuditSink::spawn(db.clone());
+        let (mut world, _) = crate::woven_support::rig(db).await;
+        world.app.state = world.app.state.clone().with_audit(sink.clone());
+        let cookie = world.session_for(Admin).await.unwrap();
+        let reply = (world.app)
+            .send(
+                Call::new(Method::PATCH, "/api/v1/settings")
+                    .ip(90)
+                    .cookie(&cookie)
+                    .json(json!({ "catalog.auto_add": false }))
+                    .build(),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        sink.flush().await;
+        let stored = rows(&world, "setting.update").await;
+        let request = stored[0].request_id.as_deref().unwrap();
+        assert_eq!(request, reply.headers["x-request-id"]);
+    })
+    .await;
+}

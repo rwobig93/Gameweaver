@@ -5,6 +5,7 @@
 //! as read-only, as it does settings that an environment variable forces.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
@@ -21,7 +22,7 @@ use super::auth::JsonBody;
 use super::openapi::{Forbidden, Unauthorized};
 use crate::app::AppState;
 use crate::audit::diff::{REDACTED, secret_changed};
-use crate::audit::{AuditEvent, AuditOutcome};
+use crate::audit::{AuditEvent, AuditOutcome, current_request_id, with_request_id};
 use crate::auth::stepup::{self, OperationGroup};
 use crate::catalog::add::{AUTO_ADD_SETTING, is_automatic};
 use crate::catalog::details::{self, Details};
@@ -32,7 +33,9 @@ use crate::notifications::NewNotification;
 use crate::rbac::catalog::Verb;
 use crate::rbac::manage::audit_actor;
 use crate::rbac::{Authorized, Authz, Policy, Routes, verb};
-use crate::settings::{MAX_CHANGES, Rejection, SettingDef, SettingView, Settings, SettingsError};
+use crate::settings::{
+    MAX_CHANGES, Prepared, Rejection, SettingDef, SettingView, Settings, SettingsError,
+};
 
 /// Longest notification body that fits the notification limits with room to spare.
 const NOTE_KEYS_CHARS: usize = 1500;
@@ -259,30 +262,25 @@ async fn update(
             return Ok(refuse(StatusCode::CONFLICT, "setting_forced", &errors));
         }
     };
+    // Its own task: a request that is given up or times out after the commit must not take the
+    // audit entries and the notice with it.
+    let storing = store(state.clone(), authz.clone(), ip, prepared);
+    let request = current_request_id().unwrap_or_default();
+    tokio::spawn(with_request_id(request, storing))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(listing(settings, &authz)).into_response())
+}
+
+/// Store `prepared`, write the audit entries, notify the Admins and let the changes take effect.
+async fn store(
+    state: AppState,
+    authz: Authz,
+    ip: ClientIp,
+    prepared: Vec<Prepared>,
+) -> Result<(), ApiError> {
+    let settings = state.settings()?;
     let applied = settings.apply(prepared, authz.account_id()).await?;
-
-    // The games are there now and not only after the daily sync.
-    if applied
-        .iter()
-        .any(|a| a.changed && a.key == AUTO_ADD_SETTING)
-        && is_automatic(Some(settings))
-        && let Some(jobs) = &state.jobs
-    {
-        jobs.request(SYNC_JOB, authz.account_id());
-    }
-
-    // Both texts are stored, so the games show the other one at once.
-    if applied
-        .iter()
-        .any(|a| a.changed && a.key == details::SOURCE_SETTING)
-    {
-        let games = Details::new(state.db()?, Some(settings));
-        if let Err(error) = games.settle_all().await {
-            tracing::warn!(%error, "some games still show the texts of the former source");
-            state.game_images.request_run();
-        }
-    }
-
     let actor = audit_actor(&authz);
     let mut security = Vec::new();
     for change in applied.iter().filter(|a| a.changed) {
@@ -307,10 +305,45 @@ async fn update(
             security.push(change.key);
         }
     }
+    let touched = |key: &str| applied.iter().any(|a| a.changed && a.key == key);
+    // The games are there now and not only after the daily sync.
+    if touched(AUTO_ADD_SETTING)
+        && is_automatic(Some(settings))
+        && let Some(jobs) = &state.jobs
+    {
+        jobs.request(SYNC_JOB, authz.account_id());
+    }
+    if touched(details::SOURCE_SETTING) {
+        settle_games(&state, settings);
+    }
     if !security.is_empty() {
         notify_admins(&state, &actor.display(), &security).await;
     }
-    Ok(Json(listing(settings, &authz)).into_response())
+    Ok(())
+}
+
+/// Let the games show the texts of the source that wins now. Both are stored, so this takes
+/// moments, but too long for a request with many games. It does not wait for a run of the images
+/// job either, which does the same when it starts and has to make up for a failure.
+fn settle_games(state: &AppState, settings: &Settings) {
+    let Ok(db) = state.db() else { return };
+    let games = Details::new(db, Some(settings));
+    let (images, shutdown) = (Arc::clone(&state.game_images), state.shutdown.clone());
+    tokio::spawn(async move {
+        match games.settle_all(|| shutdown.is_cancelled()).await {
+            Ok(settled) => {
+                let Some((_, error)) = settled.failed.first() else {
+                    return;
+                };
+                let games = settled.failed.len();
+                tracing::warn!(games, %error, "some games still show the texts of the former source");
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the games still show the texts of the former source");
+            }
+        }
+        images.request_run();
+    });
 }
 
 /// Tell every enabled Admin that security settings changed. Failures are logged; the

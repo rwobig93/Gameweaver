@@ -44,6 +44,8 @@ const ART: &str = "https://art.example.test";
 /// Sizes of the pictures Steam has in these tests; small, because decoding is slow in a test build.
 const COVER: (u32, u32) = (60, 90);
 const HEADER: (u32, u32) = (92, 43);
+/// What the client waits after an answer that says it asks too often: longer than any test.
+const PAUSE: Duration = Duration::from_mins(30);
 const RED: [u8; 3] = [200, 0, 0];
 const GREEN: [u8; 3] = [0, 200, 0];
 const BLUE: [u8; 3] = [0, 0, 200];
@@ -69,6 +71,8 @@ struct Stub {
     seen: Mutex<Vec<String>>,
     /// Every address answers that it cannot.
     down: AtomicBool,
+    /// Every question to Steam is one too many.
+    busy: AtomicBool,
 }
 
 impl Stub {
@@ -104,6 +108,11 @@ async fn answer(State(stub): State<Arc<Stub>>, headers: HeaderMap, uri: Uri) -> 
     let host = headers[header::HOST].to_str().unwrap();
     let host = host.split(':').next().unwrap();
     let path = uri.path();
+    let steam = path.starts_with("/IStoreBrowseService/") || path.starts_with("/v1/info/");
+    if steam && stub.busy.load(Ordering::SeqCst) {
+        stub.seen.lock().unwrap().push("busy".to_owned());
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
     if path.starts_with("/IStoreBrowseService/") {
         stub.seen.lock().unwrap().push("store".to_owned());
         let query: HashMap<String, String> = url_pairs(uri.query().unwrap_or_default())
@@ -219,7 +228,8 @@ async fn stubbed(dir: &std::path::Path) -> (Arc<Stub>, GameImages) {
         Duration::from_secs(10),
     )
     .unwrap()
-    .with_interval(Duration::ZERO);
+    .with_interval(Duration::ZERO)
+    .with_backoff(|_| PAUSE);
     let fetcher = ImageFetcher::for_tests(&fixed([127, 0, 0, 1]), Some(port));
     (
         stub,
@@ -1749,6 +1759,57 @@ async fn only_catalog_managers_change_images_and_never_across_sites() {
         assert_eq!(game(&world, &id).await, before);
         let back = reset(&world, &id, "cover").await;
         assert_eq!(back["cover_image"]["url"], Value::Null);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pause_that_steam_wants_ends_with_the_run_and_counts_as_no_answer() {
+    with_each_backend(|db, _| async move {
+        let (world, settings, stub) = rigged(db).await;
+        stub.app(10, &[("header", "header.jpg", jpeg(HEADER, RED))]);
+        stub.parents.lock().unwrap().insert(21, 10);
+        // A game with a Steam app, and one where only its server is known.
+        for app in [Some(10), None] {
+            let name = format!("Game {app:?}");
+            let server = app.map_or(21, |_| 11);
+            let id = create(
+                &world,
+                json!({ "name": name, "source_kind": "steam", "supports_linux": true,
+                    "steam_app_id": app, "steam_server_app_id": server }),
+            )
+            .await;
+            stub.take_seen();
+            stub.busy.store(true, Ordering::SeqCst);
+            let run = async |wait: Duration| {
+                let cancel = CancellationToken::new();
+                let progress = gw_server::jobs::Progress::detached();
+                let refresh = RefreshRun {
+                    db: &world.app.db,
+                    settings: Some(&settings),
+                    cancel: &cancel,
+                    progress: &progress,
+                    now: Timestamp::now(),
+                    deadline: Instant::now() + wait,
+                };
+                let images = &world.app.state.game_images;
+                tokio::time::timeout(Duration::from_mins(1), images.refresh(&refresh))
+                    .await
+                    .expect("the run ends at its deadline")
+                    .unwrap()
+            };
+            let report = run(Duration::from_secs(2)).await;
+            assert!(report.unanswered, "{app:?}: {report}");
+            assert_eq!(stub.take_seen(), ["busy"], "{app:?}");
+
+            stub.busy.store(false, Ordering::SeqCst);
+            let report = run(Duration::from_mins(1)).await;
+            assert!(!report.unanswered, "{app:?}: {report}");
+            let shown = game(&world, &id).await;
+            assert_ne!(shown["header_image"], Value::Null, "{app:?}");
+            let path = format!("{GAMES}/{id}");
+            send(&world, Who::Admin, Method::DELETE, &path, None).await;
+        }
     })
     .await;
 }

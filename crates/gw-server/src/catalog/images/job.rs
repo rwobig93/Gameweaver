@@ -72,7 +72,7 @@ impl Job for RefreshGameImages {
                     deadline: Instant::now() + WORK_TIME,
                 })
                 .await?;
-            if report.trouble.is_some() {
+            if report.trouble.is_some() || report.unsettled > 0 {
                 tracing::warn!("game images: {report}");
             }
             images.note_answer(!report.unanswered);

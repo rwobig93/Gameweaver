@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use gw_common::net::NetError;
 use gw_db::repo::game_steam_details::{SqlSteamDetailsRepo, SteamDetailsRepo, SteamDetailsRow};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
-use tokio::time::timeout_at;
 
 use super::refresh::{GIVE_UP_AFTER, Progress, RefreshRun};
 use super::{GameImages, REFRESH_AFTER, RETRY_SOON, later, retry_after};
@@ -65,20 +64,20 @@ impl GameImages {
             if run.stopped() || !run.steam_enabled() {
                 break;
             }
-            // Steam may want a pause that outlasts the run.
-            let asked = timeout_at(run.deadline.into(), client.store_details(app_id)).await;
-            let answer = match asked {
-                Ok(Err(SteamError::Canceled)) => break,
-                Err(_) => {
+            let answer = match run.in_time(client.store_details(app_id)).await {
+                Some(Err(SteamError::Canceled)) => break,
+                None => {
                     progress.report.unanswered = true;
                     break;
                 }
-                Ok(answer) => answer,
+                Some(answer) => answer,
             };
             let silent = answer.as_ref().is_err_and(is_silence);
             for (game_id, known) in &app.games {
                 let row = next_row(game_id, app_id, known.as_ref(), &answer, run);
-                details.settle(game_id, Some(row)).await?;
+                if let Err(error) = details.settle(game_id, Some(row)).await {
+                    progress.unsettled(game_id, &error);
+                }
             }
             let (key, trouble) = match answer {
                 Ok(answer) => {

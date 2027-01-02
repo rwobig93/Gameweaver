@@ -7,13 +7,15 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::future::Future;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use gw_db::Db;
 use gw_db::repo::game_images::{GameImageRepo, GameImageRow, SqlGameImageRepo};
 use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
+use gw_db::{Db, DbError};
 use jiff::Timestamp;
+use tokio::time::timeout_at;
 use tokio_util::sync::CancellationToken;
 
 use super::fetch::ImageError;
@@ -54,6 +56,12 @@ impl RefreshRun<'_> {
         self.cancel.is_cancelled() || Instant::now() >= self.deadline
     }
 
+    /// The answer to `question`, or `None` when the run has to end first: Steam may want a pause
+    /// that outlasts it.
+    pub(super) async fn in_time<T>(&self, question: impl Future<Output = T> + Send) -> Option<T> {
+        timeout_at(self.deadline.into(), question).await.ok()
+    }
+
     pub(super) fn steam_enabled(&self) -> bool {
         self.settings
             .and_then(|s| s.get::<bool>(IMAGES_ENABLED_SETTING).ok())
@@ -78,6 +86,8 @@ pub struct RefreshReport {
     pub trouble: Option<String>,
     /// Steam apps whose texts were read.
     pub details: usize,
+    /// Games whose texts could not be stored.
+    pub unsettled: usize,
     /// Steam gave no answer about some images or texts, so another run soon may get them.
     pub unanswered: bool,
 }
@@ -91,6 +101,9 @@ impl fmt::Display for RefreshReport {
         )?;
         if self.details > 0 {
             write!(f, "; texts of {} games read", self.details)?;
+        }
+        if self.unsettled > 0 {
+            write!(f, "; texts of {} games not stored", self.unsettled)?;
         }
         match &self.trouble {
             Some(trouble) => write!(f, "; {trouble}"),
@@ -113,6 +126,8 @@ pub(super) struct Progress {
     log: Option<jobs::Progress>,
     /// The names of the games by id.
     names: HashMap<String, String>,
+    /// Ids of the games whose texts could not be stored.
+    unsettled: HashSet<String>,
 }
 
 impl Progress {
@@ -121,6 +136,17 @@ impl Progress {
             log.warn(&text);
         }
         self.report.trouble.get_or_insert(text);
+    }
+
+    /// Note that the texts of a game could not be stored.
+    pub(super) fn unsettled(&mut self, game_id: &str, error: &DbError) {
+        tracing::debug!(game = game_id, %error, "cannot store the texts of a game");
+        if let Some(log) = &self.log {
+            let name = self.names.get(game_id).map_or(game_id, String::as_str);
+            log.warn(&format!("cannot store the texts of {name}: {error}"));
+        }
+        self.unsettled.insert(game_id.to_owned());
+        self.report.unsettled = self.unsettled.len();
     }
 
     /// Count `n` images or texts as done with the result `key`.
@@ -144,7 +170,9 @@ impl GameImages {
     /// Bring every copy up to date, and with them the texts from Steam.
     pub async fn refresh(&self, run: &RefreshRun<'_>) -> anyhow::Result<RefreshReport> {
         // The setting may have changed while the server was off.
-        Details::new(run.db, run.settings).settle_all().await?;
+        let settled = Details::new(run.db, run.settings)
+            .settle_all(|| run.stopped())
+            .await?;
         let games = all_games(run.db).await?;
         let first = GameUsages::with_servers().await?;
         let repo = SqlGameImageRepo::new(run.db.clone());
@@ -156,6 +184,9 @@ impl GameImages {
                 .collect(),
             ..Progress::default()
         };
+        for (game_id, error) in &settled.failed {
+            progress.unsettled(game_id, error);
+        }
 
         let mut rows = Vec::new();
         for row in repo.all().await? {
@@ -262,9 +293,13 @@ impl GameImages {
             let answer = match self.steam_client() {
                 Ok(client) => {
                     let client = client.for_run(run.progress, run.cancel);
-                    client.app_info(server).await
+                    run.in_time(client.app_info(server)).await
                 }
-                Err(error) => Err(error),
+                Err(error) => Some(Err(error)),
+            };
+            let Some(answer) = answer else {
+                progress.report.unanswered = true;
+                break;
             };
             match answer {
                 Ok(info) => match info.and_then(|info| info.parent) {
@@ -301,9 +336,13 @@ impl GameImages {
         let answer = match self.steam_client() {
             Ok(client) => {
                 let client = client.for_run(run.progress, run.cancel);
-                client.store_images(&ids).await
+                run.in_time(client.store_images(&ids)).await
             }
-            Err(error) => Err(error),
+            Err(error) => Some(Err(error)),
+        };
+        let Some(answer) = answer else {
+            progress.report.unanswered = true;
+            return Ok(());
         };
         let found = match answer {
             Ok(found) => found,
@@ -524,7 +563,7 @@ fn due(
     out
 }
 
-async fn all_games(db: &Db) -> Result<HashMap<String, GameRow>, gw_db::DbError> {
+async fn all_games(db: &Db) -> Result<HashMap<String, GameRow>, DbError> {
     let (games, _) = SqlGameRepo::new(db.clone())
         .list(&GameQuery {
             q: None,

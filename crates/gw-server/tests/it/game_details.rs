@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::auth_support::Call;
+use crate::authz::Who;
 use crate::catalog_export_api::import_as_upstream;
 use crate::catalog_source::{Publish, Source};
 use crate::harness::with_each_backend;
@@ -18,10 +20,11 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use gw_common::net::{Lookup, LookupFuture};
-use gw_db::Db;
 use gw_db::repo::game_steam_details::{SqlSteamDetailsRepo, SteamDetailsRepo, SteamDetailsRow};
-use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
-use gw_server::catalog::details::{Details, SOURCE_SETTING};
+use gw_db::repo::games::{GameManager, GameRepo, GameRow, MANAGED_CATALOG, SqlGameRepo};
+use gw_db::repo::settings::{SettingRepo, SqlSettingRepo};
+use gw_db::{Db, new_id};
+use gw_server::catalog::details::{Details, SOURCE_SETTING, StoredSources, Texts};
 use gw_server::catalog::export::Exporter;
 use gw_server::catalog::games::every_game;
 use gw_server::catalog::images::GameImages;
@@ -33,6 +36,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
 
 const SETTINGS: &str = "/api/v1/settings";
 /// The Steam app of Valheim.
@@ -230,6 +234,32 @@ impl Rig {
     async fn prefer(&self, source: &str) {
         let body = json!({ SOURCE_SETTING: source });
         self.call(Method::PATCH, SETTINGS, Some(body)).await;
+        self.settled().await;
+    }
+
+    /// Wait until every game shows what its sources and the setting say.
+    async fn settled(&self) {
+        let (db, settings) = (self.db(), self.source.world.app.state.settings.as_deref());
+        let prefer = Details::new(db, settings).preference();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let repo = SqlGameRepo::new(db.clone());
+            let linked = repo.linked().await.unwrap();
+            let rows = every_game(&repo).await.unwrap();
+            let sources = StoredSources::load(db, None).await.unwrap();
+            let done = (rows.iter())
+                .filter(|row| linked.iter().any(|(id, _)| *id == row.id))
+                .all(|row| {
+                    let (of, mut next) = (sources.of(&row.id), row.clone());
+                    of.follow(&of, &mut next, prefer);
+                    next == *row
+                });
+            if done {
+                return;
+            }
+            assert!(Instant::now() < deadline, "a game shows an old text");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     async fn steam(&self) -> Option<SteamDetailsRow> {
@@ -240,7 +270,11 @@ impl Rig {
 
     /// Write `change` to the game behind the server's back.
     async fn write(&self, change: impl FnOnce(&mut GameRow)) {
-        let (games, mut row) = (SqlGameRepo::new(self.db().clone()), self.valheim().await);
+        self.write_to("valheim", change).await;
+    }
+
+    async fn write_to(&self, slug: &str, change: impl FnOnce(&mut GameRow)) {
+        let (games, mut row) = (SqlGameRepo::new(self.db().clone()), self.row(slug).await);
         change(&mut row);
         let db = self.db();
         db.tx(move |tx| Box::pin(async move { games.update_in(tx, &row).await }))
@@ -583,6 +617,7 @@ async fn whatever_runs_at_once_the_game_ends_with_the_text_of_the_setting() {
                 rig.refresh(days),
                 rig.patch(genre.clone())
             );
+            rig.settled().await;
             let game = rig.valheim().await;
             let wanted = if prefer == "steam" { &store } else { &entry };
             assert_eq!(&game.description, wanted, "round {round}");
@@ -664,8 +699,8 @@ async fn a_setting_that_changed_while_the_server_was_off_counts_from_the_next_ru
         rig.refresh(0).await;
         assert_eq!(rig.description().await, ENTRY);
         let settings = rig.source.world.app.state.settings.as_deref();
-        let again = Details::new(&db, settings).settle_all().await.unwrap();
-        assert_eq!(again, 0, "nothing is written twice");
+        let again = Details::new(&db, settings).settle_all(|| false).await;
+        assert_eq!(again.unwrap().changed, 0, "nothing is written twice");
     })
     .await;
 }
@@ -686,6 +721,146 @@ async fn a_game_that_is_deleted_while_steam_answers_stays_away() {
         assert!(left.iter().all(|game| game.slug != "valheim"));
         let rows = SqlSteamDetailsRepo::new(db.clone()).all().await.unwrap();
         assert_eq!(rows, []);
+    })
+    .await;
+}
+
+/// Add `count` games that follow entries of the catalog.
+async fn add_linked(db: &Db, like: &GameRow, count: i64) {
+    let games = SqlGameRepo::new(db.clone());
+    let like = like.clone();
+    db.tx(move |tx| {
+        Box::pin(async move {
+            for at in 1..=count {
+                let slug = format!("more-{at}");
+                let game = GameRow {
+                    id: new_id(),
+                    name: slug.clone(),
+                    steam_app_id: Some(5_000_000 + at),
+                    steam_server_app_id: Some(6_000_000 + at),
+                    default_profile_id: None,
+                    slug,
+                    ..like.clone()
+                };
+                let manager = GameManager::linked(MANAGED_CATALOG, &game.slug);
+                games.create_in(tx, &game).await?;
+                games
+                    .set_manager_in(tx, &game.id, &manager, &game.updated_at)
+                    .await?;
+            }
+            Ok(())
+        })
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_setting_is_recorded_and_takes_effect_without_its_request() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(&db).await;
+        rig.refresh(0).await;
+        add_linked(&db, &rig.valheim().await, 30).await;
+        // A run of the images job is under way all the time.
+        rig.store.page(APP, "Newer");
+        rig.store.take_asked();
+        rig.store.hold();
+        let world = &rig.source.world;
+        let (_, ()) = tokio::join!(rig.refresh(31), async {
+            rig.store.until_asked().await;
+            let body =
+                json!({ SOURCE_SETTING: "catalog", "net.allowed_private_hosts": ["127.0.0.1"] });
+            let session = world.session_for(Who::Admin).await.unwrap();
+            let call = Call::new(Method::PATCH, SETTINGS).ip(80).cookie(&session);
+            let (router, call) = (world.app.router(), call.json(body).build());
+            let request = tokio::spawn(async move { router.oneshot(call).await });
+            // The browser goes away as soon as the choice is stored.
+            let stored = SqlSettingRepo::new(db.clone());
+            while stored.list().await.unwrap().iter().all(|row| {
+                row.key != SOURCE_SETTING || row.value_json.as_deref() != Some("\"catalog\"")
+            }) {
+                assert!(!request.is_finished(), "the request was refused");
+                tokio::task::yield_now().await;
+            }
+            request.abort();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while rig.description().await != ENTRY {
+                assert!(Instant::now() < deadline, "the game shows the old text");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let recorded = || {
+                let events = world.app.audit.events();
+                let keys = events.into_iter().filter_map(|event| Some(event.target?.1));
+                keys.filter(|key| key == SOURCE_SETTING).count() == 1
+            };
+            while !recorded() || rig.source.notices().await.is_empty() {
+                assert!(Instant::now() < deadline, "the change left no trace");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            rig.store.release();
+        });
+        assert_eq!(rig.description().await, ENTRY);
+    })
+    .await;
+}
+
+/// Let every write to `slug` fail, or work again.
+async fn refuse_writes(source: &Source, refused: bool) {
+    let sql = match (&source.db, refused) {
+        (Db::Sqlite(_), true) => {
+            "CREATE TRIGGER refuse BEFORE UPDATE ON games WHEN OLD.slug = 'more-1' \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        }
+        (Db::Sqlite(_), false) => "DROP TRIGGER refuse",
+        (Db::Postgres(_), true) => {
+            "ALTER TABLE games ADD CONSTRAINT refuse \
+             CHECK (slug <> 'more-1' OR description <> 'Theirs') NOT VALID"
+        }
+        (Db::Postgres(_), false) => "ALTER TABLE games DROP CONSTRAINT refuse",
+    };
+    source.sql(sql).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_that_cannot_be_written_does_not_hold_the_others_back() {
+    with_each_backend(|db, _| async move {
+        let rig = Rig::new(&db).await;
+        rig.refresh(0).await;
+        add_linked(&db, &rig.valheim().await, 1).await;
+        let details = Details::new(&db, None);
+        let id = rig.row("more-1").await.id;
+        let text = Texts {
+            description: "Theirs".to_owned(),
+            ..Texts::default()
+        };
+        let game = id.clone();
+        db.tx(move |tx| Box::pin(async move { details.record_entry_in(tx, &game, &text).await }))
+            .await
+            .unwrap();
+        rig.write_to("more-1", |game| game.description.clear())
+            .await;
+        refuse_writes(&rig.source, true).await;
+
+        // The setting changed while the server was off: both games have another text to show.
+        rig.source.set(SOURCE_SETTING, json!("catalog")).await;
+        rig.store.page(5_000_001, "Of the store");
+        let report = rig.refresh(0).await;
+        assert_eq!(report.unsettled, 1, "{report}");
+        assert!(report.to_string().contains("texts of 1 games"), "{report}");
+        assert_eq!(rig.description().await, ENTRY, "{report}");
+        assert_eq!(rig.row("more-1").await.description, "");
+
+        refuse_writes(&rig.source, false).await;
+        let report = rig.refresh(0).await;
+        assert_eq!(report.unsettled, 0, "{report}");
+        assert_eq!(rig.row("more-1").await.description, "Theirs");
+
+        // A run that is canceled leaves the rest to the next one.
+        rig.source.set(SOURCE_SETTING, json!("steam")).await;
+        let settings = rig.source.world.app.state.settings.as_deref();
+        let details = Details::new(&db, settings);
+        assert_eq!(details.settle_all(|| true).await.unwrap().changed, 0);
+        assert_eq!(rig.description().await, ENTRY);
     })
     .await;
 }

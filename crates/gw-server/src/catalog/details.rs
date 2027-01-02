@@ -326,6 +326,15 @@ impl StoredSources {
     }
 }
 
+/// What came of [`Details::settle_all`].
+#[derive(Debug, Default)]
+pub struct Settled {
+    /// Games that show other texts now.
+    pub changed: usize,
+    /// Ids of the games that could not be brought up to date, with the reason.
+    pub failed: Vec<(String, DbError)>,
+}
+
 /// Keeps what the games show in step with their sources.
 #[derive(Debug, Clone)]
 pub struct Details {
@@ -459,14 +468,20 @@ impl Details {
         Ok(true)
     }
 
-    /// [`Self::settle`] for every game that follows a catalog, from what is stored; how many
-    /// changed.
-    pub async fn settle_all(&self) -> Result<usize, DbError> {
-        let mut changed = 0;
+    /// [`Self::settle`] for every game that follows a catalog, from what is stored, until `stop`
+    /// says so. An error with one game does not hold the others back.
+    pub async fn settle_all(&self, stop: impl Fn() -> bool + Send) -> Result<Settled, DbError> {
+        let mut settled = Settled::default();
         for (id, _) in self.games.linked().await? {
-            changed += usize::from(self.settle(&id, None).await?);
+            if stop() {
+                break;
+            }
+            match self.settle(&id, None).await {
+                Ok(changed) => settled.changed += usize::from(changed),
+                Err(error) => settled.failed.push((id, error)),
+            }
         }
-        Ok(changed)
+        Ok(settled)
     }
 }
 
