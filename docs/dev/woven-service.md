@@ -42,7 +42,7 @@ DPAPI wrapping of the key is not used: the ACL already limits the key to the ser
 | Path | Owner | Woven service SID | Others |
 | --- | --- | --- | --- |
 | `Woven\` and `woven.toml` | Administrators | read and execute | SYSTEM and Administrators full control; nothing inherited |
-| `Woven\state\`, `Woven\logs\` | Administrators | modify, without changing permissions | as above |
+| `Woven\state\`, `Woven\logs\`, `Woven\updates\` (the update spool) | Administrators | modify, without changing permissions | as above |
 | `Woven\state\identity\` | the writer | full control | as above |
 
 Any user can create folders under `%ProgramData%`, so an existing `Gameweaver` or `Woven` folder must be owned by SYSTEM, Administrators or `TrustedInstaller`; otherwise the install stops instead of trusting a folder another user could still change. The privileges ADR 0003 grants to the service account for launching game processes are added by the installer, not by `service install`.

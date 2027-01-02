@@ -19,6 +19,9 @@ The install scripts download from GitHub, and from GitLab when GitHub gives no u
 | `polkit is required` | polkit is missing | Install `polkitd` |
 | PowerShell says running scripts is disabled | Windows execution policy | `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Component server` |
 | The log says `a fresh installation is needed` or `a fresh installation with a new database is needed` | The data is from version 0.1.0 | [Install again without the old data](updates.md#version-010-cannot-be-updated) |
+| Windows: `cannot set the recovery actions` with `Access is denied`, then `registering the service failed` | A fault in version 0.4.0 and older: no first install on Windows could finish. Your rights are fine | Woven: update the server first, then create a new command in **Hosts > Add host** and run it. Server: install a later version. You do not have to remove anything first |
+| `The install did not finish` or `The upgrade did not finish` | A step failed, and the message before it says which | Fix the cause and run the same command or setup again. It continues from what is there |
+| The Windows setup ends with exit code 6 | The folder or the service belongs to an install that this setup did not make, for example from the zip | Remove the zip install with `uninstall.ps1`, which keeps your data unless you add `-Purge`. After a failed setup of version 0.4.0 or older in a folder of your own choice, delete that folder or choose another one |
 | The server service stops right after it starts | Often a missing or unreadable key file | Linux: `journalctl -u gameweaver-server -n 50`. Windows: the newest file in `%ProgramData%\Gameweaver\logs` |
 
 For Docker, see [Docker troubleshooting](install-server-docker.md#troubleshooting)
@@ -143,6 +146,12 @@ TLS checks the certificate's dates against the host's clock. A host whose clock 
 
 A server that cannot write its files, or a file operation that fails with `ownership_failed`, usually has files with the wrong owner or permissions, for example after you copied files onto the host by hand. Open the server's **Files** tab and choose **Repair permissions** (needs `server.files.write`). The host then shows the finding as a warning until it is fixed. See [hosts](hosts.md#what-a-host-reports) and [console and files](console-and-files.md#manage-files).
 
+## Files are deduplicated by Windows
+
+A backup warns that it is incomplete, or a file does not open with the message `it was deduplicated by Windows`. Data Deduplication of Windows Server replaced the content of the file, and Gameweaver cannot read it yet. The game still can.
+
+Leave the folder with the game servers out of Data Deduplication and restore the files, see [Data Deduplication on Windows Server](install-woven.md#data-deduplication-on-windows-server). Then make a new backup. Until then, do not restore a backup that was incomplete: it can delete the files it lacks.
+
 ## A game install fails
 
 Steam installs report a code such as `steam_login_failed`, `disk_full` or `steamcmd_missing_libraries`. The table of codes with the fix for each is in [when an install fails](steam.md#when-an-install-fails). Manual game installs fail with the codes in [manual games](manual-games.md#install-update-and-roll-back-on-a-host).
@@ -192,6 +201,17 @@ Choose `updates.woven_source` and `updates.woven_release_fallback` as described 
 ### An automatic rollout stopped
 
 A failed or expired update pauses the automatic Woven rollout, and everyone with `system.update` gets a notification. Open **Admin > Updates**, find **Automatic Woven updates**, read why it paused and choose **Resume** or **Cancel**. See [automatic Woven updates](updates.md#automatic-woven-updates).
+
+## You cannot sign in from another machine
+
+The sign-in and setup pages say **Signing in does not work at this address** when the server cannot work with the address you typed:
+
+| Cause | What happens without a fix |
+| --- | --- |
+| `http.public_url` holds another address | Changes and live updates are refused |
+| `http.public_url` is unset and you use plain HTTP with a host name or IP address | The browser drops the session cookie, which is for HTTPS only, and sign-in starts over |
+
+Set `http.public_url` in `server.toml` to the address the page shows, for example `http://192.0.2.10:8080`, and restart the server. Or open Gameweaver at the address that `public_url` already holds. To reach the server from other machines at all, `http.bind` must also be a reachable address, see [use Gameweaver over plain HTTP](getting-started.md#use-gameweaver-over-plain-http)
 
 ## You are locked out
 

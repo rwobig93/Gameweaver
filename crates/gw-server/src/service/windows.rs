@@ -46,6 +46,12 @@ const RESTART_DELAYS: [Duration; 3] = [
     Duration::from_secs(60),
 ];
 const FAILURE_RESET: Duration = Duration::from_hours(24);
+/// Access `install` needs on the service it creates. Windows refuses recovery actions that
+/// restart the service on a handle without `START`, for administrators too.
+const INSTALL_ACCESS: ServiceAccess = ServiceAccess::CHANGE_CONFIG
+    .union(ServiceAccess::QUERY_STATUS)
+    .union(ServiceAccess::DELETE)
+    .union(ServiceAccess::START);
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Wait hint while starting or stopping; the checkpoint advances on every report.
@@ -228,10 +234,7 @@ fn install(helper: Option<&Path>) -> anyhow::Result<()> {
         account_password: None,
     };
     let service = manager
-        .create_service(
-            &info,
-            ServiceAccess::CHANGE_CONFIG | ServiceAccess::QUERY_STATUS | ServiceAccess::DELETE,
-        )
+        .create_service(&info, INSTALL_ACCESS)
         .context("cannot create the service")?;
     if let Err(error) = configure(&service) {
         let _ = service.delete();
@@ -601,6 +604,103 @@ fn open_for_acl(path: &Path, dir: bool) -> anyhow::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Test services carry this prefix and nothing else does, so leftovers can be deleted.
+    const TEST_SERVICE_PREFIX: &str = "GameweaverTest-Server-";
+    /// Set in CI, where the runner may create services: missing rights fail the test there.
+    const REQUIRE_VAR: &str = "GW_REQUIRE_SERVICE_TEST";
+
+    /// A registered service that is deleted when the test ends, also by a panic.
+    struct TestService(Option<Service>);
+
+    impl TestService {
+        fn delete(mut self) -> windows_service::Result<()> {
+            self.0.take().map_or(Ok(()), |service| service.delete())
+        }
+    }
+
+    impl Drop for TestService {
+        fn drop(&mut self) {
+            if let Some(service) = self.0.take() {
+                let _ = service.delete();
+            }
+        }
+    }
+
+    /// The names of registered test services, from a run that was killed.
+    fn leftover_test_services() -> Vec<String> {
+        let listed = std::process::Command::new("reg.exe")
+            .args(["query", r"HKLM\SYSTEM\CurrentControlSet\Services"])
+            .output()
+            .unwrap();
+        assert!(listed.status.success(), "cannot list the services");
+        String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .filter_map(|line| line.trim().rsplit('\\').next())
+            .filter(|name| name.starts_with(TEST_SERVICE_PREFIX))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn the_install_handle_may_set_restart_recovery_actions() {
+        let access = ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE;
+        let manager = match ServiceManager::local_computer(None::<&str>, access) {
+            Ok(manager) => manager,
+            Err(error) => {
+                assert!(
+                    std::env::var_os(REQUIRE_VAR).is_none(),
+                    "{REQUIRE_VAR} is set but this account cannot create services: {error:?}"
+                );
+                eprintln!("this account cannot create services; skipping");
+                return;
+            }
+        };
+        for name in leftover_test_services() {
+            if let Ok(service) = manager.open_service(&name, ServiceAccess::DELETE) {
+                let _ = service.delete();
+            }
+        }
+
+        let name = format!("{TEST_SERVICE_PREFIX}{}", uuid::Uuid::new_v4().simple());
+        // Started on demand only, and the program does not exist: nothing can run.
+        let info = ServiceInfo {
+            name: OsString::from(&name),
+            display_name: OsString::from(&name),
+            service_type: ServiceType::OWN_PROCESS,
+            start_type: ServiceStartType::OnDemand,
+            error_control: ServiceErrorControl::Normal,
+            executable_path: r"C:\Windows\System32\gameweaver-test-does-not-exist.exe".into(),
+            launch_arguments: Vec::new(),
+            dependencies: Vec::new(),
+            account_name: None,
+            account_password: None,
+        };
+        let service = TestService(Some(manager.create_service(&info, INSTALL_ACCESS).unwrap()));
+        configure(service.0.as_ref().unwrap()).unwrap();
+
+        let reader = manager
+            .open_service(&name, ServiceAccess::QUERY_CONFIG)
+            .unwrap();
+        let recovery = reader.get_failure_actions().unwrap();
+        let actions = recovery.actions.unwrap();
+        assert!(
+            actions
+                .iter()
+                .all(|action| action.action_type == ServiceActionType::Restart)
+        );
+        assert_eq!(
+            actions.iter().map(|a| a.delay).collect::<Vec<_>>(),
+            RESTART_DELAYS
+        );
+        assert_eq!(
+            recovery.reset_period,
+            ServiceFailureResetPeriod::After(FAILURE_RESET)
+        );
+        assert!(reader.get_failure_actions_on_non_crash_failures().unwrap());
+
+        service.delete().unwrap();
+    }
 
     #[test]
     fn service_sid_is_the_virtual_account_sid() {

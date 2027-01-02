@@ -14,6 +14,7 @@ The Windows zip install is `packaging/windows/install.ps1` and `uninstall.ps1` p
 | `scripts/ci/package-nsis.sh` | Builds `gameweaver-<component>-<version>-<arch>-setup.exe` with `makensis` |
 | `scripts/ci/package-zip.ps1` | Builds `gameweaver-<component>-<version>-<target>.zip` and stamps `install.ps1`; the zip carries `THIRD_PARTY_LICENSES.md` ([release-builds.md](release-builds.md#third-party-licenses)) |
 | `scripts/ci/test-windows-packaging.ps1` (`just test-windows-packaging`) | Unelevated tests of the script helpers, the pinned client and the packaging |
+| `scripts/ci/test-windows-install.ps1` | Real installs on a throwaway machine, run by hand ([below](#install-test-on-a-throwaway-machine)) |
 | `crates/gw-server/src/service/windows.rs` | SCM entry point and `gw-server service install\|uninstall\|start\|stop\|status` |
 | `crates/gw-woven/src/service/windows.rs` | The same for Woven, plus `service prepare` |
 
@@ -22,13 +23,13 @@ The Windows zip install is `packaging/windows/install.ps1` and `uninstall.ps1` p
 | What | Path | Access |
 | --- | --- | --- |
 | Program files | `%ProgramFiles%\Gameweaver\<Server\|Woven>` | SYSTEM and Administrators full; Users and the service SID read and execute, inherited, nothing else |
-| Install kind | `<install>\install-kind` containing `zip`, written once by `service install` (or by the installer) | owner Administrators; SYSTEM and Administrators full, the service read |
+| Install kind | `<install>\install-kind` containing `zip` or `nsis`, written by `install.ps1` on every install and upgrade, or by the setup. `install.ps1` leaves it alone when a setup manages the install. `gw-server service install` writes `zip` when it is missing. Without the file the component cannot update itself | owner Administrators; SYSTEM and Administrators full, the service read |
 | Update helper | `<install>\UpdateHelper\bin\<version>\gw-update-helper.exe`; the helper service points at the newest | inherited from the install dir; the helper deletes other version dirs when it starts |
 | Server bundle | `<install>\woven-bundle\`, replaced as a whole by rename | inherited from the install dir |
 | Server config and key | `%ProgramData%\Gameweaver\server.toml`, `%ProgramData%\Gameweaver\kek` | SYSTEM and Administrators full, the service read |
 | Server data and logs | `%ProgramData%\Gameweaver\data`, `...\logs` (or the paths in `server.toml`) | SYSTEM and Administrators full, the service modify, protected |
-| Update spool | `%ProgramData%\Gameweaver\Server\updates` | SYSTEM and Administrators full, the service modify; the `Server` parent gives the service read and execute only |
-| Woven data | `%ProgramData%\Gameweaver\Woven` | see [woven.md](woven.md) |
+| Update spool | `%ProgramData%\Gameweaver\<Server\|Woven>\updates`, created by `service install` and for Woven by `service prepare` too | SYSTEM and Administrators full, the service modify; the parent gives the service read and execute only, so the service cannot create the spool itself |
+| Woven data | `%ProgramData%\Gameweaver\Woven` | see [woven-service.md](woven-service.md#windows-service-account-and-data-directory) |
 
 Every directory `service install` creates gets a protected DACL and Administrators as owner. A directory that exists already must be owned by SYSTEM, Administrators or `TrustedInstaller` or the install stops (any user can create folders in `%ProgramData%`). The spool is deliberately outside `paths.data_dir`: the helper opens it by path chain without following reparse points ([ADR 0004](adr/0004-privileged-update-helper.md#spool-rules)), so the server's own data directory, which it may reorganize, must not be on that chain. The KEK is generated in an elevated shell, so `service install` re-applies its DACL to add read for the service SID; the default owner-and-administrators DACL would lock the service out.
 
@@ -36,9 +37,18 @@ The install dir ACL is the whole protection of the binaries: the service account
 
 ## Service registration
 
-`gw-server service install` and `gw-woven service install` register `GameweaverServer` and `GameweaverWoven`: own process, delayed automatic start, virtual account `NT SERVICE\<name>`, restart after 10, 30 and 60 s (also for service-specific exit codes), unrestricted service SID. The server runs `gw-server run --windows-service`; `service::HostHooks` carries the stop request and the ready signal from the SCM thread into the run loop, so the stop cancels the same shutdown token as Ctrl+C. The helper services are registered by `gw-update-helper service install --component <c>` from the newest `UpdateHelper\bin\<version>`; an upgrade runs the same command from the new version dir, which repoints the service.
+`gw-server service install` and `gw-woven service install` register `GameweaverServer` and `GameweaverWoven`: own process, delayed automatic start, virtual account `NT SERVICE\<name>`, restart after 10, 30 and 60 s (also for service-specific exit codes), unrestricted service SID. The server runs `gw-server run --windows-service`; `service::HostHooks` carries the stop request and the ready signal from the SCM thread into the run loop, so the stop cancels the same shutdown token as Ctrl+C. `service install` opens the new service with the right to start it, because Windows refuses recovery actions that restart a service on a handle without it. The helper services are registered by `gw-update-helper service install --component <c>` from the newest `UpdateHelper\bin\<version>`; an upgrade runs the same command from the new version dir, which repoints the service.
 
-Woven also needs the game and SteamCMD accounts. `install.ps1` creates the local users with random passwords (`Set-LocalUser` resets them on a fresh install), grants `SeBatchLogonRight` to the accounts and `SeAssignPrimaryTokenPrivilege` and `SeIncreaseQuotaPrivilege` to the Woven service SID through `LsaAddAccountRights` (ADR 0003), then pipes both passwords to `gw-woven service prepare` on standard input. `prepare` calls `prepare_layout` and `prepare_steam_layout` and stores the passwords with `GameCredential::store`. Passwords never reach a command line, a file or the console.
+Woven also needs the game and SteamCMD accounts. `install.ps1` creates the local users with random passwords (`Set-LocalUser` resets them on a fresh install), grants `SeBatchLogonRight` to the accounts and `SeAssignPrimaryTokenPrivilege` and `SeIncreaseQuotaPrivilege` to the Woven service SID through `LsaAddAccountRights` (ADR 0003), then pipes both passwords to `gw-woven service prepare` on standard input. `prepare` calls `prepare_layout` and `prepare_steam_layout` and stores the passwords with `GameCredential::store`. Passwords never reach a command line, a file or the console. PowerShell 7 cannot create local users with its own module, so `install.ps1` loads the one of Windows PowerShell there.
+
+### Running an install again
+
+A first install that fails at any step can be run again. `gw-woven service install` runs after `service prepare`, and the server does all its preparation inside `service install`, so **a registered service always means a prepared one**. Both installers decide by that:
+
+- No service: the whole first install runs again. Accounts get new passwords, files are replaced, existing configuration, key and data are kept
+- Service registered, a later step failed (helper registration, start): the run is an upgrade, which repeats the steps that are left
+
+Keep this order when you add a step: everything a game server needs goes before the registration. The step that fails prints what it may have left behind. An `UpdateHelper\bin\<version>` helper that differs from the one in the package is replaced unless the helper service runs.
 
 ## Verification
 
@@ -74,8 +84,22 @@ None of this is tested on Windows 10 or Server 2019; only Windows 11 x64 is vali
 
 - `just test-windows-packaging` (or `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\ci\test-windows-packaging.ps1`): service SID against the value the helper computes, argument quoting, zip entries outside the target folder, manifest entry checks, `package-zip.ps1` against a fake release (stamps, identical scripts for both targets, bundle checks), and with `openssl` on `PATH` the pinned client against a local TLS 1.3 server (accepted pin, refused pin, refused host name)
 - The same script covers `-Enroll` and `-RegistryBase` on a copy of `install.ps1` without the elevation check, with the download, the install and `gw-woven.exe` replaced: the refusals, the token asked before the download, the pin check and the token passed only on standard input
-- Rust: `HostHooks` and the SDDL, install-kind and helper selection helpers in `service/windows.rs`
-- Elevated runs (service registration, ACLs, SCM, real upgrade with a running game server, server mode against a test server) have no automated test, because they need an elevated session and, for signed paths, test-key builds ([how to verify](security/hardening-report.md#how-to-verify-after-a-change))
+- It also checks that programs get standard input without a byte order mark, which Windows PowerShell adds on consoles with code page 65001 and which would become part of a password
+- Rust: `HostHooks` and the SDDL, install-kind and helper selection helpers in `service/windows.rs`, and the registration of a service with its recovery actions, which needs an account that may create services ([testing.md](testing.md#windows-packaging-tests))
+- Real installs have no automated test, because they change the machine. Run the install test below. An upgrade with a running game server, server mode and updates from the web app need signed packages or test-key builds and are checked by hand ([how to verify](security/hardening-report.md#how-to-verify-after-a-change))
+
+### Install test on a throwaway machine
+
+Run it after a change to the installers or to `service install`, on a fresh Windows 11 and a fresh Windows Server virtual machine with a snapshot to go back to. It registers services, creates accounts and deletes Gameweaver data.
+
+1. Put the server and Woven zips and setups of one version into a folder, and optionally those of a later version into a second one for the upgrade
+2. In an elevated PowerShell:
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\ci\test-windows-install.ps1 -PackageDir C:\packages -UpgradeDir C:\packages-next -ThrowawayMachine
+   ```
+
+For the script and then for the setup it makes an install fail halfway, runs it again, enrolls the host, kills both processes, upgrades and uninstalls. `-Method Script` or `-Method Setup` runs one of them, `-Shell pwsh.exe` runs `install.ps1` in PowerShell 7. It exits with 2 and changes nothing without `-ThrowawayMachine`, without elevation, in a pipeline or where it finds a service, folder, account or registry key of Gameweaver.
 
 PSScriptAnalyzer is not installed on the development machine; run it on `packaging/windows` and `scripts/ci` before a release.
 
@@ -94,12 +118,23 @@ Plugins are the ones NSIS ships (`nsExec`, `System`, `nsDialogs` through MUI2, `
 
 **Install flow** (`common.nsh`, `Section` bodies in the `.nsi` files):
 
-1. `GwInit`: reads `/ALLOWDOWNGRADE=`, `/FIREWALL=`, `/SEED*=`; an existing install is found through `HKLM\Software\Gameweaver\<Component>` (`InstallDir`, `Version`, `VersionNumber`), a registered folder wins over the default, `/D=` elsewhere is refused (exit 6), and a binary without that key (a zip install) is refused (exit 6). A `VersionNumber` older than the installed one is refused (exit 2) unless `/ALLOWDOWNGRADE=1`, the only switch that lifts it (the update helper's rollback passes it)
-2. `GwBegin`: on upgrade runs `gw-<component>.exe service stop`; creates the install dir and sets its DACL (`O:BAD:PAI` with SYSTEM and Administrators full, Users and the service read and execute) with a one-off Windows PowerShell command that receives the folder and the SDDL through environment variables, before any file is copied; installs `Setup\gw-setup.ps1` (run only from that protected folder) and writes `install-kind`
-3. The component's files; the server removes `woven-bundle\` completely on upgrade (service stopped) and extracts the new one. `GwInstallHelper` adds `UpdateHelper\bin\<version>\gw-update-helper.exe` unless that folder exists, so the folder of a running helper is never touched
-4. First install: Woven runs `gw-setup.ps1 -Action PrepareWoven` (accounts, `SeBatchLogonRight`, the service SID's two privileges, `service install`, `service prepare` with the passwords on standard input, as `install.ps1` does); the server runs `WriteServerConfig` (only without a `server.toml`) and `gw-server.exe service install --helper <path>`, which also secures the data directories, creates the key-encryption key when absent and registers the helper service. Upgrade: `gw-update-helper.exe service install --component <c>` from the new folder repoints the helper service
-5. `GwFinish`: `uninstall.exe`, the registry keys (including Apps and features), `GwSeed`, `service start`. A start failure exits 7
+1. `GwInit`: reads `/ALLOWDOWNGRADE=`, `/FIREWALL=`, `/SEED*=`; an existing install is found through `HKLM\Software\Gameweaver\<Component>` (`InstallDir`, `Version`, `VersionNumber`), a registered folder wins over the default and `/D=` elsewhere is refused (exit 6). Without that key the setup looks for an unfinished install, see below. A `VersionNumber` older than the installed one is refused (exit 2) unless `/ALLOWDOWNGRADE=1`, the only switch that lifts it (the update helper's rollback passes it)
+2. `GwBegin`: on upgrade runs `gw-<component>.exe service stop`, on a first install records the folder as unfinished; creates the install dir and sets its DACL (`O:BAD:PAI` with SYSTEM and Administrators full, Users and the service read and execute) with a one-off Windows PowerShell command that receives the folder and the SDDL through environment variables, before any file is copied; installs `Setup\gw-setup.ps1` (run only from that protected folder) and writes `install-kind`
+3. The component's files; the server removes `woven-bundle\` completely on upgrade (service stopped) and extracts the new one. `GwInstallHelper` adds `UpdateHelper\bin\<version>\gw-update-helper.exe`; an upgrade skips it when that file exists, so the folder of a running helper is never touched
+4. First install: Woven runs `gw-setup.ps1 -Action PrepareWoven` (accounts, `SeBatchLogonRight`, the service SID's two privileges, `service prepare` with the passwords on standard input and then `service install`, as `install.ps1` does); the server runs `WriteServerConfig` (only without a `server.toml`) and `gw-server.exe service install --helper <path>`, which also secures the data directories, creates the key-encryption key when absent and registers the helper service. Upgrade: `gw-update-helper.exe service install --component <c>` from the new folder repoints the helper service
+5. `GwFinish`: `uninstall.exe`, the registry keys (including Apps and features), removal of the unfinished mark, `GwSeed`, `service start`. A start failure exits 7
 6. Optional server section (`/FIREWALL=1` in silent mode, off by default): `netsh advfirewall firewall add rule` for the listener port read by `gw-setup.ps1 -Action ListenPort`, program-scoped to `gw-server.exe`. Silent runs without the switch create no rule
+
+**Unfinished installs** (`GwInspectUnregistered`): until `GwFinish`, the value `Unfinished` of the component's key, which only administrators can write, holds the install folder. The setup decides by it, the service and the program file:
+
+| Service | Program in the folder | Result |
+| --- | --- | --- |
+| Runs the program in this folder, and `Unfinished` names the folder | Any | Finish the install with the steps of an upgrade |
+| Any other | Any | Refused (exit 6): a zip install, or an install in another folder |
+| None | In the default folder, or in the folder `Unfinished` names | Start the first install over, also after a failed zip install |
+| None | In any other folder | Refused (exit 6) |
+
+The setup never deletes what it finds: files are overwritten, and only the server's `woven-bundle\` is replaced as a whole. `install.ps1` removes the mark when it takes over an unfinished setup. The folder page is not shown when an install exists.
 
 **Rollback seed** (`GwSeed`): the setup runs `gw-update-helper.exe seed-package --component <c> --package <this setup>` with `--sums <SHA256SUMS next to the setup>` (or `--bundle-manifest woven-bundle.json` next to a Woven setup), or the files named by `/SEEDSUMS=`, `/SEEDMANIFEST=` and `/SEEDSIG=`. The helper verifies the signature and the listing and caches the setup in its work dir ([ADR 0004](adr/0004-privileged-update-helper.md#seeding-the-installed-package)). Nothing next to the setup, or a failed seed, only warns and names the command. A setup started from the helper's own work dir (`%ProgramData%\Gameweaver\UpdateHelper`, which is what self-update and rollback do) skips the seed because the helper keeps the package of a confirmed update itself. `install.ps1 -Kind nsis` runs the setup from a private folder without the manifest next to it, so it passes `/SEEDMANIFEST=` and `/SEEDSIG=` (quoted) with the `woven-bundle.json` and signature it verified with the checker (downloaded from the server, or given with `-BundleManifest`); the files stay in the private folder until the setup exits. An unverified `-InstallerPath` (no `-BundleManifest`) gets no seed switches.
 
@@ -107,6 +142,6 @@ Plugins are the ones NSIS ships (`nsExec`, `System`, `nsDialogs` through MUI2, `
 
 **Exit codes**: 0 done, 1 canceled, 2 downgrade refused, 3 wrong architecture, 4 game servers running, 5 a step failed, 6 another install or folder, 7 service did not start.
 
-**Tests**: `scripts/ci/tests/package-nsis.sh` runs the input checks (no bundle for the server, a bundle for Woven, invalid version, missing listed file, unsigned bundle with `REQUIRE_SIGNED_BUNDLE=1`, pre-release skipped), the preflight with fake `makensis` 3.10 (refused) and 3.11 and 3.13 (accepted), the service SID values, and, with `makensis` 3.11 or newer on `PATH`, real builds of all four setups from stand-in binaries (identical inputs give identical bytes). It runs in `package:nsis-woven` first. Run it locally in the pipeline image if `makensis` is not installed. Installing, upgrading and uninstalling are checked by hand on Windows 11 x64 in an elevated session; the pipeline cannot run them.
+**Tests**: `scripts/ci/tests/package-nsis.sh` runs the input checks (no bundle for the server, a bundle for Woven, invalid version, missing listed file, unsigned bundle with `REQUIRE_SIGNED_BUNDLE=1`, pre-release skipped), the preflight with fake `makensis` 3.10 (refused) and 3.11 and 3.13 (accepted), the service SID values, and, with `makensis` 3.11 or newer on `PATH`, real builds of all four setups from stand-in binaries (identical inputs give identical bytes). It runs in `package:nsis-woven` first. Run it locally in the pipeline image if `makensis` is not installed. Installing, upgrading and uninstalling are checked with the [install test](#install-test-on-a-throwaway-machine); the pipeline cannot run them.
 
 The server setup is built by a job in `package.yml` after the Woven bundle is signed; `package:nsis-woven` in `build.yml` builds the Woven setups that are bundle inputs ([ci.md](ci.md#windows-installers)).

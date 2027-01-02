@@ -114,6 +114,10 @@ test:rust-windows:
   resource_group: windows-rust-checks
   variables:
     PREFLIGHT_TOOLS: "rust msvc-x64 cargo-nextest"
+    # The runner account may register services, so the tests that do must not skip themselves. They
+    # create a demand-start service named GameweaverTest-*, never start it and delete it again.
+    # Installing Gameweaver stays out of the pipeline: the runner is kept between jobs.
+    GW_REQUIRE_SERVICE_TEST: "1"
   rules: !reference [.windows-rust-check-rules, rules]
   script:
     - ./scripts/ci/rust-windows.ps1 -Task test

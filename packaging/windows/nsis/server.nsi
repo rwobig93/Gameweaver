@@ -44,6 +44,7 @@ Section "Gameweaver server (required)" SecMain
 
 	Call GwFinish
 	${If} $Upgrading != 1
+	${OrIf} $Resuming == 1
 		ReadEnvStr $R0 ProgramData
 		DetailPrint "Open http://127.0.0.1:8080 on this computer; the first-run setup token is in $R0\Gameweaver\data\setup-token"
 	${EndIf}

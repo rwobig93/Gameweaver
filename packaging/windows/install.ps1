@@ -299,6 +299,12 @@ class Platform {
 		return "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)(A;OICI;0x1200a9;;;$sid)"
 	}
 
+	# The install-kind file: read for the service, nothing for Users.
+	static [string] InstallKindSddl([string]$component) {
+		$sid = [Platform]::ServiceSid([Platform]::ServiceName($component))
+		return "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;$sid)"
+	}
+
 	static [void] SetAcl([string]$path, [string]$sddl) {
 		$item = Get-Item -LiteralPath $path -Force
 		$acl = if ($item.PSIsContainer) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity }
@@ -324,6 +330,26 @@ class Platform {
 		return '"' + $escaped + '"'
 	}
 
+	# Starts a process whose standard input takes UTF-8 without a byte order mark. With code page
+	# 65001, Windows PowerShell writes the mark first and it becomes part of a password or token.
+	static [Diagnostics.Process] Start([Diagnostics.ProcessStartInfo]$info) {
+		$previous = $null
+		try {
+			$current = [Console]::InputEncoding
+			[Console]::InputEncoding = New-Object Text.UTF8Encoding($false)
+			$previous = $current
+		} catch {
+			[Logger]::Debug("no console, so its input encoding stays as it is")
+		}
+		try {
+			return [Diagnostics.Process]::Start($info)
+		} finally {
+			if ($null -ne $previous) {
+				[Console]::InputEncoding = $previous
+			}
+		}
+	}
+
 	# Runs a program with an argument list (no shell). The optional text goes to its standard
 	# input, never to its command line. Returns the exit code; output is passed to the console.
 	static [int] Run([string]$file, [string[]]$arguments, [string]$stdin, [bool]$quiet) {
@@ -335,7 +361,7 @@ class Platform {
 		$info.RedirectStandardError = $true
 		$info.RedirectStandardInput = $true
 		$info.CreateNoWindow = $true
-		$process = [Diagnostics.Process]::Start($info)
+		$process = [Platform]::Start($info)
 		try {
 			$errors = $process.StandardError.ReadToEndAsync()
 			if ($stdin) {
@@ -364,14 +390,21 @@ class Platform {
 		}
 	}
 
+	# The password rules of Windows can ask for three kinds of characters and refuse a part of the
+	# account name, so a secret that misses them is drawn again.
 	static [string] RandomSecret([int]$length) {
 		$alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
 		$bytes = New-Object byte[] $length
 		$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-		$rng.GetBytes($bytes)
-		$rng.Dispose()
-		$chars = foreach ($b in $bytes) { $alphabet[$b % $alphabet.Length] }
-		return -join $chars
+		try {
+			do {
+				$rng.GetBytes($bytes)
+				$secret = -join @(foreach ($b in $bytes) { $alphabet[$b % $alphabet.Length] })
+			} until ($secret -cmatch "[A-Z]" -and $secret -cmatch "[a-z]" -and $secret -match "[0-9]" -and $secret -notmatch "game|steam")
+			return $secret
+		} finally {
+			$rng.Dispose()
+		}
 	}
 
 	static [string] SemverOf([string]$text) {
@@ -1077,6 +1110,14 @@ class Accounts {
 	static [string] $Game = "gameweaver-game"
 	static [string] $Steam = "gameweaver-steam"
 
+	# New-LocalUser of PowerShell 7 fails on a type that only Windows PowerShell has, so the
+	# account cmdlets run there.
+	static [void] LoadCmdlets() {
+		if ($global:PSVersionTable.PSEdition -eq "Core") {
+			Import-Module Microsoft.PowerShell.LocalAccounts -UseWindowsPowerShell -Global -Force -WarningAction SilentlyContinue
+		}
+	}
+
 	# Creates the local account, or resets its password when it exists. The password is only
 	# returned; it is never printed or written down by this script.
 	static [string] Ensure([string]$name, [string]$description) {
@@ -1131,6 +1172,43 @@ class Deployer {
 		}
 	}
 
+	# The setup's registry key of this component, or $null. Administrators only can write it.
+	[object] SetupKey([bool]$writable) {
+		$view = [Microsoft.Win32.RegistryView]::Registry64
+		$machine = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, $view)
+		try {
+			return $machine.OpenSubKey("Software\Gameweaver\$(Split-Path -Leaf $this.InstallDir)", $writable)
+		} finally {
+			$machine.Dispose()
+		}
+	}
+
+	# Names the package kind for the service and the update helper; without it neither updates this
+	# install. An install the setup program completed keeps the setup's kind. The service may read
+	# the file, not change it.
+	[void] WriteInstallKind() {
+		$key = $this.SetupKey($false)
+		if ($null -ne $key) {
+			try {
+				if ($key.GetValue("InstallDir")) {
+					return
+				}
+			} finally {
+				$key.Dispose()
+			}
+			# An install the setup program began is continued as a zip install.
+			$key = $this.SetupKey($true)
+			try {
+				$key.DeleteValue("Unfinished", $false)
+			} finally {
+				$key.Dispose()
+			}
+		}
+		$path = Join-Path $this.InstallDir "install-kind"
+		[IO.File]::WriteAllText($path, "zip`n")
+		[Platform]::SetAcl($path, [Platform]::InstallKindSddl($this.Component))
+	}
+
 	# Files below the zip root that go next to the executable; the helper has its own folder.
 	[void] CopyRelease([string]$stage) {
 		$names = @("gw-$($this.Component).exe", "LICENSE", "THIRD_PARTY_LICENSES.md", "README.txt", "$($this.Component).example.toml")
@@ -1147,7 +1225,8 @@ class Deployer {
 		}
 	}
 
-	# Adds UpdateHelper\bin\<version>\gw-update-helper.exe; a running helper is never overwritten.
+	# Adds UpdateHelper\bin\<version>\gw-update-helper.exe. Another build of the same version, or a
+	# file that was copied only in part, is replaced unless the helper is running.
 	[string] InstallHelper([string]$stage, [string]$version) {
 		$source = Join-Path $stage "gw-update-helper.exe"
 		if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
@@ -1156,13 +1235,16 @@ class Deployer {
 		$dir = Join-Path $this.InstallDir "UpdateHelper\bin\$version"
 		$target = Join-Path $dir "gw-update-helper.exe"
 		if (Test-Path -LiteralPath $target) {
-			if ([Platform]::Sha256($target) -ne [Platform]::Sha256($source)) {
-				throw "a different gw-update-helper.exe already exists for version $version"
+			if ([Platform]::Sha256($target) -eq [Platform]::Sha256($source)) {
+				return $target
 			}
-			return $target
+			$service = Get-Service -Name "GameweaverUpdate$(Split-Path -Leaf $this.InstallDir)" -ErrorAction SilentlyContinue
+			if ($service -and $service.Status -ne "Stopped") {
+				throw "the update helper is running; run this again when the update has finished"
+			}
 		}
 		[void][IO.Directory]::CreateDirectory($dir)
-		Copy-Item -LiteralPath $source -Destination $target
+		Copy-Item -LiteralPath $source -Destination $target -Force
 		return $target
 	}
 
@@ -1194,6 +1276,25 @@ class Deployer {
 #endregion Classes
 
 #region Script Execution
+
+# What a failure from here on leaves behind, for the message after the error; empty while nothing
+# was changed.
+$script:FailureHint = ""
+
+function Get-FailureHint {
+	param([bool]$Upgrade)
+	$title = [Platform]::ServiceName($Component)
+	$programs = [Platform]::InstallDir($Component)
+	$data = [Platform]::ProgramData()
+	if ($Upgrade) {
+		return "The upgrade did not finish: files in $programs may be from two versions and the service $title may be stopped. " +
+			"Configuration and data were kept. Fix the cause and run the same command again."
+	}
+	$accounts = if ($Component -eq "woven") { ", the accounts $([Accounts]::Game) and $([Accounts]::Steam)" } else { "" }
+	$token = if ($Server -or $Enroll) { " The host was not enrolled; if the token has expired by then, create a new command in Add host." } else { "" }
+	return "The install did not finish. It may have left program files in $programs, folders below $data$accounts and the service $title. " +
+		"Nothing has to be removed: fix the cause and run the same command again.$token"
+}
 
 function Confirm-Action {
 	param([string]$Question)
@@ -1231,12 +1332,14 @@ function Install-Server {
 	param([object]$Deployer, [string]$Stage, [string]$Version)
 	$upgrade = $Deployer.Exists()
 	[Logger]::Info($(if ($upgrade) { "Upgrading the server to $Version" } else { "Installing the server $Version" }))
+	$script:FailureHint = Get-FailureHint -Upgrade $upgrade
 	$Deployer.EnsureInstallDir()
+	$Deployer.WriteInstallKind()
+	$helper = $Deployer.InstallHelper($Stage, $Version)
 	if ($upgrade) {
 		$Deployer.StopService()
 	}
 	$Deployer.CopyRelease($Stage)
-	$helper = $Deployer.InstallHelper($Stage, $Version)
 	$Deployer.ReplaceBundle($Stage)
 	$data = [Platform]::ProgramData()
 	if (-not $upgrade) {
@@ -1244,14 +1347,17 @@ function Install-Server {
 		$config = Join-Path $data "server.toml"
 		if (-not (Test-Path -LiteralPath $config)) {
 			$logs = Join-Path $data "logs"
-			Set-Content -LiteralPath $config -Encoding UTF8 -Value @("[log]", "dir = '$logs'")
+			[IO.File]::WriteAllText($config, "[log]`r`ndir = '$logs'`r`n", (New-Object Text.UTF8Encoding($false)))
 		}
-		[Platform]::RunChecked($Deployer.Exe, @("service", "install", "--helper", $helper), "registering the service")
+		# Before the service exists: a run after a later failure is an upgrade and does not ask.
 		$port = Get-ListenPort
 		$open = $OpenFirewall -or (-not $Yes -and (Confirm-Action "Allow Woven hosts to reach this server on TCP $port through Windows Firewall?"))
 		if ($open) {
-			[Platform]::RunChecked("$env:SystemRoot\System32\netsh.exe", @("advfirewall", "firewall", "add", "rule", "name=Gameweaver Woven listener", "dir=in", "action=allow", "protocol=TCP", "localport=$port", "program=$($Deployer.Exe)"), "adding the firewall rule")
+			$netsh = "$env:SystemRoot\System32\netsh.exe"
+			[void][Platform]::Run($netsh, @("advfirewall", "firewall", "delete", "rule", "name=Gameweaver Woven listener"), "", $true)
+			[Platform]::RunChecked($netsh, @("advfirewall", "firewall", "add", "rule", "name=Gameweaver Woven listener", "dir=in", "action=allow", "protocol=TCP", "localport=$port", "program=$($Deployer.Exe)"), "adding the firewall rule")
 		}
+		[Platform]::RunChecked($Deployer.Exe, @("service", "install", "--helper", $helper), "registering the service")
 	} else {
 		$Deployer.RegisterHelper($helper)
 	}
@@ -1266,10 +1372,12 @@ function Install-Woven {
 	param([object]$Deployer, [string]$Stage, [string]$Version)
 	$upgrade = $Deployer.Exists()
 	[Logger]::Info($(if ($upgrade) { "Upgrading Woven to $Version (running game servers keep running)" } else { "Installing Woven $Version" }))
+	$script:FailureHint = Get-FailureHint -Upgrade $upgrade
 	$gamePassword = ""
 	$steamPassword = ""
 	if (-not $upgrade) {
 		[Native]::Load()
+		[Accounts]::LoadCmdlets()
 		$gamePassword = [Accounts]::Ensure([Accounts]::Game, "Gameweaver game servers")
 		$steamPassword = [Accounts]::Ensure([Accounts]::Steam, "Gameweaver SteamCMD")
 		foreach ($account in @([Accounts]::Game, [Accounts]::Steam)) {
@@ -1282,19 +1390,21 @@ function Install-Woven {
 		}
 	}
 	$Deployer.EnsureInstallDir()
+	$Deployer.WriteInstallKind()
+	$helper = $Deployer.InstallHelper($Stage, $Version)
 	if ($upgrade) {
 		$Deployer.StopService()
 	}
 	$Deployer.CopyRelease($Stage)
-	$helper = $Deployer.InstallHelper($Stage, $Version)
 	if (-not $upgrade) {
-		[Platform]::RunChecked($Deployer.Exe, @("service", "install"), "registering the service")
+		# The service comes last: its existence tells a later run that the accounts are ready.
 		$code = [Platform]::Run($Deployer.Exe, @("service", "prepare"), "$gamePassword`n$steamPassword`n", $false)
 		$gamePassword = ""
 		$steamPassword = ""
 		if ($code -ne 0) {
 			throw "preparing the game account directories failed (exit code $code)"
 		}
+		[Platform]::RunChecked($Deployer.Exe, @("service", "install"), "registering the service")
 	}
 	$Deployer.RegisterHelper($helper)
 	[Platform]::RunChecked($Deployer.Exe, @("service", "start"), "starting the service")
@@ -1522,6 +1632,10 @@ function Install-NsisSetup {
 	$arguments = Get-NsisArguments -Manifest $Manifest -Signature $Signature
 	$process = Start-Process -FilePath $Path -ArgumentList $arguments -Wait -PassThru
 	if ($process.ExitCode -ne 0) {
+		# 5 and 7 are failures of a step; the other codes are refusals before any change.
+		if ($process.ExitCode -in @(5, 7)) {
+			$script:FailureHint = Get-FailureHint -Upgrade $false
+		}
 		throw "the Woven setup failed (exit code $($process.ExitCode))"
 	}
 }
@@ -1638,6 +1752,7 @@ function Invoke-Main {
 				Install-Woven -Deployer $deployer -Stage $stage -Version $version
 			}
 		}
+		$script:FailureHint = ""
 		if ($Component -eq "woven") {
 			if (($Server -or $Enroll) -and -not $NoEnroll) {
 				Invoke-Enroll -Token $token -Url $(if ($Enroll) { $Enroll } else { $Server })
@@ -1662,6 +1777,9 @@ if ($MyInvocation.InvocationName -ne ".") {
 		Invoke-Main
 	} catch {
 		Write-Host "FAILURE: $($_.Exception.Message)" -ForegroundColor Red
+		if ($script:FailureHint) {
+			Write-Host $script:FailureHint -ForegroundColor Yellow
+		}
 		exit 1
 	}
 }

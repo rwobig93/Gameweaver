@@ -2,7 +2,7 @@
 //! `service install|uninstall|start|stop|status`.
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -39,6 +39,12 @@ const RESTART_DELAYS: [Duration; 3] = [
     Duration::from_secs(60),
 ];
 const FAILURE_RESET: Duration = Duration::from_hours(24);
+/// Access `install` needs on the service it creates. Windows refuses recovery actions that
+/// restart the service on a handle without `START`, for administrators too.
+const INSTALL_ACCESS: ServiceAccess = ServiceAccess::CHANGE_CONFIG
+    .union(ServiceAccess::QUERY_STATUS)
+    .union(ServiceAccess::DELETE)
+    .union(ServiceAccess::START);
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long Windows waits for Woven at a host shutdown: game servers get their graceful stop
@@ -48,7 +54,7 @@ const _: () = assert!(super::HOST_SHUTDOWN_DEADLINE.as_secs() < PRESHUTDOWN_TIME
 
 /// `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE`: Woven reads its config but cannot change it.
 const READ_EXECUTE: &str = "0x1200a9";
-/// Modify without `WRITE_DAC` and `WRITE_OWNER`, for state and logs.
+/// Modify without `WRITE_DAC` and `WRITE_OWNER`, for state, logs and the update spool.
 const MODIFY: &str = "0x1301bf";
 
 /// The context `run` resolved, handed to the service main function on the SCM's thread.
@@ -197,6 +203,9 @@ pub fn manage(action: Action) -> anyhow::Result<()> {
 /// `service prepare`: lays out the directories the game and `SteamCMD` accounts reach and
 /// stores their passwords, read from standard input (game account first, then `SteamCMD`).
 /// The installer creates the accounts before this runs; the passwords never leave this process.
+///
+/// Runs before `service install`, so a registered service always has its passwords and an
+/// install that stopped halfway is recognized by the missing service.
 fn prepare() -> anyhow::Result<()> {
     use crate::runtime::isolation::{
         GAME_ACCOUNT, GameCredential, IsolationConfig, IsolationMode, STEAM_ACCOUNT,
@@ -204,6 +213,7 @@ fn prepare() -> anyhow::Result<()> {
     };
 
     let paths = WovenPaths::platform_default()?;
+    secure_data_dirs(&paths)?;
     let config = crate::config::WovenConfig::load(&paths, false)?;
     if config.runtime.isolation != IsolationMode::Dedicated {
         println!("game isolation is off; no account directories to prepare");
@@ -234,7 +244,8 @@ fn prepare() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// One non-empty line of standard input without its line ending.
+/// One non-empty line of standard input without its line ending. Windows PowerShell can send a
+/// byte order mark before the first line; stored as part of a password it breaks every logon.
 fn read_secret_line(
     input: &mut impl std::io::BufRead,
 ) -> anyhow::Result<zeroize::Zeroizing<String>> {
@@ -242,7 +253,10 @@ fn read_secret_line(
     input
         .read_line(&mut line)
         .context("cannot read a password from standard input")?;
-    let trimmed = line.trim_end_matches(['\r', '\n']).to_owned();
+    let trimmed = line
+        .trim_start_matches('\u{feff}')
+        .trim_end_matches(['\r', '\n'])
+        .to_owned();
     anyhow::ensure!(!trimmed.is_empty(), "a password line is empty or missing");
     Ok(zeroize::Zeroizing::new(trimmed))
 }
@@ -290,10 +304,7 @@ fn install() -> anyhow::Result<()> {
         account_password: None,
     };
     let service = manager
-        .create_service(
-            &info,
-            ServiceAccess::CHANGE_CONFIG | ServiceAccess::QUERY_STATUS | ServiceAccess::DELETE,
-        )
+        .create_service(&info, INSTALL_ACCESS)
         .context("cannot create the service")?;
     if let Err(error) = configure(&service) {
         let _ = service.delete();
@@ -443,6 +454,11 @@ fn in_program_files(exe: &Path) -> bool {
         .any(|dir| exe.starts_with(dir))
 }
 
+/// The directory Woven stages updates in, at the path the update helper reads.
+fn update_spool(root: &Path) -> PathBuf {
+    root.join("updates")
+}
+
 fn data_root(paths: &WovenPaths) -> anyhow::Result<&Path> {
     paths
         .config_file
@@ -454,7 +470,7 @@ fn data_root(paths: &WovenPaths) -> anyhow::Result<&Path> {
 ///
 /// - the root: SYSTEM and Administrators full control, Woven read and execute, so the config
 ///   stays read-only for Woven
-/// - `state` and `logs`: Woven may also modify, but not change permissions
+/// - `state`, `logs` and `updates`: Woven may also modify, but not change permissions
 ///
 /// Every directory gets Administrators as owner and a protected DACL. A directory that already
 /// exists must not be a link and must be owned by SYSTEM, Administrators or `TrustedInstaller`;
@@ -474,6 +490,7 @@ fn secure_data_dirs(paths: &WovenPaths) -> anyhow::Result<()> {
     if let Some(logs) = &paths.log_dir {
         ensure_trusted_dir(logs, &trusted, Some(&dir_sddl(MODIFY)))?;
     }
+    ensure_trusted_dir(&update_spool(root), &trusted, Some(&dir_sddl(MODIFY)))?;
     if paths.config_file.exists() {
         let config = &paths.config_file;
         let handle = windows_acl::open_object(config, SecurityAccess::DaclAndOwner)
@@ -527,5 +544,127 @@ fn require_trusted_owner(
             path.display(),
             owner.unwrap_or("nobody")
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Test services carry this prefix and nothing else does, so leftovers can be deleted.
+    const TEST_SERVICE_PREFIX: &str = "GameweaverTest-Woven-";
+    /// Set in CI, where the runner may create services: missing rights fail the test there.
+    const REQUIRE_VAR: &str = "GW_REQUIRE_SERVICE_TEST";
+
+    /// A registered service that is deleted when the test ends, also by a panic.
+    struct TestService(Option<Service>);
+
+    impl TestService {
+        fn delete(mut self) -> windows_service::Result<()> {
+            self.0.take().map_or(Ok(()), |service| service.delete())
+        }
+    }
+
+    impl Drop for TestService {
+        fn drop(&mut self) {
+            if let Some(service) = self.0.take() {
+                let _ = service.delete();
+            }
+        }
+    }
+
+    /// The names of registered test services, from a run that was killed.
+    fn leftover_test_services() -> Vec<String> {
+        let listed = std::process::Command::new("reg.exe")
+            .args(["query", r"HKLM\SYSTEM\CurrentControlSet\Services"])
+            .output()
+            .unwrap();
+        assert!(listed.status.success(), "cannot list the services");
+        String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .filter_map(|line| line.trim().rsplit('\\').next())
+            .filter(|name| name.starts_with(TEST_SERVICE_PREFIX))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn the_install_handle_may_set_restart_recovery_actions() {
+        let access = ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE;
+        let manager = match ServiceManager::local_computer(None::<&str>, access) {
+            Ok(manager) => manager,
+            Err(error) => {
+                assert!(
+                    std::env::var_os(REQUIRE_VAR).is_none(),
+                    "{REQUIRE_VAR} is set but this account cannot create services: {error:?}"
+                );
+                eprintln!("this account cannot create services; skipping");
+                return;
+            }
+        };
+        for name in leftover_test_services() {
+            if let Ok(service) = manager.open_service(&name, ServiceAccess::DELETE) {
+                let _ = service.delete();
+            }
+        }
+
+        let name = format!("{TEST_SERVICE_PREFIX}{}", uuid::Uuid::new_v4().simple());
+        // Started on demand only, and the program does not exist: nothing can run.
+        let info = ServiceInfo {
+            name: OsString::from(&name),
+            display_name: OsString::from(&name),
+            service_type: ServiceType::OWN_PROCESS,
+            start_type: ServiceStartType::OnDemand,
+            error_control: ServiceErrorControl::Normal,
+            executable_path: r"C:\Windows\System32\gameweaver-test-does-not-exist.exe".into(),
+            launch_arguments: Vec::new(),
+            dependencies: Vec::new(),
+            account_name: None,
+            account_password: None,
+        };
+        let service = TestService(Some(manager.create_service(&info, INSTALL_ACCESS).unwrap()));
+        configure(service.0.as_ref().unwrap()).unwrap();
+
+        let reader = manager
+            .open_service(&name, ServiceAccess::QUERY_CONFIG)
+            .unwrap();
+        let recovery = reader.get_failure_actions().unwrap();
+        let actions = recovery.actions.unwrap();
+        assert!(
+            actions
+                .iter()
+                .all(|action| action.action_type == ServiceActionType::Restart)
+        );
+        assert_eq!(
+            actions.iter().map(|a| a.delay).collect::<Vec<_>>(),
+            RESTART_DELAYS
+        );
+        assert_eq!(
+            recovery.reset_period,
+            ServiceFailureResetPeriod::After(FAILURE_RESET)
+        );
+        assert!(reader.get_failure_actions_on_non_crash_failures().unwrap());
+
+        service.delete().unwrap();
+    }
+
+    #[test]
+    fn the_secured_spool_is_the_one_the_update_helper_reads() {
+        use gw_update_helper::HelperComponent;
+        use gw_update_helper::layout::Layout;
+
+        let paths = WovenPaths::platform_default().unwrap();
+        assert_eq!(
+            update_spool(data_root(&paths).unwrap()),
+            Layout::platform_default(HelperComponent::Woven).spool_dir
+        );
+    }
+
+    #[test]
+    fn secret_lines_lose_their_line_ending_and_a_byte_order_mark() {
+        let mut input = "\u{feff}first\r\nsecond\n\n".as_bytes();
+        assert_eq!(*read_secret_line(&mut input).unwrap(), "first");
+        assert_eq!(*read_secret_line(&mut input).unwrap(), "second");
+        assert!(read_secret_line(&mut input).is_err());
     }
 }

@@ -9,9 +9,9 @@ configuration from the environment and prints one result line per action.
 
 Actions:
   PrepareWoven      First Woven install: creates the game and SteamCMD accounts with random
-                    passwords, grants their logon right and the service SID its privileges, runs
-                    "gw-woven service install" and passes the passwords to "service prepare" on
-                    standard input.
+                    passwords, grants their logon right and the service SID its privileges, passes
+                    the passwords to "gw-woven service prepare" on standard input and runs
+                    "service install" last, so a registered service is always prepared.
   WriteServerConfig Writes the first server.toml unless one exists.
   ListenPort        Prints the Woven listener port from server.toml (7443 by default).
   ListGames         Prints "<pid> <path>" for each game server supervisor of Woven.
@@ -155,6 +155,26 @@ class Runner {
 		return '"' + $escaped + '"'
 	}
 
+	# Starts a process whose standard input takes UTF-8 without a byte order mark. With code page
+	# 65001, Windows PowerShell writes the mark first and it becomes part of a password or token.
+	static [Diagnostics.Process] Start([Diagnostics.ProcessStartInfo]$info) {
+		$previous = $null
+		try {
+			$current = [Console]::InputEncoding
+			[Console]::InputEncoding = New-Object Text.UTF8Encoding($false)
+			$previous = $current
+		} catch {
+			[Logger]::Info("no console, so its input encoding stays as it is")
+		}
+		try {
+			return [Diagnostics.Process]::Start($info)
+		} finally {
+			if ($null -ne $previous) {
+				[Console]::InputEncoding = $previous
+			}
+		}
+	}
+
 	# Runs a program without a shell. The optional text goes to its standard input, never to its
 	# command line. Output is passed to the console; returns the exit code.
 	static [int] Run([string]$file, [string[]]$arguments, [string]$stdin) {
@@ -166,7 +186,7 @@ class Runner {
 		$info.RedirectStandardError = $true
 		$info.RedirectStandardInput = $true
 		$info.CreateNoWindow = $true
-		$process = [Diagnostics.Process]::Start($info)
+		$process = [Runner]::Start($info)
 		try {
 			$errors = $process.StandardError.ReadToEndAsync()
 			if ($stdin) {
@@ -195,14 +215,21 @@ class Runner {
 }
 
 class Accounts {
+	# The password rules of Windows can ask for three kinds of characters and refuse a part of the
+	# account name, so a secret that misses them is drawn again.
 	static [string] RandomSecret([int]$length) {
 		$alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
 		$bytes = New-Object byte[] $length
 		$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-		$rng.GetBytes($bytes)
-		$rng.Dispose()
-		$chars = foreach ($b in $bytes) { $alphabet[$b % $alphabet.Length] }
-		return -join $chars
+		try {
+			do {
+				$rng.GetBytes($bytes)
+				$secret = -join @(foreach ($b in $bytes) { $alphabet[$b % $alphabet.Length] })
+			} until ($secret -cmatch "[A-Z]" -and $secret -cmatch "[a-z]" -and $secret -match "[0-9]" -and $secret -notmatch "game|steam")
+			return $secret
+		} finally {
+			$rng.Dispose()
+		}
 	}
 
 	# Creates the local account, or resets its password when it exists. The password is only
@@ -236,13 +263,13 @@ class Setup {
 		foreach ($right in @("SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege")) {
 			[Native]::Grant($serviceSid, $right)
 		}
-		[Runner]::RunChecked($exe, @("service", "install"), "registering the service")
 		$code = [Runner]::Run($exe, @("service", "prepare"), "$gamePassword`n$steamPassword`n")
 		$gamePassword = ""
 		$steamPassword = ""
 		if ($code -ne 0) {
 			throw "preparing the game account directories failed (exit code $code)"
 		}
+		[Runner]::RunChecked($exe, @("service", "install"), "registering the service")
 	}
 
 	static [void] WriteServerConfig() {

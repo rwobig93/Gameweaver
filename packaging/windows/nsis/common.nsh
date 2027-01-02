@@ -14,7 +14,7 @@
 ; Exit codes of the setup and the uninstaller:
 ;   0 done      1 canceled      2 downgrade refused (/ALLOWDOWNGRADE=1 lifts it)
 ;   3 wrong Windows architecture         4 running game servers, /STOPSERVERS=1 missing
-;   5 a step failed                      6 another install of this component exists
+;   5 a step failed, run it again        6 another install of this component exists
 ;   7 the service did not start
 ;
 ; Silent switches (the setup also takes /S and /D=<install dir>, which must come last):
@@ -67,6 +67,9 @@
 !define SERVICE "Gameweaver${TITLE}"
 !define HELPER_SERVICE "GameweaverUpdate${TITLE}"
 !define REG_APP "Software\Gameweaver\${TITLE}"
+; The install dir of a first install that has not finished, a value of REG_APP. Only administrators
+; can write the key, so a folder that holds it was filled by this setup.
+!define REG_UNFINISHED "Unfinished"
 !define REG_UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\Gameweaver${TITLE}"
 !define HELPER_EXE "$INSTDIR\UpdateHelper\bin\${VERSION}\gw-update-helper.exe"
 !define SETUP_PS1 "$INSTDIR\Setup\gw-setup.ps1"
@@ -116,6 +119,8 @@ InstallDir "$PROGRAMFILES64\Gameweaver\${TITLE}"
 !ifdef WITH_COMPONENTS
 	!insertmacro MUI_PAGE_COMPONENTS
 !endif
+; An install that exists is upgraded, or finished, where it is.
+!define MUI_PAGE_CUSTOMFUNCTION_PRE GwSkipIfInstalled
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -132,6 +137,7 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${VERSION}"
 
 Var Upgrading
+Var Resuming
 Var AllowDowngrade
 Var StopServers
 Var Purge
@@ -153,6 +159,7 @@ Var SeedSig
 	Pop $R0
 	${If} $R0 != 0
 		DetailPrint "${what} failed (exit code $R0)"
+		Call GwExplainFailure
 		SetErrorLevel 5
 		Abort "${what} failed (exit code $R0)"
 	${EndIf}
@@ -165,6 +172,64 @@ Var SeedSig
 !macroend
 
 #region installer
+
+Function GwSkipIfInstalled
+	${If} $Upgrading == 1
+		Abort
+	${EndIf}
+FunctionEnd
+
+; Says what a failed setup leaves behind; the next run continues from it.
+Function GwExplainFailure
+	${If} $Upgrading == 1
+	${AndIf} $Resuming != 1
+		DetailPrint "The upgrade did not finish and the ${SERVICE} service may be stopped. Configuration and data were kept."
+	${Else}
+!if "${COMPONENT}" == "woven"
+		DetailPrint "The install did not finish. The accounts gameweaver-game and gameweaver-steam may remain."
+!endif
+		DetailPrint "Program files in $INSTDIR and folders below %ProgramData%\Gameweaver may remain."
+	${EndIf}
+	DetailPrint "Nothing has to be removed: fix the cause and run this setup again."
+FunctionEnd
+
+; Decides what to do with a ${SERVICE} that the registry does not list as installed by a setup.
+;   service, and a setup began to fill $INSTDIR     finish that install: the service is registered
+;                                                   last, so only the steps of an upgrade are left
+;   service otherwise                               refuse: a zip install, or another folder
+;   no service, program in the default folder or in one a setup began to fill
+;                                                   an install that failed: start it over
+;   no service, program in any other folder         refuse: the program is not ours to replace
+Function GwInspectUnregistered
+	ReadRegStr $R4 HKLM "${REG_APP}" "${REG_UNFINISHED}"
+	${If} $R4 != ""
+	${AndIf} $INSTDIR == "$PROGRAMFILES64\Gameweaver\${TITLE}"
+		StrCpy $INSTDIR $R4
+	${EndIf}
+
+	ReadRegStr $R5 HKLM "SYSTEM\CurrentControlSet\Services\${SERVICE}" "ImagePath"
+	${If} $R5 != ""
+		; The program path is quoted when it holds a space and is followed by its arguments.
+		StrCpy $R6 $R5 1
+		${If} $R6 == `"`
+			StrCpy $R5 $R5 "" 1
+		${EndIf}
+		StrLen $R6 "$INSTDIR\${BINARY}"
+		StrCpy $R6 $R5 $R6
+		${If} $R6 != "$INSTDIR\${BINARY}"
+			!insertmacro GwFail 6 "The service ${SERVICE} already runs $R5. Uninstall that Gameweaver ${TITLE} first."
+		${EndIf}
+		${If} $R4 != $INSTDIR
+			!insertmacro GwFail 6 "A Gameweaver ${TITLE} from the zip release is installed in $INSTDIR. Remove it with uninstall.ps1 before using this setup."
+		${EndIf}
+		StrCpy $Upgrading 1
+		StrCpy $Resuming 1
+	${ElseIf} ${FileExists} "$INSTDIR\${BINARY}"
+	${AndIf} $INSTDIR != "$PROGRAMFILES64\Gameweaver\${TITLE}"
+	${AndIf} $INSTDIR != $R4
+		!insertmacro GwFail 6 "$INSTDIR already holds a ${BINARY} that this setup did not install. Choose another folder."
+	${EndIf}
+FunctionEnd
 
 ; The setup's own checks: architecture, switches and an existing install.
 Function GwInit
@@ -190,6 +255,7 @@ Function GwInit
 	ClearErrors
 
 	StrCpy $Upgrading 0
+	StrCpy $Resuming 0
 	ReadRegStr $R1 HKLM "${REG_APP}" "InstallDir"
 	${If} $R1 != ""
 		StrCpy $Upgrading 1
@@ -204,8 +270,8 @@ Function GwInit
 		${AndIf} $AllowDowngrade != 1
 			!insertmacro GwFail 2 "Gameweaver ${TITLE} $R2 is installed and this setup installs the older ${VERSION_NUM}. Install the newer version or uninstall first."
 		${EndIf}
-	${ElseIf} ${FileExists} "$INSTDIR\${BINARY}"
-		!insertmacro GwFail 6 "A Gameweaver ${TITLE} from the zip release is installed in $INSTDIR. Remove it with uninstall.ps1 before using this setup."
+	${Else}
+		Call GwInspectUnregistered
 	${EndIf}
 FunctionEnd
 
@@ -230,6 +296,9 @@ Function GwBegin
 		Call GwStopService
 	${EndIf}
 
+	${If} $Upgrading != 1
+		WriteRegStr HKLM "${REG_APP}" "${REG_UNFINISHED}" "$INSTDIR"
+	${EndIf}
 	CreateDirectory "$INSTDIR"
 	; The DACL goes on before any file is copied so every file inherits it. The directory and
 	; the descriptor reach the one-off command through the environment, never through its text.
@@ -247,13 +316,17 @@ Function GwBegin
 	FileClose $R0
 FunctionEnd
 
-; Each helper version gets its own directory; the one of a running helper is never touched.
+; Each helper version gets its own directory; the one of a running helper is never touched. Before
+; an install has finished no helper runs, and one that is there may be incomplete.
 Function GwInstallHelper
-	${IfNot} ${FileExists} "${HELPER_EXE}"
-		SetOutPath "$INSTDIR\UpdateHelper\bin\${VERSION}"
-		File "${STAGE}\gw-update-helper.exe"
-		SetOutPath "$INSTDIR"
+	${If} $Upgrading == 1
+	${AndIf} $Resuming != 1
+	${AndIf} ${FileExists} "${HELPER_EXE}"
+		Return
 	${EndIf}
+	SetOutPath "$INSTDIR\UpdateHelper\bin\${VERSION}"
+	File "${STAGE}\gw-update-helper.exe"
+	SetOutPath "$INSTDIR"
 FunctionEnd
 
 ; Points the helper service at this version's helper.
@@ -309,6 +382,7 @@ Function GwFinish
 	WriteRegStr HKLM "${REG_APP}" "InstallDir" "$INSTDIR"
 	WriteRegStr HKLM "${REG_APP}" "Version" "${VERSION}"
 	WriteRegStr HKLM "${REG_APP}" "VersionNumber" "${VERSION_NUM}"
+	DeleteRegValue HKLM "${REG_APP}" "${REG_UNFINISHED}"
 
 	WriteRegStr HKLM "${REG_UNINSTALL}" "DisplayName" "Gameweaver ${TITLE}"
 	WriteRegStr HKLM "${REG_UNINSTALL}" "DisplayVersion" "${VERSION}"
@@ -330,6 +404,7 @@ Function GwFinish
 	Pop $R0
 	${If} $R0 != 0
 		DetailPrint "The ${SERVICE} service did not start (exit code $R0); read the newest log below %ProgramData%\Gameweaver"
+		DetailPrint "Everything is installed: fix the cause and start the service, or run this setup again."
 		SetErrorLevel 7
 		Abort "The ${SERVICE} service did not start (exit code $R0)"
 	${EndIf}

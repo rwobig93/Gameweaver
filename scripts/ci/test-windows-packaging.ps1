@@ -4,7 +4,8 @@ Tests the Windows install script helpers and the zip packaging script without el
 
 .DESCRIPTION
 Dot-sources packaging/windows/install.ps1 and checks its pure helpers (service SID, quoting, zip
-confinement, certificate public-key hash, stamp placeholders, download addresses), then runs
+confinement, certificate public-key hash, stamp placeholders, download addresses, what reaches
+the standard input of a program, the update helper of a repeated install), then runs
 scripts/ci/package-zip.ps1 against a fake release layout and checks the stamped script. When
 openssl is on PATH it also starts a local TLS 1.3 server and checks that the pinned client
 accepts the pinned certificate authority, refuses another pin and refuses a wrong host name, and
@@ -212,6 +213,75 @@ try {
 	[Check]::That(([Platform]::RandomSecret(40).Length -eq 40), "generated secrets have the asked length")
 	[Check]::That(([Platform]::InstallDirSddl("server") -match "A;OICI;0x1200a9;;;S-1-5-80-"), "the service gets read and execute on the install dir")
 	[Check]::That(([Platform]::InstallDirSddl("server") -notmatch "0x1301bf"), "the service never gets write access to the install dir")
+
+	$weak = @(1..300 | ForEach-Object { [Platform]::RandomSecret(40) } | Where-Object { $_ -cnotmatch "[A-Z]" -or $_ -cnotmatch "[a-z]" -or $_ -notmatch "[0-9]" })
+	[Check]::That(($weak.Count -eq 0), "generated secrets meet the password rules of Windows")
+	[Check]::That(([Platform]::InstallKindSddl("woven") -cmatch "^O:BAD:P\(A;;FA;;;SY\)\(A;;FA;;;BA\)\(A;;FR;;;S-1-5-80-[0-9-]+\)$"), "the service can only read the install kind")
+
+	# A byte order mark before the first line would become part of a password or the token.
+	$echo = Join-Path $work "echo.exe"
+	$echoSource = Join-Path $work "echo.cs"
+	Set-Content -LiteralPath $echoSource -Value @'
+using System;
+using System.IO;
+class Echo {
+	static void Main() {
+		MemoryStream bytes = new MemoryStream();
+		Console.OpenStandardInput().CopyTo(bytes);
+		Console.Write("BYTES " + BitConverter.ToString(bytes.ToArray()));
+	}
+}
+'@
+	$null = & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$echo" $echoSource
+	$stdinProbe = Join-Path $work "stdin-probe.ps1"
+	Set-Content -LiteralPath $stdinProbe -Value @'
+param([string]$Install, [string]$Setup, [string]$Echo)
+# The console is shared with the test, so its code page is set back at the end.
+$previous = [Console]::InputEncoding
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+. $Install -Component server
+[void][Platform]::Run($Echo, @(), "ab`n", $false)
+# gw-setup.ps1 runs its action when it is loaded, so only its classes are taken.
+$ast = [Management.Automation.Language.Parser]::ParseFile($Setup, [ref]$null, [ref]$null)
+$classes = $ast.FindAll({ param($node) $node -is [Management.Automation.Language.TypeDefinitionAst] -and $node.Name -in @("Logger", "Runner") }, $true)
+& ([scriptblock]::Create(($classes.Extent.Text -join "`n") + "`n[void][Runner]::Run('$Echo', @(), `"ab``n`")"))
+Write-Host "CODE PAGE $([Console]::InputEncoding.CodePage)"
+[Console]::InputEncoding = $previous
+'@
+	$setupScript = Join-Path $root "packaging\windows\nsis\gw-setup.ps1"
+	$received = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $stdinProbe -Install $install -Setup $setupScript -Echo $echo 2>&1 | Out-String
+	[Check]::That(([regex]::Matches($received, "BYTES 61-62-0A\s").Count -eq 2), "a program gets its standard input without a byte order mark ($($received.Trim() -replace '\s+', ' '))")
+	[Check]::That(($received -match "CODE PAGE 65001"), "the input code page of the console is set back")
+
+	# A repeated install replaces a helper of the same version that is damaged or of another build.
+	$stage = Join-Path $work "helper-stage"
+	New-Item -ItemType Directory -Path $stage | Out-Null
+	Set-Content -LiteralPath (Join-Path $stage "gw-update-helper.exe") -Value "first build"
+	$deployer = [Deployer]::new("woven", $work)
+	$deployer.InstallDir = Join-Path $work "helper-install\HelperTest"
+	$installed = $deployer.InstallHelper($stage, "1.2.3")
+	[Check]::That(((Get-Content -LiteralPath $installed) -ceq "first build"), "the update helper is installed below its version")
+	Set-Content -LiteralPath (Join-Path $stage "gw-update-helper.exe") -Value "second build"
+	[Check]::That(($deployer.InstallHelper($stage, "1.2.3") -eq $installed -and (Get-Content -LiteralPath $installed) -ceq "second build"), "another build of the same helper version is replaced")
+
+	[Check]::That(((Get-FailureHint -Upgrade $false) -match "run the same command again"), "a failed install says that it can be run again")
+	[Check]::That(((Get-FailureHint -Upgrade $true) -match "service GameweaverServer may be stopped"), "a failed upgrade says that the service may be stopped")
+
+	# The install test changes the machine it runs on, so it must refuse here. Without the switch it
+	# does so for every account.
+	$installTest = Join-Path $root "scripts\ci\test-windows-install.ps1"
+	$refused = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installTest 2>&1 | Out-String
+	[Check]::That(($LASTEXITCODE -eq 2 -and $refused -match "-ThrowawayMachine is missing"), "the install test refuses to run without -ThrowawayMachine")
+	$guard = Join-Path $work "guard.ps1"
+	Set-Content -LiteralPath $guard -Value @'
+param([string]$InstallTest)
+. $InstallTest
+foreach ($case in @(@($true, $true, $false, @()), @($true, $false, $false, @()), @($true, $true, $true, @()), @($true, $true, $false, @("service X")))) {
+	Write-Host "REASONS $(@([Machine]::Refusals($case[0], $case[1], $case[2], $case[3])).Count)"
+}
+'@
+	$reasons = (& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $guard -InstallTest $installTest 2>&1 | Out-String) -replace "\s+", " "
+	[Check]::That(($reasons.Trim() -ceq "REASONS 0 REASONS 1 REASONS 1 REASONS 1"), "the install test refuses without elevation, in a pipeline and next to an install ($($reasons.Trim()))")
 
 	$registry = [Stamp]::Registry
 	$package_ = [Stamp]::Package

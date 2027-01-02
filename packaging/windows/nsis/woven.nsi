@@ -34,6 +34,7 @@ Section "Woven" SecMain
 
 	Call GwFinish
 	${If} $Upgrading != 1
+	${OrIf} $Resuming == 1
 		DetailPrint "Next: enroll this host with the command the server shows in its Add host dialog:"
 		DetailPrint `"$INSTDIR\gw-woven.exe" enroll --server <server> --ca-sha256 <fingerprint>`
 	${EndIf}
