@@ -696,6 +696,11 @@ pub static EXPECTED: &[Row] = &[
         Need::Global(&["game.manage"]),
     ),
     route(
+        Method::POST,
+        "/api/v1/catalog/builtins/add-all",
+        Need::Global(&["game.manage"]),
+    ),
+    route(
         Method::GET,
         "/api/v1/catalog/status",
         Need::Global(&["settings.manage"]),

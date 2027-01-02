@@ -206,6 +206,9 @@ async fn run(
     };
     // An upgrade or a restored backup leaves games without images.
     state.game_images.request_run();
+    if let Some(settings) = &state.settings {
+        gw_server::catalog::add::start_first_sync(&db, settings, &scheduler).await;
+    }
     if let Some(updates) = &state.updates {
         updates
             .maintenance()

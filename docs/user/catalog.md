@@ -10,8 +10,8 @@ The game catalog is a public collection of ready-made settings for game servers:
 
 You need a [host](hosts.md) that is online, the `game.manage` permission to add a game and the `server.create` permission to create a server
 
-1. Open **Games** and search for your game. If it is there, go to step 4
-2. Choose **Add from catalog**, search and choose **Add**
+1. Open **Games** and search for your game. If it is there, go to step 4. The games of the catalog [are added by themselves](#games-are-added-by-themselves)
+2. If it is not there, choose **Add from catalog**, search and choose **Add**
 3. Not in the catalog either? See [a game that is not in the catalog](#a-game-that-is-not-in-the-catalog)
 4. Open **Servers**, choose **New server** and follow [create your first game server](first-game-server.md)
 5. Open the server's **Console** tab and wait until the server is ready
@@ -23,6 +23,27 @@ A game with a license shows a link to it. You accept it for each server, and Gam
 - A Steam game: choose **Create game** with source **Steam** and the app id of its dedicated server, or turn on the [Steam sync](games.md#steam-sync). If the server then cannot start, [install discovery](profiles.md#install-discovery) suggests which program to run
 - Any other game: see [manual games](manual-games.md)
 - To ask for it, [open an issue](https://github.com/rwobig93/Gameweaver/issues/new/choose)
+
+## Games are added by themselves
+
+Gameweaver adds every game of the catalog that you do not have, at its first start and with each daily check. Admins get one notice that names the new games
+
+- A game on the **Games** page costs nothing: Gameweaver checks for versions of a game and downloads its files only once the game has a server. Only the pictures of Steam games are fetched
+- No license is accepted for you
+- Games you made or changed stay as they are. When one of them has the Steam app id of a server in the catalog, or the same short name, no second game is added
+- A game you [delete](games.md#remove-a-game) stays away
+
+To choose the games yourself, an Admin turns off **Add catalog games automatically** in **Admin > Settings**. To have it off from the first start, set `GW_SETTING__CATALOG__AUTO_ADD=false`, see [configuration](configuration.md)
+
+### Add all games at once
+
+**Add all** adds every missing game now, also while **Add catalog games automatically** is off. It needs `game.manage`
+
+1. Open **Games**, choose **Add from catalog** and then **Add all**. The **Game catalog** section of **Admin > Settings** has the same button
+2. To get games back that somebody deleted, select **Include removed games**
+3. Choose **Add**. The page of the run opens and says which games were added, and why one was not
+
+While a check of the catalog runs, the run waits for its end
 
 ## Where your settings come from
 
@@ -47,7 +68,7 @@ A catalog update reaches `Creative` for every setting that neither **Family** no
 Gameweaver checks the catalog once a day. To check now, choose **Sync now** in the **Game catalog** section of **Admin > Settings**, or **Run now** on **Game catalog sync** in **Admin > Jobs**. Both need the permission to manage jobs
 
 - A running server is never restarted. A change reaches it at its next start. On a host with an older Woven, [a server needs an update](profiles.md#when-a-server-needs-an-update) instead
-- A game is never removed by the catalog
+- A game is never removed by the catalog, also when its entry is gone
 - A game that does not follow the catalog gets no updates
 
 ### When an update waits
@@ -93,7 +114,7 @@ The public catalog is signed. A copy whose signature or files do not match is no
 
 Your games keep working. Gameweaver uses the last catalog it downloaded, or the definitions that came with its release, whichever is newer. So an upgrade can bring newer definitions
 
-Set **Game catalog source** to **Off** to stop the download attempts. With **Off**, no game starts to follow the catalog by itself, and you can still [link a game](#link-and-unlink-a-game) by hand. You can also serve a catalog yourself as a [custom source](#use-your-own-catalog)
+Set **Game catalog source** to **Off** to stop the download attempts. With **Off**, no game is added or starts to follow the catalog by itself. You can still [add all games](#add-all-games-at-once) that came with your release and [link a game](#link-and-unlink-a-game) by hand. You can also serve a catalog yourself as a [custom source](#use-your-own-catalog)
 
 ## Use your own catalog
 
@@ -132,13 +153,13 @@ Changes that cannot move, such as ports, are lost. Admins get one notice for eac
 
 ## What Untested means
 
-**Untested** means that nobody has recorded running a server with that catalog entry. The entry was written from public documents, so a program name, port or setting may be wrong. The mark shows in **Add from catalog**, on the page of the game and in the create wizard
+**Untested** means that nobody has recorded running a server with that catalog entry. The entry was written from public documents, so a program name, port or setting may be wrong. The mark shows on the **Games** page, in **Add from catalog**, on the page of the game and in the create wizard
 
 ### Test a game
 
 Test with a server whose data you can afford to lose
 
-1. Add the game with **Add from catalog** and create a server
+1. Open the game and create a server
 2. Start it and check that the **Console** tab shows the server is ready
 3. Connect with the game
 4. Change a setting, restart and check that it applies

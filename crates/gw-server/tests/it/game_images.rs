@@ -7,6 +7,7 @@ use crate::{auth_support, authz, harness, woven_support};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Cursor;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -53,6 +54,7 @@ enum Answer {
     Bytes(Vec<u8>),
     Redirect(String),
     Hang,
+    Status(u16),
 }
 
 #[derive(Default)]
@@ -65,6 +67,8 @@ struct Stub {
     files: Mutex<HashMap<String, Answer>>,
     /// Every request as `host/path`; lookups as `store` and `info/<id>`.
     seen: Mutex<Vec<String>>,
+    /// Every address answers that it cannot.
+    down: AtomicBool,
 }
 
 impl Stub {
@@ -94,6 +98,9 @@ impl Stub {
 }
 
 async fn answer(State(stub): State<Arc<Stub>>, headers: HeaderMap, uri: Uri) -> Response {
+    if stub.down.load(Ordering::SeqCst) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let host = headers[header::HOST].to_str().unwrap();
     let host = host.split(':').next().unwrap();
     let path = uri.path();
@@ -142,6 +149,7 @@ async fn answer(State(stub): State<Arc<Stub>>, headers: HeaderMap, uri: Uri) -> 
         }
         Some(Answer::Redirect(to)) => (StatusCode::FOUND, [(header::LOCATION, to)]).into_response(),
         Some(Answer::Hang) => std::future::pending().await,
+        Some(Answer::Status(code)) => StatusCode::from_u16(code).unwrap().into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -1203,6 +1211,82 @@ async fn adding_a_steam_game_starts_the_job() {
             assert!(Instant::now() < deadline, "no images: {view}");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        world.app.state.shutdown.cancel();
+        scheduler.join().await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_host_that_limits_requests_is_left_alone_for_a_while() {
+    with_each_backend(|db, _| async move {
+        let (world, settings, stub) = rigged(db).await;
+        for n in 0..10_i64 {
+            let app = 100 + 10 * n;
+            stock(&stub, app);
+            for name in ["0ab1/library_600x900.jpg", "header.jpg"] {
+                stub.file(
+                    &format!("{STEAM_HOST}/store_item_assets/steam/apps/{app}/{name}"),
+                    Answer::Status(429),
+                );
+            }
+            create(&world, steam_game(&format!("Limited {n}"), app)).await;
+        }
+        stub.take_seen();
+        let report = refresh(&world, &settings).await;
+        assert!(report.unanswered, "{report}");
+        let seen = stub.take_seen();
+        let asked = seen.iter().filter(|hit| hit.contains("steamstatic"));
+        assert!(asked.count() <= 3, "{seen:?}");
+        for n in 0..10_i64 {
+            stock(&stub, 100 + 10 * n);
+        }
+        // All of them, also those that got the answer, are due when the run is repeated.
+        let later = Timestamp::now() + SignedDuration::from_mins(60);
+        let report = refresh_at(&world.app, Some(&settings), later).await;
+        assert_eq!((report.stored, report.unanswered), (20, false), "{report}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_without_an_answer_is_repeated_a_few_times_by_itself() {
+    with_each_backend(|db, _| async move {
+        let (mut world, _settings) = rig(db).await;
+        let (stub, images) = stubbed(world.app.dir.path()).await;
+        let images = images.with_retry_pause(Duration::from_millis(50));
+        world.app.state.game_images = Arc::new(images);
+        stock(&stub, 10);
+        let (state, scheduler) = gw_server::jobs::start(world.app.state.clone())
+            .await
+            .unwrap();
+        world.app.state = state;
+        let runs = async || {
+            let query = gw_db::repo::job_runs::JobRunQuery {
+                job: "games.images".to_owned(),
+                limit: 50,
+                ..Default::default()
+            };
+            let (runs, _) = scheduler.runs(&query).await.unwrap();
+            runs.iter().filter(|run| run.finished_at.is_some()).count()
+        };
+        let wait_for = async |count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while runs().await < count {
+                assert!(Instant::now() < deadline, "{} runs", runs().await);
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        stub.down.store(true, Ordering::SeqCst);
+        let id = create(&world, steam_game("Patient", 10)).await;
+        // The first one and six more.
+        wait_for(7).await;
+        stub.down.store(false, Ordering::SeqCst);
+        scheduler.request("games.images", None);
+        wait_for(8).await;
+        assert_eq!(runs().await, 8);
+        let view = game(&world, &id).await;
+        assert_eq!(view["cover_image"]["source"], "steam", "{view}");
         world.app.state.shutdown.cancel();
         scheduler.join().await;
     })

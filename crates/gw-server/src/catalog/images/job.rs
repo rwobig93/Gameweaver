@@ -74,6 +74,7 @@ impl Job for RefreshGameImages {
             if report.trouble.is_some() {
                 tracing::warn!("game images: {report}");
             }
+            images.note_answer(!report.unanswered);
             Ok(JobReport::new(report.to_string()))
         })
     }

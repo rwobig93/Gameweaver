@@ -16,7 +16,7 @@ pub mod keys;
 pub mod state;
 pub mod store;
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -35,6 +35,7 @@ use self::fetch::{Answer, Endpoints, FetchError, Site};
 use self::keys::CatalogKeys;
 use self::state::{Status, SyncState};
 use self::store::{CatalogStore, Selection, Trust, Unusable};
+use super::add::{Added, Adder, is_automatic};
 use super::collection::{Catalog, Edition};
 use super::images::GameImages;
 use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
@@ -199,11 +200,17 @@ pub struct SyncReport {
     pub message: String,
     /// What happened to the games.
     pub applied: Applied,
+    /// The games it added; nothing when adding is off.
+    pub added: Option<Added>,
 }
 
 impl fmt::Display for SyncReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}; {}", self.message, self.applied)
+        write!(f, "{}; {}", self.message, self.applied)?;
+        match &self.added {
+            Some(added) => write!(f, "; {added}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -298,6 +305,10 @@ impl CatalogSync {
                 if let Some(names) = report.applied.failed_names() {
                     state.message = format!("{}; could not update {names}", report.message);
                 }
+                let failed = report.added.as_ref().map_or(0, |added| added.failed.len());
+                if failed > 0 {
+                    let _ = write!(state.message, "; could not add {failed} games");
+                }
             }
             Err(_) if self.cancel.is_cancelled() => {}
             Err(error) => {
@@ -313,10 +324,14 @@ impl CatalogSync {
         let saved = state.save(&self.db).await;
         let report = result?;
         saved?;
-        if report.applied.stopped {
+        let added = report.added.as_ref();
+        if report.applied.stopped || added.is_some_and(|added| added.stopped) {
             anyhow::bail!("stopped before every game was looked at; {report}");
         }
-        if report.status == Status::Failed || !report.applied.failed.is_empty() {
+        if report.status == Status::Failed
+            || !report.applied.failed.is_empty()
+            || added.is_some_and(|added| !added.failed.is_empty())
+        {
             anyhow::bail!("{report}");
         }
         Ok(report)
@@ -363,11 +378,6 @@ impl CatalogSync {
                     .for_run(&self.progress, &self.cancel)
                     .run(&catalog)
                     .await?;
-                if report.applied.changed() > 0
-                    && let Some(images) = &self.images
-                {
-                    images.request_run();
-                }
                 // A part of the games does not say which notices are out of date.
                 if !report.applied.stopped {
                     self.tell_waiting(&report.applied, state).await;
@@ -376,9 +386,57 @@ impl CatalogSync {
                     self.tell_admins("Local changes of a game were lost", &lost.notice())
                         .await;
                 }
+                // After the notices, which no later run would repeat.
+                let adds = !report.applied.stopped && is_automatic(self.settings.as_deref());
+                let added = if adds {
+                    Box::pin(self.add_missing(&catalog)).await.map(Some)
+                } else {
+                    Ok(None)
+                };
+                let new = matches!(&added, Ok(Some(added)) if !added.added.is_empty());
+                if (report.applied.changed() > 0 || new)
+                    && let Some(images) = &self.images
+                {
+                    images.request_run();
+                }
+                report.added = added?;
             }
         }
         Ok(report)
+    }
+
+    /// Add the games that are not here, and tell the admins once about all of them.
+    async fn add_missing(&self, catalog: &Catalog) -> anyhow::Result<Added> {
+        let runner = Adder::new(
+            &self.db,
+            self.settings.as_deref(),
+            &self.auth,
+            JOB_NAME,
+            &self.progress,
+            &self.cancel,
+        )?;
+        let added = runner.run(catalog, None).await?;
+        if !added.added.is_empty() {
+            let body = format!(
+                "New games from the catalog: {}. A game that you remove stays away. Turn off \
+                 catalog.auto_add to add games only by hand",
+                added.names()
+            );
+            let title = match added.added.len() {
+                1 => "The catalog added a game".to_owned(),
+                count => format!("The catalog added {count} games"),
+            };
+            notify_admins(
+                &self.db,
+                &self.events,
+                NotificationLevel::Info,
+                &title,
+                &body,
+                "/games",
+            )
+            .await;
+        }
+        Ok(added)
     }
 
     /// Whether the entries of `catalog` may go to the games: it has to be of the chosen source
@@ -718,7 +776,7 @@ impl CatalogSync {
         Ok(SyncReport {
             status,
             message,
-            applied: Applied::default(),
+            ..SyncReport::default()
         })
     }
 
@@ -816,6 +874,18 @@ impl CatalogSync {
 
 /// Warn every admin. Best effort: a failure is logged.
 pub async fn tell_admins(db: &Db, events: &Arc<EventBus>, title: &str, body: &str, link: &str) {
+    notify_admins(db, events, NotificationLevel::Warning, title, body, link).await;
+}
+
+/// Tell every admin something. Best effort: a failure is logged.
+async fn notify_admins(
+    db: &Db,
+    events: &Arc<EventBus>,
+    level: NotificationLevel,
+    title: &str,
+    body: &str,
+    link: &str,
+) {
     let admins = match Recipients::new(db.clone()).admins().await {
         Ok(admins) => admins,
         Err(error) => {
@@ -826,7 +896,7 @@ pub async fn tell_admins(db: &Db, events: &Arc<EventBus>, title: &str, body: &st
     let notifier = Notifier::new(db.clone(), Arc::clone(events));
     let body: String = body.chars().take(2000).collect();
     for id in admins {
-        let note = NewNotification::new(id, NotificationLevel::Warning, title)
+        let note = NewNotification::new(id, level, title)
             .body(body.as_str())
             .link(link);
         if let Err(error) = notifier.notify(note).await {
@@ -868,7 +938,7 @@ impl Job for CatalogSyncJob {
     }
 
     fn description(&self) -> &'static str {
-        "Fetch the game catalog and update the games that follow it; catalog.source chooses where it comes from"
+        "Fetch the game catalog, update the games that follow it and add the missing ones; catalog.source chooses where it comes from, catalog.auto_add whether games are added"
     }
 
     fn schedule(&self) -> Schedule {

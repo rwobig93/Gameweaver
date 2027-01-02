@@ -2,6 +2,7 @@
 //!
 //! Module list is append-only: a feature adds one `pub mod` line.
 
+pub mod add;
 pub mod builtin;
 pub mod checks;
 pub mod collection;
@@ -57,4 +58,5 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
     export::register_settings(registry);
     upstream_job::register_settings(registry);
     repo_sync::register_settings(registry);
+    add::register_settings(registry);
 }

@@ -380,6 +380,10 @@ impl UpstreamSync {
                 self.progress.info(&format!("{what} {}", entry.name));
             }
         }
+        for name in &report.dismissed {
+            self.progress
+                .info(&format!("{name} was removed here and stays away"));
+        }
         for entry in report.held() {
             self.progress.warn(&format!(
                 "held back the default profile of {}: {}",

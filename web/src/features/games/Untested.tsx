@@ -18,7 +18,12 @@ export function useCatalogEntries(): readonly CatalogEntry[] | undefined {
 	return query.data;
 }
 
-/** Ids of the entries nobody ran, to compare with `catalog_entry_id` of a game. */
+/** Whether `game` follows one of the entries nobody ran, as {@link useUntestedEntries} gives them. */
+export function isUntested(game: { catalog_entry_id: string | null }, untested: ReadonlySet<string>): boolean {
+	return game.catalog_entry_id !== null && untested.has(game.catalog_entry_id);
+}
+
+/** Ids of the entries nobody ran, for {@link isUntested}. */
 export function useUntestedEntries(): ReadonlySet<string> {
 	return new Set((useCatalogEntries() ?? []).filter((entry) => !entry.tested).map((entry) => entry.id));
 }

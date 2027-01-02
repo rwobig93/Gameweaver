@@ -40,6 +40,7 @@ mod backups_api;
 mod bootstrap;
 mod builtin_catalog;
 mod builtins_api;
+mod catalog_add;
 mod catalog_export_api;
 mod catalog_repository;
 mod catalog_security;

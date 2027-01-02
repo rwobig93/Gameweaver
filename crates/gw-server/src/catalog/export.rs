@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 
 use gw_db::Db;
+use gw_db::repo::catalog_dismissed::{DismissedRepo, EntryKeys, SqlDismissedRepo};
 use gw_db::repo::game_images::{GameImageRepo, KIND_COVER, KIND_HEADER, SqlGameImageRepo};
 use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
 use gw_db::repo::games::{
@@ -427,6 +428,9 @@ pub struct ImportReport {
     pub unchanged: Vec<ImportEntry>,
     /// Games turned down with the reasons.
     pub rejected: Vec<ImportRejection>,
+    /// Names of games the upstream has and somebody removed here, which stay away.
+    #[serde(skip)]
+    pub dismissed: Vec<String>,
 }
 
 impl ImportReport {
@@ -595,6 +599,16 @@ impl Index {
     }
 }
 
+/// What names a game of a document among the games and the removed ones. A game that followed it
+/// had its slug as the entry.
+fn entry_keys(game: &BundleGame) -> EntryKeys {
+    EntryKeys {
+        entry_id: Some(game.slug.clone()),
+        steam_server_app_id: game.steam_server_app_id,
+        slug: Some(game.slug.clone()),
+    }
+}
+
 /// Writes bundle games into the catalog.
 pub struct Importer {
     db: Db,
@@ -703,6 +717,15 @@ impl Importer {
             dry_run,
             ..ImportReport::default()
         };
+        // What a person imports, they want here again.
+        let dismissed = if self.upstream {
+            SqlDismissedRepo::new(self.db.clone())
+                .all()
+                .await
+                .map_err(ApiError::internal)?
+        } else {
+            Vec::new()
+        };
         let mut plans = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for raw in bundle.games {
@@ -732,6 +755,15 @@ impl Importer {
                 continue;
             }
             seen.extend(keys.into_iter().flatten());
+            let found = index.find(GameKeys {
+                slug: &game.slug,
+                server_app_id: game.steam_server_app_id,
+                app_id: game.steam_app_id,
+            });
+            if found == Found::None && dismissed.iter().any(|row| row.covers(&entry_keys(&game))) {
+                report.dismissed.push(clip(&game.name, 200));
+                continue;
+            }
             match self.plan(&game, &mut index).await {
                 Ok((plan, mut entry)) => {
                     entry.slug.clone_from(&plan_game(&plan).slug);
@@ -745,7 +777,7 @@ impl Importer {
                             continue;
                         }
                     }
-                    plans.push((game.slug, plan, game.eula_url));
+                    plans.push((entry_keys(&game), plan, game.eula_url));
                 }
                 Err(reasons) => report.rejected.push(ImportRejection {
                     slug: hint,
@@ -763,21 +795,37 @@ impl Importer {
         Ok(report)
     }
 
-    /// Write `plans`, each with the name and the license of the game in the document. A document
+    /// Write `plans`, each with the keys and the license of the game in the document. A document
     /// without a license takes none away.
-    async fn apply(&self, plans: Vec<(String, Plan, Option<String>)>) -> Result<(), ApiError> {
+    async fn apply(&self, plans: Vec<(EntryKeys, Plan, Option<String>)>) -> Result<(), ApiError> {
         let (games, profiles, licenses) = (
             SqlGameRepo::new(self.db.clone()),
             SqlProfileRepo::new(self.db.clone()),
             SqlGameLicenseRepo::new(self.db.clone()),
         );
         let upstream = self.upstream;
+        let dismissed = SqlDismissedRepo::new(self.db.clone());
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
-                    for (entry, plan, license) in &plans {
+                    dismissed.lock_in(tx).await?;
+                    for (keys, plan, license) in &plans {
                         let row = plan_game(plan);
                         let follows = if matches!(plan, Plan::New(..)) {
+                            if upstream {
+                                // Somebody may have added or removed it since it was judged.
+                                let same = EntryKeys {
+                                    steam_server_app_id: keys.steam_server_app_id,
+                                    ..EntryKeys::default()
+                                };
+                                if dismissed.existing_in(tx, &same).await?.is_some()
+                                    || dismissed.find_in(tx, keys).await?.is_some()
+                                {
+                                    return Err(gw_db::DbError::Conflict);
+                                }
+                            } else {
+                                dismissed.clear_in(tx, keys).await?;
+                            }
                             games.create_in(tx, row).await?;
                             false
                         } else {
@@ -799,7 +847,10 @@ impl Importer {
                             licenses.set_in(tx, &row.id, license.as_deref()).await?;
                         }
                         if upstream && !follows {
-                            let manager = GameManager::linked(MANAGED_UPSTREAM, entry);
+                            let manager = GameManager::linked(
+                                MANAGED_UPSTREAM,
+                                keys.slug.as_deref().unwrap_or_default(),
+                            );
                             games
                                 .set_manager_in(tx, &row.id, &manager, &row.updated_at)
                                 .await?;

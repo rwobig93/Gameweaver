@@ -865,6 +865,7 @@ async fn the_cleanup_job_removes_expired_unused_tokens_only() {
             run_id: "test".into(),
             cancel: tokio_util::sync::CancellationToken::new(),
             progress: gw_server::jobs::Progress::detached(),
+            input: serde_json::Value::Null,
             clock: Arc::new(SystemClock),
         };
         let report = job.run(&ctx).await.unwrap();

@@ -39,6 +39,8 @@ const LAST_WRITE: Duration = Duration::from_secs(10);
 /// How often the end of a run is tried to be recorded, and the pause in between.
 const RECORD_TRIES: u32 = 10;
 const RECORD_PAUSE: Duration = Duration::from_secs(2);
+/// Pause before a requested run is tried again while the job runs.
+const REQUEST_PAUSE: Duration = Duration::from_secs(5);
 /// The message of a run whose process is gone.
 const SERVER_STOPPED: &str = "the server stopped during this run";
 
@@ -97,6 +99,8 @@ pub enum ScheduleChange {
 struct State {
     next_run: Option<Timestamp>,
     run: Option<Running>,
+    /// Somebody waits to start the job when it is free.
+    requested: bool,
 }
 
 /// The run of a job in this process.
@@ -134,6 +138,7 @@ struct Active {
     lease: Arc<Lease>,
     stop: CancellationToken,
     guard: OwnedMutexGuard<()>,
+    input: serde_json::Value,
 }
 
 /// How the task of a job ended.
@@ -297,7 +302,7 @@ impl JobScheduler {
     /// Start `name` now, regardless of its schedule or whether it is enabled; returns the run
     /// id. Fails with [`JobError::AlreadyRunning`] while a run is in progress.
     pub async fn trigger(&self, name: &str) -> Result<String, JobError> {
-        self.start_manual(name, None).await
+        self.start_manual(name, None, serde_json::Value::Null).await
     }
 
     /// Like [`Self::trigger`], for the account `account_id`.
@@ -306,13 +311,73 @@ impl JobScheduler {
         name: &str,
         account_id: Option<&str>,
     ) -> Result<String, JobError> {
-        self.start_manual(name, account_id.map(str::to_owned)).await
+        self.trigger_with(name, account_id, serde_json::Value::Null)
+            .await
+    }
+
+    /// Like [`Self::trigger_by`], with what the run should do in [`JobContext::input`].
+    pub async fn trigger_with(
+        &self,
+        name: &str,
+        account_id: Option<&str>,
+        input: serde_json::Value,
+    ) -> Result<String, JobError> {
+        self.start_manual(name, account_id.map(str::to_owned), input)
+            .await
+    }
+
+    /// Start `name` soon, after the run that is going on if there is one, for the account
+    /// `started_by`. Requests that come in before it starts lead to one run. Does nothing when an
+    /// operator disabled the job.
+    pub fn request(&self, name: &str, started_by: Option<&str>) {
+        let Ok(entry) = self.shared.entry(name) else {
+            return;
+        };
+        if std::mem::replace(&mut entry.state().requested, true) {
+            return;
+        }
+        let this = Self {
+            shared: Arc::clone(&self.shared),
+        };
+        let started_by = started_by.map(str::to_owned);
+        self.shared.tracker.spawn(async move {
+            while this.start_requested(&entry, started_by.clone()).await {
+                tokio::select! {
+                    biased;
+                    () = this.shared.shutdown.cancelled() => return,
+                    () = tokio::time::sleep(REQUEST_PAUSE) => {}
+                }
+            }
+        });
+    }
+
+    /// Start a requested run; `true` when it has to be tried again because the job still runs.
+    async fn start_requested(&self, entry: &Entry, started_by: Option<String>) -> bool {
+        // Cleared first: a request from here on may be too late for the run that starts now.
+        entry.state().requested = false;
+        let name = entry.job.name();
+        if !(self.shared.effective(entry).await).is_ok_and(|effective| effective.enabled) {
+            return false;
+        }
+        match self
+            .start_manual(name, started_by, serde_json::Value::Null)
+            .await
+        {
+            // Another request that came in meanwhile has its own loop by now.
+            Err(JobError::AlreadyRunning) => !std::mem::replace(&mut entry.state().requested, true),
+            Err(error) => {
+                tracing::debug!(job = name, %error, "cannot start a requested run");
+                false
+            }
+            Ok(_) => false,
+        }
     }
 
     async fn start_manual(
         &self,
         name: &str,
         started_by: Option<String>,
+        input: serde_json::Value,
     ) -> Result<String, JobError> {
         let shared = Arc::clone(&self.shared);
         let entry = shared.entry(name)?;
@@ -324,6 +389,7 @@ impl JobScheduler {
         self.shared.tracker.spawn(async move {
             match shared.begin(&entry, trigger::MANUAL, started_by).await {
                 Ok(active) => {
+                    let active = Active { input, ..active };
                     let _ = tell.send(Ok(active.run.id.clone()));
                     shared.run_active(&entry, active).await;
                 }
@@ -531,7 +597,9 @@ impl Shared {
             }
             let now = self.clock.now();
             let Some(base) = effective.schedule.next_after(now) else {
-                tracing::warn!(job = name, "the schedule has no next run");
+                if !matches!(effective.schedule, Schedule::OnDemand) {
+                    tracing::warn!(job = name, "the schedule has no next run");
+                }
                 entry.state().next_run = None;
                 if matches!(self.pause(&entry).await, Wait::Canceled) {
                     break;
@@ -638,6 +706,7 @@ impl Shared {
             lease: Arc::new(lease),
             stop,
             guard,
+            input: serde_json::Value::Null,
         })
     }
 
@@ -667,6 +736,7 @@ impl Shared {
             lease,
             stop,
             guard,
+            input,
         } = active;
         let job = Arc::clone(&entry.job);
         let name = job.name();
@@ -677,6 +747,7 @@ impl Shared {
             cancel: cancel.clone(),
             clock: Arc::clone(&self.clock),
             progress: progress.clone(),
+            input,
         };
         let reporter = Arc::new(Reporter {
             run_id: run.id.clone(),

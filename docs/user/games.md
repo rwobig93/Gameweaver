@@ -73,6 +73,8 @@ A server can only be placed on a host whose operating system its game supports. 
 
 A game with servers cannot be deleted. Its versions, files and profiles go with it
 
+A deleted game stays away: the catalog, the [Steam sync](#steam-sync) and an [upstream catalog](#follow-an-upstream-catalog) do not add it again. To have it back, add or import it by hand, or choose [**Add all** with **Include removed games**](catalog.md#add-all-games-at-once)
+
 ## Images
 
 Each game has a cover (the tall picture on tiles) and a header (the wide picture on its page)
@@ -169,6 +171,7 @@ A private upstream host must be in **Allowed private hosts**
 | `GET /api/v1/catalog/changes?since=<time>` | `game.view` | Games changed since a time (default 26 hours) |
 | `GET /api/v1/catalog/export?games=<slug>,<slug>` | `game.view` | The catalog, or up to 200 named games |
 | `POST /api/v1/catalog/import` | `game.manage` | Import a bundle, JSON or gzip; `?dry_run=true` only reports. `warnings` names files that a new profile moves away from |
+| `POST /api/v1/catalog/builtins/add-all` | `game.manage` | Add every missing game of the game catalog; `include_removed` also brings back deleted ones |
 | `GET /api/v1/catalog/status` | `settings.manage` | How the last sync of the game catalog went, and which copy is in use |
 | `GET /api/v1/catalog/updates` | `game.manage` | Updates that wait, with the reason and the servers |
 | `POST /api/v1/games/<id>/catalog-update` | `game.manage` | Accept an update that changes paths; takes its `digest` |

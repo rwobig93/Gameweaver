@@ -102,6 +102,53 @@ describe("catalog", () => {
 		await vi.waitFor(() => expect(added).toHaveBeenCalled());
 	});
 
+	it("adds all missing games after a question and leads to the run", async () => {
+		vi.spyOn(catalogApi, "entries").mockResolvedValue([
+			entry("a", "Alpha"),
+			entry("b", "Beta"),
+			entry("c", "Gamma", { removed: true }),
+			entry("d", "Delta", { added: true, game_id: "g2" }),
+		]);
+		const addAll = vi
+			.spyOn(catalogApi, "addAll")
+			.mockRejectedValueOnce(new ApiError(409, "conflict", "being added already", "r1"))
+			.mockResolvedValue("r5");
+		const { router } = await renderWithApp(<AddFromCatalogDialog onAdded={vi.fn()} />, "/", MANAGER);
+		await userEvent.click(screen.getByRole("button", { name: "Add from catalog" }));
+		expect(await screen.findAllByText("Removed here")).toHaveLength(1);
+		await userEvent.click(screen.getByRole("button", { name: "Add all (2)" }));
+		const question = screen.getByRole("alertdialog", { name: "Add all games of the catalog?" });
+		expect(question).toHaveTextContent("2 games will be added");
+		expect(within(question).getByRole("checkbox", { name: "Include removed games (1)" })).not.toBeChecked();
+		expect(await axeViolations()).toEqual([]);
+
+		await userEvent.click(within(question).getByRole("button", { name: "Add 2 games" }));
+		expect(addAll).toHaveBeenLastCalledWith(false);
+		expect(await screen.findByText("being added already")).toBeInTheDocument();
+		await userEvent.click(within(question).getByRole("checkbox"));
+		await userEvent.click(within(question).getByRole("button", { name: "Add 3 games" }));
+		expect(addAll).toHaveBeenLastCalledWith(true);
+		await vi.waitFor(() => expect(router.state.location.pathname).toBe("/admin/jobs/runs/r5"));
+	});
+
+	it("offers no adding of all games when none is missing", async () => {
+		const entries = vi.spyOn(catalogApi, "entries").mockResolvedValue([entry("a", "Alpha", { added: true, game_id: "g1" })]);
+		const { unmount } = await renderWithApp(<AddFromCatalogDialog onAdded={vi.fn()} />, "/", MANAGER);
+		await userEvent.click(screen.getByRole("button", { name: "Add from catalog" }));
+		await screen.findByText("Already added");
+		expect(screen.queryByRole("button", { name: /Add all/ })).not.toBeInTheDocument();
+		unmount();
+
+		// Only removed games are left: nothing is added before somebody says so
+		entries.mockResolvedValue([entry("c", "Gamma", { removed: true })]);
+		await renderWithApp(<AddFromCatalogDialog onAdded={vi.fn()} />, "/", MANAGER);
+		await userEvent.click(screen.getByRole("button", { name: "Add from catalog" }));
+		await userEvent.click(await screen.findByRole("button", { name: "Add all" }));
+		expect(screen.getByRole("button", { name: "Add games" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("checkbox", { name: "Include removed games (1)" }));
+		expect(screen.getByRole("button", { name: "Add 1 game" })).toBeEnabled();
+	});
+
 	it("shows why updates wait and accepts only one that changes paths", async () => {
 		vi.spyOn(catalogApi, "updates").mockResolvedValue([update(), update({ game_id: "g2", game_name: "Valheim", reason: "missing_ports" })]);
 		const accept = vi.spyOn(catalogApi, "accept").mockResolvedValue();

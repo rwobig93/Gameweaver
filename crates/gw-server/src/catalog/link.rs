@@ -13,9 +13,13 @@
 //! transports a role speaks from now on, in the same transaction, as far as its host has free ones.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gw_db::repo::catalog::{CatalogRepo, SqlCatalogRepo};
-use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo};
+use gw_db::repo::catalog_dismissed::{
+    DismissedRepo, DismissedRow, EntryKeys, ExistingGame, SqlDismissedRepo,
+};
+use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo, VersionCheckRow};
 use gw_db::repo::game_servers::{
     GameServerRepo, GameServerRow, HOST_PROFILE_OLDER, HostProfile, SqlGameServerRepo,
 };
@@ -25,7 +29,7 @@ use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::profiles::{
     KIND_DEFAULT, KIND_SHARED, ORIGIN_NATIVE, ProfileRepo, ProfileRow, SqlProfileRepo,
 };
-use gw_db::{Db, DbError, Tx, new_id};
+use gw_db::{Db, DbError, Tx, TxFuture, new_id};
 use gw_gamedef::backup::BackupSpec;
 use gw_gamedef::{
     Definition, Difference, Issue, Kept, LaunchStep, Os, ProfileOverlay, first_start_step,
@@ -84,9 +88,23 @@ impl LinkTarget {
 
     /// Whether `game` can follow the entry: the same source, and for Steam the same server app.
     pub fn fits(&self, game: &GameRow) -> bool {
-        self.entry.source().as_str() == game.source_kind
+        self.is_of(&game.source_kind, game.steam_server_app_id)
+    }
+
+    /// Whether the entry is for a game from `source_kind` with this Steam server app.
+    pub fn is_of(&self, source_kind: &str, steam_server_app_id: Option<i64>) -> bool {
+        self.entry.source().as_str() == source_kind
             && (self.entry.source() != GameSource::Steam
-                || self.entry.steam_server_app_id == game.steam_server_app_id)
+                || self.entry.steam_server_app_id == steam_server_app_id)
+    }
+
+    /// What names the entry among the games and the removed ones.
+    pub fn keys(&self) -> EntryKeys {
+        EntryKeys {
+            entry_id: Some(self.entry.id.clone()),
+            steam_server_app_id: self.entry.steam_server_app_id,
+            slug: Some(self.checked.game.slug.clone()),
+        }
     }
 }
 
@@ -669,6 +687,18 @@ pub struct Links {
     files: SqlGameFileRepo,
     records: SqlCatalogRepo,
     licenses: SqlGameLicenseRepo,
+    dismissed: SqlDismissedRepo,
+}
+
+/// What came of an entry that a job wanted to add.
+#[derive(Debug)]
+pub enum Addition {
+    /// The new game.
+    Added(Box<GameRow>),
+    /// This game stands for the entry already.
+    Here(ExistingGame),
+    /// Somebody removed the game.
+    Removed(DismissedRow),
 }
 
 /// Decides whether to go ahead, with everything known about the change.
@@ -687,6 +717,7 @@ impl Links {
             files: SqlGameFileRepo::new(db.clone()),
             records: SqlCatalogRepo::new(db.clone()),
             licenses: SqlGameLicenseRepo::new(db.clone()),
+            dismissed: SqlDismissedRepo::new(db.clone()),
         }
     }
 
@@ -745,56 +776,105 @@ impl Links {
             .map_err(link_error)?
     }
 
-    /// Add a game that follows `target` from the start. [`ApiError::Conflict`] when the slug is
-    /// taken or another game follows the entry.
+    /// Add a game that follows `target` from the start, because somebody asked for it. That the
+    /// game was removed earlier no longer counts. [`ApiError::Conflict`] when the slug is taken
+    /// or another game follows the entry.
     pub async fn add(&self, target: &LinkTarget, by: Option<&str>) -> Result<GameRow, ApiError> {
-        let at = timestamp(now());
-        let info = &target.checked.game;
-        let row = GameRow {
-            id: new_id(),
-            name: info.name.clone(),
-            slug: info.slug.clone(),
-            description: info.description.clone(),
-            source_kind: target.entry.source().as_str().to_owned(),
-            steam_app_id: target.entry.steam_app_id,
-            steam_server_app_id: target.entry.steam_server_app_id,
-            supports_windows: target.entry.game.supports_windows,
-            supports_linux: target.entry.game.supports_linux,
-            latest_version: String::new(),
-            latest_version_checked_at: None,
-            default_profile_id: None,
-            cover_image_url: info.cover_image_url.clone(),
-            header_image_url: info.header_image_url.clone(),
-            store_url: info.store_url.clone(),
-            created_at: at.clone(),
-            updated_at: at.clone(),
-            developers: info.developers.clone(),
-            publishers: info.publishers.clone(),
-            genres: info.genres.clone(),
-        };
-        let check = target
-            .checked
-            .version_check
-            .as_ref()
-            .map(|setup| setup.to_row(&row.id, by, &at));
+        let (row, check) = new_game(target, by);
         let (links, game, target) = (self.clone(), row.clone(), target.clone());
-        self.db
-            .tx(move |tx| {
-                Box::pin(async move {
-                    links.games.create_in(tx, &game).await?;
-                    if let Some(check) = &check {
-                        links.files.put_check_in(tx, check).await?;
-                    }
-                    links.link_in(tx, &game, &target).await
-                })
+        self.all_or_nothing(move |tx| {
+            Box::pin(async move {
+                links.dismissed.lock_in(tx).await?;
+                links.dismissed.clear_in(tx, &target.keys()).await?;
+                links.create_in(tx, &game, check.as_ref(), &target).await
             })
-            .await
-            .map_err(|error| match error {
-                DbError::Conflict => ApiError::Conflict("the slug is already in use".into()),
-                other => link_error(other),
-            })??;
+        })
+        .await?;
         // Linking gave the game its default profile.
         self.games.get(&row.id).await.map_err(ApiError::internal)
+    }
+
+    /// Add a game that follows `target` unless a game here stands for the entry or somebody
+    /// removed it. Removals up to the time `removed_before` do not count. Looking and adding are
+    /// one transaction, so nothing that happens at the same time leads to a second game or brings
+    /// one back. [`ApiError::Conflict`] when the game changed meanwhile.
+    pub async fn add_missing(
+        &self,
+        target: &LinkTarget,
+        removed_before: Option<&str>,
+    ) -> Result<Addition, ApiError> {
+        let (row, check) = new_game(target, None);
+        let (links, game, target) = (self.clone(), row.clone(), target.clone());
+        let removed_before = removed_before.map(str::to_owned);
+        let found = self
+            .all_or_nothing(move |tx| {
+                Box::pin(async move {
+                    let keys = target.keys();
+                    links.dismissed.lock_in(tx).await?;
+                    if let Some(game) = links.dismissed.existing_in(tx, &keys).await? {
+                        return Ok(Ok(Some(Addition::Here(game))));
+                    }
+                    if let Some(removed) = links.dismissed.find_in(tx, &keys).await? {
+                        if removed_before.is_none_or(|time| removed.dismissed_at > time) {
+                            return Ok(Ok(Some(Addition::Removed(removed))));
+                        }
+                        links.dismissed.clear_in(tx, &keys).await?;
+                    }
+                    let added = links.create_in(tx, &game, check.as_ref(), &target).await?;
+                    Ok(added.map(|()| None))
+                })
+            })
+            .await?;
+        Ok(found.unwrap_or_else(|| Addition::Added(Box::new(row))))
+    }
+
+    /// Write a new game, its version check and its default profile. An error of either kind has
+    /// to undo the transaction.
+    async fn create_in(
+        &self,
+        tx: &mut Tx,
+        game: &GameRow,
+        check: Option<&VersionCheckRow>,
+        target: &LinkTarget,
+    ) -> Result<Result<(), ApiError>, DbError> {
+        self.games.create_in(tx, game).await?;
+        if let Some(check) = check {
+            self.files.put_check_in(tx, check).await?;
+        }
+        Ok(self.link_in(tx, game, target).await?.map(drop))
+    }
+
+    /// Run `work` in a transaction that writes nothing when it answers with an error, be it of
+    /// the database or its own.
+    async fn all_or_nothing<T, F>(&self, work: F) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: for<'t> FnOnce(&'t mut Tx) -> TxFuture<'t, Result<T, ApiError>> + Send + 'static,
+    {
+        let refused = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&refused);
+        let done = self
+            .db
+            .tx(move |tx| {
+                Box::pin(async move {
+                    work(tx).await?.map_err(|error| {
+                        *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+                        DbError::Conflict
+                    })
+                })
+            })
+            .await;
+        if let Some(error) = refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            return Err(error);
+        }
+        done.map_err(|error| match error {
+            DbError::Conflict => ApiError::Conflict("the slug is already in use".into()),
+            other => link_error(other),
+        })
     }
 
     /// Let the new `game` follow `target`, in the transaction that creates it.
@@ -950,6 +1030,37 @@ impl Links {
             .into_iter()
             .collect())
     }
+}
+
+/// The rows of a new game with what `target` says, and of its version check, which `by` set.
+fn new_game(target: &LinkTarget, by: Option<&str>) -> (GameRow, Option<VersionCheckRow>) {
+    let at = timestamp(now());
+    let info = &target.checked.game;
+    let row = GameRow {
+        id: new_id(),
+        name: info.name.clone(),
+        slug: info.slug.clone(),
+        description: info.description.clone(),
+        source_kind: target.entry.source().as_str().to_owned(),
+        steam_app_id: target.entry.steam_app_id,
+        steam_server_app_id: target.entry.steam_server_app_id,
+        supports_windows: target.entry.game.supports_windows,
+        supports_linux: target.entry.game.supports_linux,
+        latest_version: String::new(),
+        latest_version_checked_at: None,
+        default_profile_id: None,
+        cover_image_url: info.cover_image_url.clone(),
+        header_image_url: info.header_image_url.clone(),
+        store_url: info.store_url.clone(),
+        created_at: at.clone(),
+        updated_at: at.clone(),
+        developers: info.developers.clone(),
+        publishers: info.publishers.clone(),
+        genres: info.genres.clone(),
+    };
+    let check = target.checked.version_check.as_ref();
+    let check = check.map(|setup| setup.to_row(&row.id, by, &at));
+    (row, check)
 }
 
 fn link_error(error: DbError) -> ApiError {

@@ -15,6 +15,7 @@ export const BANNER_KEYS: readonly string[] = ["ui.banner_top", "ui.banner_botto
 /** The settings of the game catalog, in the order of their section, which also shows its state. */
 export const GAME_CATALOG_KEYS: readonly string[] = [
 	"catalog.source",
+	"catalog.auto_add",
 	"catalog.custom_url",
 	"catalog.custom_branch",
 	"catalog.custom_minisign_pubkey",

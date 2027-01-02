@@ -340,9 +340,10 @@ impl Source {
             next: Signer::new(8),
             allow: SharedAllowlist::new(list),
         };
-        source
-            .set("net.allowed_private_hosts", json!(["127.0.0.0/8"]))
-            .await;
+        let local = json!(["127.0.0.0/8"]);
+        Box::pin(source.set("net.allowed_private_hosts", local)).await;
+        // Most tests look at the games they made.
+        Box::pin(source.set("catalog.auto_add", json!(false))).await;
         source.restart(built_in(0, &[document(MINECRAFT)]));
         source
     }

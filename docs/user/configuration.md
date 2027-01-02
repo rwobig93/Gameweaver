@@ -91,6 +91,7 @@ The config file holds what the server needs before it can start: addresses, the 
 | `catalog.upstream_url` | empty | Base URL (https) of an upstream catalog imported once a day; only an Admin can change it; see [sharing catalogs](games.md#follow-an-upstream-catalog) |
 | `catalog.upstream_minisign_pubkey` | empty | Minisign public key (Ed25519 or SLH-DSA) the upstream bundles must be signed with; only an Admin can change it |
 | `catalog.source` | `github` | Where the [game catalog](catalog.md#choose-where-the-catalog-comes-from) comes from: `github` or `gitlab` (the public catalog; each stands in for the other), `custom` or `off`; only an Admin can change it |
+| `catalog.auto_add` | `true` | Add every game of the catalog that this server does not have, with each check of the catalog; games somebody removed stay away; only an Admin can change it; see [games are added by themselves](catalog.md#games-are-added-by-themselves) |
 | `catalog.custom_url` | empty | Address (https) of a GitHub or GitLab repository, or of a `.tar.gz` archive, for the `custom` source; only an Admin can change it; see [use your own catalog](catalog.md#use-your-own-catalog) |
 | `catalog.custom_branch` | `stable` | Branch of the custom repository; only an Admin can change it |
 | `catalog.custom_minisign_pubkey` | empty | Minisign public key the custom catalog must be signed with; only an Admin can change it |

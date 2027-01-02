@@ -18,6 +18,7 @@ import { type Game, gamesApi } from "./api";
 import { CatalogUpdatesNotice } from "./CatalogUpdatesNotice";
 import { CreateGameDialog } from "./CreateGameDialog";
 import { GameGrid } from "./GameGrid";
+import { isUntested, UntestedBadge, useUntestedEntries } from "./Untested";
 import { useStoredPreference } from "./useStoredPreference";
 
 export const gamesSearchSchema = listSearchSchema({
@@ -67,16 +68,19 @@ function filterGroups(search: Record<string, unknown>): FilterGroup[] {
 	];
 }
 
-const COLUMNS: DataColumn<Game>[] = [
+const columns = (untested: ReadonlySet<string>): DataColumn<Game>[] => [
 	{
 		id: "name",
 		header: "Name",
 		sortField: "name",
 		primary: true,
 		cell: (game) => (
-			<Link to="/games/$gameId" params={{ gameId: game.id }}>
-				{game.name}
-			</Link>
+			<>
+				<Link to="/games/$gameId" params={{ gameId: game.id }}>
+					{game.name}
+				</Link>{" "}
+				{isUntested(game, untested) ? <UntestedBadge /> : null}
+			</>
 		),
 	},
 	{
@@ -98,6 +102,7 @@ export function GamesPage() {
 	const navigate = useNavigate();
 	const client = useQueryClient();
 	const mayManage = useCan()("game.manage");
+	const untested = useUntestedEntries();
 	const [view, setView] = useStoredPreference("gw.games-view", VIEWS, "grid");
 	const [names, setNames] = useStoredPreference("gw.games-names", NAME_MODES, "shown");
 
@@ -112,7 +117,7 @@ export function GamesPage() {
 		<GuideEmptyState
 			guide="docs/user/games.md"
 			title="No games"
-			description="Create a game, import a catalog bundle or run the Steam sync to fill the catalog."
+			description="Add games from the catalog, create one, import a bundle or run the Steam sync"
 		/>
 	);
 
@@ -161,7 +166,7 @@ export function GamesPage() {
 			{view === "table" ? (
 				<DataTable
 					label="Games"
-					columns={COLUMNS}
+					columns={columns(untested)}
 					rows={games}
 					rowKey={(game) => game.id}
 					loading={query.isPending}
@@ -182,7 +187,7 @@ export function GamesPage() {
 			) : error ? (
 				<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />
 			) : games && games.length > 0 ? (
-				<GameGrid games={games} showNames={names === "shown"} />
+				<GameGrid games={games} showNames={names === "shown"} untested={untested} />
 			) : controls.filtered ? (
 				<EmptyState
 					title="No matching games"

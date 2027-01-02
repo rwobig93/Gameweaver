@@ -196,6 +196,7 @@ pub fn register(registry: &mut JobRegistry, deps: &JobDeps) {
     registry.add(crate::woven::auto_rollout::AutoRolloutJob::new(deps));
     registry.add(crate::catalog::images::job::RefreshGameImages::new(deps));
     registry.add(crate::catalog::repo_sync::CatalogSyncJob::new(deps));
+    registry.add(crate::catalog::add::AddAllJob::new(deps));
 }
 
 /// The registry of the server's jobs.

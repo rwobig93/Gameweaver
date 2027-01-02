@@ -258,6 +258,7 @@ async fn the_retention_job_deletes_notifications_past_ninety_days() {
             run_id: "test".into(),
             cancel: CancellationToken::new(),
             progress: gw_server::jobs::Progress::detached(),
+            input: serde_json::Value::Null,
             clock: Arc::new(SystemClock),
         };
         let report = job.run(&ctx).await.unwrap();

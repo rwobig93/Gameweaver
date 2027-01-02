@@ -5,6 +5,7 @@ import { Stack } from "@/components/layout";
 import { Badge, Button, Dialog, ErrorState, SegmentedControl, Skeleton, Text, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
+import { AddAllGames } from "./AddAllGames";
 import type { Game } from "./api";
 import { type CatalogEntry, catalogApi } from "./catalogApi";
 import classes from "./Games.module.css";
@@ -60,9 +61,12 @@ function CatalogList({ onAdded }: { onAdded: (game: Game) => void }) {
 		<Stack>
 			<TextField label="Search the catalog" type="search" value={term} autoComplete="off" onChange={(event) => setTerm(event.target.value)} />
 			<SegmentedControl label="Operating system" options={SYSTEMS} value={system} onChange={setSystem} />
-			<Text role="status" tone="muted" size="sm">
-				{shown.length} of {query.data.length} games shown
-			</Text>
+			<Stack direction="row" gap="sm">
+				<Text role="status" tone="muted" size="sm">
+					{shown.length} of {query.data.length} games shown
+				</Text>
+				<AddAllGames entries={query.data} />
+			</Stack>
 			{query.data.some((entry) => !entry.tested) ? (
 				<Text tone="muted" size="sm">
 					{UNTESTED_EXPLANATION}
@@ -77,6 +81,7 @@ function CatalogList({ onAdded }: { onAdded: (game: Game) => void }) {
 								<strong>{entry.name}</strong>
 								{entry.tested ? null : <UntestedBadge />}
 								{entry.added ? <Badge tone="info">Already added</Badge> : null}
+								{entry.removed ? <Badge tone="neutral">Removed here</Badge> : null}
 							</Stack>
 							<Text tone="muted" size="sm">
 								{entry.source_kind === "steam" ? "Steam" : "Manual"} - {systemsText(entry)}

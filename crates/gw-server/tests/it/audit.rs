@@ -266,6 +266,7 @@ async fn retention_deletes_old_events_and_zero_keeps_everything() {
             run_id: "test".into(),
             cancel: CancellationToken::new(),
             progress: gw_server::jobs::Progress::detached(),
+            input: serde_json::Value::Null,
             clock: Arc::new(TokioClock::starting_at(
                 jiff::Timestamp::from_nanosecond(later.unix_timestamp_nanos()).unwrap(),
             )),

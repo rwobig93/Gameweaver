@@ -87,6 +87,11 @@ impl ImageError {
             Self::Unreachable | Self::StoreFull | Self::Storage | Self::Status(429 | 500..=599)
         )
     }
+
+    /// Whether the host gave no answer, or one that says to come back later.
+    pub const fn is_silence(&self) -> bool {
+        matches!(self, Self::Unreachable | Self::Status(429 | 500..=599))
+    }
 }
 
 impl From<NetError> for ImageError {

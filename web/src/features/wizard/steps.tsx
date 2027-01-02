@@ -4,7 +4,7 @@ import { KeyValueList } from "@/components/data";
 import { Stack } from "@/components/layout";
 import { SystemList } from "@/components/status";
 import { Button, Checkbox, GameArt, IconButton, RadioGroup, Select, Switch, Text, TextField } from "@/components/ui";
-import { UNTESTED_EXPLANATION, UntestedBadge, useUntestedEntries } from "@/features/games/Untested";
+import { isUntested, UNTESTED_EXPLANATION, UntestedBadge, useUntestedEntries } from "@/features/games/Untested";
 import { type TextRule, textRuleIssue } from "@/features/servers/textRule";
 import { ValueNote } from "@/features/servers/ValueNote";
 import type { CreateOptions, GameView, PasswordName, PortRole, ProfileSummary } from "./api";
@@ -31,13 +31,12 @@ export interface GameStepProps extends StepProps {
 export function GameStep({ values, errors, change, games }: GameStepProps) {
 	const [search, setSearch] = useState("");
 	const untested = useUntestedEntries();
-	const isUntested = (game: GameView) => game.catalog_entry_id !== null && untested.has(game.catalog_entry_id);
 	const needle = search.trim().toLowerCase();
 	const shown = needle ? games.filter((game) => game.name.toLowerCase().includes(needle)) : games;
 	return (
 		<Stack>
 			<TextField label="Search games" type="search" value={search} onChange={(event) => setSearch(event.target.value)} autoComplete="off" />
-			{shown.some(isUntested) ? (
+			{shown.some((game) => isUntested(game, untested)) ? (
 				<Text tone="muted" size="sm">
 					{UNTESTED_EXPLANATION}
 				</Text>
@@ -60,7 +59,7 @@ export function GameStep({ values, errors, change, games }: GameStepProps) {
 								<GameArt kind="cover" src={game.cover_image.url} lazy />
 							</span>
 							<span className={classes.choiceLabel}>
-								{game.name} <SystemList game={game} /> {isUntested(game) ? <UntestedBadge /> : null}
+								{game.name} <SystemList game={game} /> {isUntested(game, untested) ? <UntestedBadge /> : null}
 							</span>
 						</span>
 					),

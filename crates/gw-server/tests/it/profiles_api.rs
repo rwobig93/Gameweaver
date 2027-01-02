@@ -765,6 +765,7 @@ async fn the_cleanup_job_removes_only_unused_old_opted_in_shared_profiles() {
             run_id: "test".into(),
             cancel: CancellationToken::new(),
             progress: gw_server::jobs::Progress::detached(),
+            input: serde_json::Value::Null,
             clock: Arc::new(SystemClock),
         };
         let report = job.run(&ctx).await.unwrap();

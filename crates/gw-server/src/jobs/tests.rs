@@ -645,3 +645,60 @@ async fn subscribers_hear_of_the_start_the_stages_and_the_end() {
     );
     server.stop().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_requested_run_waits_for_the_one_that_goes_on_and_is_one_for_all() {
+    let (store, steps) = (Arc::new(MemoryStore::default()), Steps::default());
+    let server = Server::start(&store, LONG, stepping(&steps, 20)).await;
+    let first = server.jobs.trigger(JOB).await.unwrap();
+    pass(5).await;
+    for _ in 0..3 {
+        server.jobs.request(JOB, Some("somebody"));
+        pass(2).await;
+    }
+    pass(60).await;
+    let order = in_turns(&steps);
+    assert_eq!(order.len(), 2, "{order:?}");
+    assert_eq!(order[0], first);
+    let run = run_of(&store, &order[1]);
+    assert_eq!(run.started_by.as_deref(), Some("somebody"));
+    // Nobody hears about a job that does not exist, and one that is off stays off.
+    server.jobs.request("no.such.job", None);
+    let off = JobPatch {
+        enabled: Some(false),
+        ..JobPatch::default()
+    };
+    server.jobs.patch(JOB, off).await.unwrap();
+    server.jobs.request(JOB, None);
+    pass(60).await;
+    assert_eq!(in_turns(&steps).len(), 2);
+    server.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_run_that_was_started_with_an_input_has_it() {
+    let store = Arc::new(MemoryStore::default());
+    let seen: Arc<Mutex<Vec<serde_json::Value>>> = Arc::default();
+    let inputs = Arc::clone(&seen);
+    let job = work(move |ctx| {
+        inputs.lock().unwrap().push(ctx.input.clone());
+        Box::pin(async { Ok(JobReport::new("done")) })
+    });
+    let server = Server::start(&store, LONG, job).await;
+    let input = serde_json::json!({ "all": true });
+    (server.jobs.trigger_with(JOB, None, input.clone()))
+        .await
+        .unwrap();
+    pass(2).await;
+    server.jobs.trigger(JOB).await.unwrap();
+    pass(2).await;
+    assert_eq!(*seen.lock().unwrap(), [input, serde_json::Value::Null]);
+    server.stop().await;
+}
+
+#[test]
+fn a_job_on_demand_has_no_next_run() {
+    let now = "2027-03-13T00:00:00Z".parse().unwrap();
+    assert_eq!(Schedule::OnDemand.next_after(now), None);
+    assert_eq!(Schedule::OnDemand.to_string(), "on demand");
+}

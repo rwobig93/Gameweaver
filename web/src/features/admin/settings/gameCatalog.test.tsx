@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { type CatalogStatus, catalogApi } from "@/features/games/catalogApi";
+import { type CatalogEntry, type CatalogStatus, catalogApi } from "@/features/games/catalogApi";
 import { axeViolations } from "@/test/axe";
 import { renderWithApp } from "@/test/renderApp";
 import { fakeSession } from "@/test/session";
@@ -39,6 +39,7 @@ function Harness({ source, onChange }: { source: string; onChange: (key: string,
 	const [draft, setDraft] = useState<Record<string, unknown>>({});
 	const entries = [
 		setting("catalog.source", source),
+		setting("catalog.auto_add", true),
 		setting("catalog.custom_url", "https://example.test/games"),
 		setting("catalog.custom_minisign_pubkey", ""),
 		setting("catalog.custom_unsigned_url", ""),
@@ -57,6 +58,7 @@ function Harness({ source, onChange }: { source: string; onChange: (key: string,
 }
 
 describe("GameCatalogSection", () => {
+	beforeEach(() => void vi.spyOn(catalogApi, "entries").mockResolvedValue([]));
 	afterEach(() => vi.restoreAllMocks());
 
 	it("shows the state of the catalog, hides the custom fields and starts a sync", async () => {
@@ -67,9 +69,23 @@ describe("GameCatalogSection", () => {
 		expect(screen.getByText("GitHub")).toBeInTheDocument();
 		expect(screen.getByText("0123456789ab")).toBeInTheDocument();
 		expect(screen.queryByText("field catalog.custom_url")).not.toBeInTheDocument();
+		expect(screen.getByText("field catalog.auto_add")).toBeInTheDocument();
 		expect(await axeViolations()).toEqual([]);
 		await userEvent.click(screen.getByRole("button", { name: "Sync now" }));
 		expect(run).toHaveBeenCalledWith("catalog.sync");
+	});
+
+	it("offers to add the missing games", async () => {
+		vi.spyOn(catalogApi, "status").mockResolvedValue(status());
+		vi.mocked(catalogApi.entries).mockResolvedValue([
+			{ id: "a", added: false },
+			{ id: "b", added: true },
+		] as CatalogEntry[]);
+		const addAll = vi.spyOn(catalogApi, "addAll").mockResolvedValue("r7");
+		await renderWithApp(<Harness source="off" onChange={() => undefined} />, "/", ADMIN);
+		await userEvent.click(await screen.findByRole("button", { name: "Add all (1)" }));
+		await userEvent.click(screen.getByRole("button", { name: "Add 1 game" }));
+		expect(addAll).toHaveBeenCalledWith(false);
 	});
 
 	it("treats a catalog that was never published as normal and offers no sync without the permission to run jobs", async () => {

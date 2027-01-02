@@ -390,7 +390,7 @@ The public pages live in `features/auth/` with thin route files under `routes/`;
 
 ## Game catalog
 
-- `features/games/catalogApi.ts` (`CatalogApi`) holds the calls. `AddFromCatalogDialog` (Games page), `CatalogLinkSection` (game page) and `CatalogUpdatesNotice` (both) are the pages' parts; `Untested.tsx` supplies the mark, also used by the create wizard
+- `features/games/catalogApi.ts` (`CatalogApi`) holds the calls. `AddFromCatalogDialog` (Games page), `CatalogLinkSection` (game page) and `CatalogUpdatesNotice` (both) are the pages' parts; `Untested.tsx` supplies the mark, also used by the games grid and table and the create wizard. `AddAllGames` is the button with the question that starts `catalog.add_all`; the dialog and the settings section share it
 - `features/admin/settings/GameCatalogSection` shows the catalog settings with the state from `GET /api/v1/catalog/status`; `catalog.custom_unsigned_url` has no field of its own, the confirmation writes it
 - A default profile of a game with `managed_by` `catalog` or `upstream` renders read only with `FromCatalogNotice`
 - `features/servers/MissingProgramOffer` offers a found program from a pending discovery report

@@ -37,6 +37,8 @@ pub enum Schedule {
     DailyAt(Time, TimeZone),
     /// A five-field cron expression evaluated in a time zone.
     Cron(Box<Cron>, TimeZone),
+    /// Only when somebody starts it.
+    OnDemand,
 }
 
 impl Schedule {
@@ -63,6 +65,7 @@ impl Schedule {
                 .find_next_occurrence(&after.to_zoned_datetime(tz.clone()), false)
                 .ok()
                 .map(|zoned| zoned.timestamp()),
+            Self::OnDemand => None,
         }
     }
 
@@ -74,7 +77,7 @@ impl Schedule {
                 let share = (fraction.clamp(0.0, JITTER_FRACTION)) * unit.clamp(0.0, 1.0);
                 delay.mul_f64(share)
             }
-            Self::DailyAt(..) | Self::Cron(..) => Duration::ZERO,
+            Self::DailyAt(..) | Self::Cron(..) | Self::OnDemand => Duration::ZERO,
         }
     }
 
@@ -107,7 +110,8 @@ impl Schedule {
     }
 }
 
-/// Text form accepted by [`Schedule::parse`].
+/// Text form accepted by [`Schedule::parse`], except for a job without a schedule: an operator turns
+/// a schedule off by disabling the job.
 impl fmt::Display for Schedule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -125,6 +129,7 @@ impl fmt::Display for Schedule {
             }
             Self::DailyAt(time, _) => write!(f, "daily {:02}:{:02}", time.hour(), time.minute()),
             Self::Cron(cron, _) => write!(f, "cron {}", cron.as_str()),
+            Self::OnDemand => f.write_str("on demand"),
         }
     }
 }

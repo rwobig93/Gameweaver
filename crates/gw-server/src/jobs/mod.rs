@@ -75,6 +75,8 @@ pub struct JobContext {
     pub clock: Arc<dyn Clock>,
     /// Where the job tells how far it is.
     pub progress: Progress,
+    /// What the caller of [`JobScheduler::trigger_with`] asked for; null for every other run.
+    pub input: serde_json::Value,
 }
 
 /// Who may read the runs of a job besides holders of `jobs.manage`.

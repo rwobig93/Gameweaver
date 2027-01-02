@@ -9,6 +9,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use gw_db::DbError;
+use gw_db::repo::catalog_dismissed::{DismissedRepo, DismissedRow, EntryKeys, SqlDismissedRepo};
 use gw_db::repo::game_images::{GameImageRepo, SqlGameImageRepo};
 use gw_db::repo::games::{
     GameManager, GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, MANAGED_CATALOG,
@@ -404,9 +405,22 @@ async fn create(
     };
     let db = state.db()?.clone();
     let (repo, insert) = (SqlGameRepo::new(db.clone()), row.clone());
-    db.tx(move |tx| Box::pin(async move { repo.create_in(tx, &insert).await }))
-        .await
-        .map_err(write_error)?;
+    let dismissed = SqlDismissedRepo::new(db.clone());
+    db.tx(move |tx| {
+        Box::pin(async move {
+            dismissed.lock_in(tx).await?;
+            // Somebody wants the game again, so its removal no longer counts.
+            let keys = EntryKeys {
+                entry_id: None,
+                steam_server_app_id: insert.steam_server_app_id,
+                slug: Some(insert.slug.clone()),
+            };
+            dismissed.clear_in(tx, &keys).await?;
+            repo.create_in(tx, &insert).await
+        })
+    })
+    .await
+    .map_err(write_error)?;
     state.auth.audit(
         AuditEvent::new("game.create", audit_actor(&authz))
             .target("game", &row.id)
@@ -643,7 +657,8 @@ async fn patch(
     SavedGame::adopt(&state, find(&repo, &id).await?, &sent).await
 }
 
-/// Remove a game. Refused with 409 while servers use it. Needs `game.manage`.
+/// Remove a game. Refused with 409 while servers use it. No sync adds it again until somebody
+/// does. Needs `game.manage`.
 #[utoipa::path(
     delete,
     path = "/api/v1/games/{id}",
@@ -680,9 +695,29 @@ async fn delete(
         });
     }
     let game_id = row.id.clone();
-    db.tx(move |tx| Box::pin(async move { repo.delete_in(tx, &game_id).await }))
-        .await
-        .map_err(write_error)?;
+    let dismissed = SqlDismissedRepo::new(db.clone());
+    let (at, by) = (timestamp(now()), authz.account_id().map(str::to_owned));
+    db.tx(move |tx| {
+        Box::pin(async move {
+            dismissed.lock_in(tx).await?;
+            // As it is now: a sync may have linked or changed the game since it was read.
+            let game = repo.get_in(tx, &game_id).await?;
+            let manager = repo.manager_in(tx, &game_id).await?;
+            let removed = DismissedRow {
+                id: gw_db::new_id(),
+                entry_id: manager.catalog_entry_id,
+                steam_server_app_id: game.steam_server_app_id,
+                slug: game.slug,
+                name: game.name,
+                dismissed_at: at,
+                dismissed_by: by,
+            };
+            repo.delete_in(tx, &game_id).await?;
+            dismissed.insert_in(tx, &removed).await
+        })
+    })
+    .await
+    .map_err(write_error)?;
     state.auth.audit(
         AuditEvent::new("game.delete", audit_actor(&authz))
             .target("game", &row.id)

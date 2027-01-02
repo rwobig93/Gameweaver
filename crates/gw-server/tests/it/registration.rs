@@ -675,6 +675,7 @@ async fn unconfirmed_accounts_are_removed_after_a_day_and_confirmed_ones_stay() 
             run_id: "test".into(),
             cancel: CancellationToken::new(),
             progress: gw_server::jobs::Progress::detached(),
+            input: serde_json::Value::Null,
             clock: Arc::new(TokioClock::starting_at(
                 jiff::Timestamp::from_nanosecond(now().unix_timestamp_nanos()).unwrap(),
             )),

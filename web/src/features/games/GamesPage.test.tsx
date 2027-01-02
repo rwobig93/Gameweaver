@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { renderWithApp } from "@/test/renderApp";
 import { fakeSession } from "@/test/session";
 import { type Game, gamesApi } from "./api";
-import { catalogApi } from "./catalogApi";
+import { type CatalogEntry, catalogApi } from "./catalogApi";
 import { GamesPage } from "./GamesPage";
 
 function game(id: string, name: string, overrides: Partial<Game> = {}): Game {
@@ -39,6 +39,7 @@ function game(id: string, name: string, overrides: Partial<Game> = {}): Game {
 describe("GamesPage", () => {
 	beforeEach(() => {
 		localStorage.clear();
+		vi.spyOn(catalogApi, "entries").mockResolvedValue([]);
 		vi.spyOn(gamesApi, "list").mockResolvedValue({
 			items: [
 				game("g1", "Minecraft", { cover_image: { url: "/api/v1/games/g1/images/cover?v=1", source: "steam", custom_type: null } }),
@@ -108,6 +109,23 @@ describe("GamesPage", () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Table" }));
 		expect(await screen.findByRole("table", { name: "Games" })).toBeInTheDocument();
 		expect(localStorage.getItem("gw.games-view")).toBe("table");
+	});
+
+	it("marks the games whose catalog entry nobody ran, in both views", async () => {
+		const entry = (id: string, tested: boolean) => ({ id, tested }) as CatalogEntry;
+		vi.mocked(catalogApi.entries).mockResolvedValue([entry("minecraft", true), entry("valheim", false)]);
+		vi.mocked(gamesApi.list).mockResolvedValue({
+			items: [game("g1", "Minecraft", { catalog_entry_id: "minecraft" }), game("g2", "Valheim", { catalog_entry_id: "valheim" }), game("g3", "Own")],
+			page: 1,
+			per_page: 50,
+			total: 3,
+		});
+		await renderWithApp(<GamesPage />);
+		expect(await screen.findAllByText("Untested")).toHaveLength(1);
+		expect(screen.getByRole("link", { name: "Valheim" })).toHaveAccessibleDescription("Linux Untested");
+		await userEvent.click(screen.getByRole("button", { name: "Table" }));
+		expect(await screen.findByRole("row", { name: /Valheim Untested/ })).toBeInTheDocument();
+		expect(screen.getAllByText("Untested")).toHaveLength(1);
 	});
 
 	it("shows the server error with a retry", async () => {

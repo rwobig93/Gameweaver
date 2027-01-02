@@ -75,6 +75,8 @@ pub struct RefreshReport {
     pub removed: usize,
     /// Why the run could not do everything, when it could not.
     pub trouble: Option<String>,
+    /// Steam gave no answer about some images, so another run soon may get them.
+    pub unanswered: bool,
 }
 
 impl fmt::Display for RefreshReport {
@@ -261,6 +263,7 @@ impl GameImages {
                 Err(SteamError::Canceled) => break,
                 Err(error) => {
                     progress.mirror_down = true;
+                    progress.report.unanswered = true;
                     progress.trouble(format!("cannot look up the game of a server app: {error}"));
                 }
             }
@@ -296,6 +299,7 @@ impl GameImages {
             Err(SteamError::Canceled) => return Ok(()),
             Err(error) => {
                 progress.steam_down = true;
+                progress.report.unanswered = true;
                 progress.trouble(format!("cannot look up images at Steam: {error}"));
                 return Ok(());
             }
@@ -402,6 +406,7 @@ impl GameImages {
                         %error,
                         "cannot store a game image"
                     );
+                    progress.report.unanswered |= steam && error.is_silence();
                     match error {
                         ImageError::StoreFull if !progress.full => {
                             progress.full = true;
@@ -409,6 +414,12 @@ impl GameImages {
                                 "the image store reached its limit of {} MiB; no more images are added",
                                 self.max_bytes / (1024 * 1024)
                             ));
+                        }
+                        ImageError::Status(429) if steam && !progress.steam_down => {
+                            progress.steam_down = true;
+                            progress.trouble(
+                                "Steam's image hosts limit the requests; the rest waits".to_owned(),
+                            );
                         }
                         ImageError::Unreachable if steam => {
                             progress.silent += 1;

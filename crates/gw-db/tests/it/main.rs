@@ -12,6 +12,7 @@ mod migrations;
 
 mod api_tokens_repo;
 mod audit_repo;
+mod catalog_dismissed_repo;
 mod catalog_repo;
 mod commands_repo;
 mod currency_repo;

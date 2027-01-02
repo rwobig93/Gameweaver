@@ -975,6 +975,7 @@ async fn the_retention_job_removes_old_finished_commands_only() {
             run_id: "test".into(),
             cancel: tokio_util::sync::CancellationToken::new(),
             progress: gw_server::jobs::Progress::detached(),
+            input: serde_json::Value::Null,
             clock: Arc::new(TokioClock::starting_at(
                 jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * days),
             )),

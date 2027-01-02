@@ -582,6 +582,7 @@ The job `catalog.sync` (daily, `crates/gw-server/src/catalog/repo_sync/`) brings
 4. Check each entry. One that this server cannot use is skipped with its reason; the others stay usable
 5. Keep the copy in `catalog/` of the data directory. It is checked again on every read
 6. Apply the entries to the games, one transaction per game. An internal error with one game does not hold the others back; the run then ends as failed and names the game
+7. Add the [games that are missing](#games-that-are-added), when `catalog.auto_add` is on
 
 A custom source is a repository or an archive. For `github.com`, `/<owner>/<repository>/archive/<ref>.tar.gz` is asked at `codeload.github.com`, where GitHub would redirect it to; its other downloads are refused, because redirects to another host are not followed.
 
@@ -608,6 +609,18 @@ Admins get one notice, not one per run: after 3 failed runs in a row, when the n
 
 An entry sets the definition, the systems, the Steam ids and the version check. Its name, description, images and lists change only while the game still has what the last version of the entry said (`catalog/follow.rs`).
 
+### Games that are added
+
+`catalog/add.rs` adds a game for every entry that has none, from the catalog in use, custom ones too. Two jobs use it: `catalog.sync` after it applied the entries, when `catalog.auto_add` is on (the default), and `catalog.add_all`, which `POST /api/v1/catalog/builtins/add-all` starts. That one also works with `catalog.auto_add` or `catalog.source` off, and waits while `catalog.sync` holds its lease.
+
+- An entry has a game when one follows it, has its Steam server app, or has its slug, in this order (`Presence`, also behind `added` in the list). A game that only has the slug and another source or app is another game: the entry is not added, and the run names the clash.
+- A game that somebody deleted stays away (`catalog_dismissed`, [database.md](database.md)). `steam.sync` and `catalog.upstream` respect that too. `include_removed` brings back what was deleted before the run was asked for, not what is deleted while it goes on.
+- `Links::add_missing` looks and adds in one transaction per game, which starts with the lock of `catalog_dismissed`. So a run may stop after any game, two runs or a delete at the same time lead to no second game, and a game that cannot be added leaves nothing behind.
+- A sync writes one audit entry `catalog.add_games` and one notification for all new games. Games get their images from one run of `games.images`. When Steam gives no answer, that run is repeated after an hour, at most 6 times in a row.
+- `catalog.sync` also starts at the first start of an installation that never synced (`start_first_sync`, not on the demo server) and when `catalog.auto_add` is turned on.
+
+An unlinked game without a Steam app whose slug was changed no longer names its entry, so the entry is added again.
+
 ### Updates that wait
 
 `Applier` resolves the profile of every server of the game first. The game keeps its old entry when the new one has a reason to wait, and the next run tries again:
@@ -623,7 +636,7 @@ An entry sets the definition, the systems, the Steam ids and the version check. 
 
 ### Built-in entries
 
-`crates/gw-server/catalog/` is a copy of a published catalog that is compiled in (`catalog/builtin.rs`): the index with its signature, every `games/<slug>/game.json`, `steam/servers.json`, and `COMMIT` with the commit of the branch `stable` it was taken from. `build.rs` lists the entries, so a new one needs no change of the code. Nothing is created at startup.
+`crates/gw-server/catalog/` is a copy of a published catalog that is compiled in (`catalog/builtin.rs`): the index with its signature, every `games/<slug>/game.json`, `steam/servers.json`, and `COMMIT` with the commit of the branch `stable` it was taken from. `build.rs` lists the entries, so a new one needs no change of the code.
 
 A server uses the newer of this copy and its last one, by the sequence in the index. Never edit the files by hand: a unit test checks the signature of the index and the hash of every file. To take a newer publish, run this and review the diff:
 
@@ -635,7 +648,7 @@ The script (`scripts/update-catalog.mjs`) needs git and minisign 2. It checks th
 
 The entry `minecraft-java` is the reference manual game. Its `definition` must equal `crates/gw-gamedef/tests/fixtures/minecraft-java.json` (checked by a unit test); `crates/gw-gamedef/tests/it/minecraft.rs` validates the fixture, builds its launch line and renders its files. `eula.txt` is a raw resource with the single `content` item `eula={{gw.eula_accepted}}`, `server.properties` an INI resource without sections. The Java requirement is `requires.java_min_major` inside that definition (25); the `eula` block is not part of `Definition`, so it lives in the entry only.
 
-The routes are in `crates/gw-server/src/api/builtins.rs` and serve the catalog in use: `GET /api/v1/catalog/builtins` (`game.view`) lists id, slug, name, description, whether a game with that slug exists (`added`), `java_min_major` and the license URL; `POST /api/v1/catalog/builtins/{id}` (`game.manage`, audited as `game.add_builtin`) adds one, linked to its entry, and answers 404 for an unknown id and 409 when the slug is taken. Tests: `tests/it/builtins_api.rs`.
+The routes are in `crates/gw-server/src/api/builtins.rs` and serve the catalog in use: `GET /api/v1/catalog/builtins` (`game.view`) lists id, slug, name, description, whether this server has the game (`added`) or somebody deleted it (`removed`), `java_min_major` and the license URL; `POST /api/v1/catalog/builtins/{id}` (`game.manage`, audited as `game.add_builtin`) adds one, linked to its entry, and answers 404 for an unknown id and 409 when the slug is taken. Tests: `tests/it/builtins_api.rs`.
 
 Manual end-to-end check (needs the required Java on the host): add the built-in, let the version check store the current `server.jar` (SHA-1 verified), create a server with the license accepted, install, start until the log shows `Done (`, then stop and look for `Saving worlds` in the log.
 
@@ -645,7 +658,7 @@ Manual end-to-end check (needs the required Java on the host): add the built-in,
 
 An entry is one dedicated server app with its game, the systems it runs on and, when the game has several servers, a name of its own. The server app can be the game itself, as with Counter-Strike 2. The list decides all of this; what Steam answers later turns nothing down.
 
-1. An entry whose server app is in the catalog is left alone. One without any system gets those of the list; one with other systems is only counted in the report
+1. An entry whose game somebody deleted here is skipped. One whose server app is in the catalog is left alone. One without any system gets those of the list; one with other systems is only counted in the report
 2. Name patterns (`matcher.rs`): a phrase of `steam.excluded_name_patterns` in the entry's name, the game or the server leaves it out
 3. Server info (`api.steamcmd.net`): the public build. Trouble here is noted and holds nothing up
 4. Store page (`store.steampowered.com`): description, developers, publishers and genres, asked once per game. A game without a page is added without them

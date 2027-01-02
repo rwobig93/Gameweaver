@@ -23,6 +23,8 @@ use crate::app::AppState;
 use crate::audit::diff::{REDACTED, secret_changed};
 use crate::audit::{AuditEvent, AuditOutcome};
 use crate::auth::stepup::{self, OperationGroup};
+use crate::catalog::add::{AUTO_ADD_SETTING, is_automatic};
+use crate::catalog::repo_sync::JOB_NAME as SYNC_JOB;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
 use crate::notifications::NewNotification;
@@ -257,6 +259,16 @@ async fn update(
         }
     };
     let applied = settings.apply(prepared, authz.account_id()).await?;
+
+    // The games are there now and not only after the daily sync.
+    if applied
+        .iter()
+        .any(|a| a.changed && a.key == AUTO_ADD_SETTING)
+        && is_automatic(Some(settings))
+        && let Some(jobs) = &state.jobs
+    {
+        jobs.request(SYNC_JOB, authz.account_id());
+    }
 
     let actor = audit_actor(&authz);
     let mut security = Vec::new();

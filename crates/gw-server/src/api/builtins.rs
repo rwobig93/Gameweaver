@@ -1,37 +1,37 @@
 //! The games of the catalog under `/api/v1/catalog/builtins`: the list of what can be added
-//! and the operation that adds one.
+//! and the operations that add one or all of them.
 //!
 //! The catalog is the last copy the sync got, or the one compiled into the server when that is
 //! newer. The list needs `game.view`; adding needs `game.manage`. A game that is added follows
 //! its entry from the start.
 
-use std::collections::HashMap;
-
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use gw_db::repo::games::{GameManager, MANAGED_CATALOG, SqlGameRepo};
-use serde::Serialize;
+use gw_db::repo::games::{GameManager, MANAGED_CATALOG};
+use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
+use super::auth::JsonBody;
 use super::games::GameView;
-use super::openapi::{Conflict, Forbidden, NotFound, Unauthorized};
+use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
+use crate::catalog::add::{AddAllInput, JOB_NAME, Presence};
 use crate::catalog::collection::CatalogGame;
-use crate::catalog::games::every_game;
 use crate::catalog::images::StoredImages;
 use crate::catalog::link::Links;
 use crate::catalog::profiles::ProfileRules;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
+use crate::jobs::JobError;
 use crate::rbac::catalog::Verb;
 use crate::rbac::manage::audit_actor;
 use crate::rbac::{Authorized, Policy, Routes, verb};
 
 /// The operations of this module, merged into the API document by `openapi::document`.
 #[derive(OpenApi)]
-#[openapi(paths(list, add))]
+#[openapi(paths(list, add, add_all))]
 pub(super) struct Doc;
 
 /// Routes of the built-in games.
@@ -41,6 +41,11 @@ pub fn routes() -> Routes {
         .post(
             "/v1/catalog/builtins/{id}",
             add,
+            Policy::Global(Verb::GameManage),
+        )
+        .post(
+            "/v1/catalog/builtins/add-all",
+            add_all,
             Policy::Global(Verb::GameManage),
         )
 }
@@ -81,6 +86,8 @@ pub struct BuiltinView {
     game_id: Option<String>,
     /// It follows the entry.
     linked: bool,
+    /// Somebody removed the game, so no sync adds it again.
+    removed: bool,
     /// Lowest Java major version the game needs on the host, if it needs Java.
     #[schema(required = true)]
     java_min_major: Option<u16>,
@@ -90,7 +97,11 @@ pub struct BuiltinView {
 }
 
 impl BuiltinView {
-    fn new(game: &CatalogGame, own: Option<(String, bool)>) -> Self {
+    fn new(game: &CatalogGame, here: &Presence) -> Self {
+        let own = here
+            .game(game)
+            .map(|(row, linked)| (row.id.clone(), linked));
+        let removed = own.is_none() && here.removed_at(&game.link_target()).is_some();
         let (game_id, linked) = own.map_or((None, false), |(id, linked)| (Some(id), linked));
         Self {
             id: game.id().to_owned(),
@@ -106,6 +117,7 @@ impl BuiltinView {
             added: game_id.is_some(),
             game_id,
             linked,
+            removed,
             java_min_major: game.requires().and_then(|r| r.java_min_major),
             eula_url: game.eula().map(|e| e.url.clone()),
         }
@@ -126,35 +138,14 @@ impl BuiltinView {
     ),
 )]
 async fn list(State(state): State<AppState>) -> Result<Json<Vec<BuiltinView>>, ApiError> {
-    let repo = SqlGameRepo::new(state.db()?.clone());
     let catalog = state.current_catalog().await?;
-    let games = every_game(&repo).await.map_err(ApiError::internal)?;
-    let followed: HashMap<String, String> = Links::managers(state.db()?)
-        .await?
-        .into_iter()
-        .filter(|(_, m)| m.managed_by == MANAGED_CATALOG)
-        .filter_map(|(id, m)| Some((m.catalog_entry_id?, id)))
-        .collect();
-    let mut by_slug = HashMap::new();
-    let mut by_app = HashMap::new();
-    for game in &games {
-        by_slug.insert(game.slug.as_str(), &game.id);
-        if let Some(app) = game.steam_server_app_id {
-            by_app.insert(app, &game.id);
-        }
-    }
-    let views = catalog.list().iter().map(|game| {
-        let own = match followed.get(game.id()) {
-            Some(id) => Some((id.clone(), true)),
-            None => game
-                .entry()
-                .steam_server_app_id
-                .and_then(|app| by_app.get(&app))
-                .or_else(|| by_slug.get(game.info().slug.as_str()))
-                .map(|id| ((*id).clone(), false)),
-        };
-        BuiltinView::new(game, own)
-    });
+    let here = Presence::load(state.db()?)
+        .await
+        .map_err(ApiError::internal)?;
+    let views = catalog
+        .list()
+        .iter()
+        .map(|game| BuiltinView::new(game, &here));
     Ok(Json(views.collect()))
 }
 
@@ -205,5 +196,86 @@ async fn add(
     Ok((
         StatusCode::CREATED,
         Json(GameView::new(row, &StoredImages::default(), manager)),
+    ))
+}
+
+/// What to add.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddAllRequest {
+    /// Add the games too that somebody removed here.
+    #[serde(default)]
+    include_removed: bool,
+}
+
+/// Answer of a started run.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AddAllStarted {
+    /// Always `started`; the run holds the result or the error.
+    status: &'static str,
+    /// Id of the run; `GET /api/v1/jobs/runs/{id}` tells how it goes.
+    run_id: String,
+}
+
+/// Add every game of the catalog that this server does not have, as a run of the job
+/// `catalog.add_all`. Games that are here stay as they are, and a license is never accepted. While
+/// the catalog is synced, the run waits for the end of that. 409 while such a run goes on. Needs
+/// `game.manage`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/catalog/builtins/add-all",
+    operation_id = "builtins_add_all",
+    tag = "games",
+    security(("session_cookie" = [])),
+    request_body = AddAllRequest,
+    responses(
+        (status = 202, description = "The run started", body = AddAllStarted),
+        BadRequest,
+        Unauthorized,
+        Forbidden,
+        Conflict,
+    ),
+)]
+async fn add_all(
+    State(state): State<AppState>,
+    ip: ClientIp,
+    Authorized(authz, _): Authorized<verb::GameManage>,
+    JsonBody(body): JsonBody<AddAllRequest>,
+) -> Result<(StatusCode, Json<AddAllStarted>), ApiError> {
+    let input = serde_json::to_value(AddAllInput {
+        include_removed: body.include_removed,
+    })
+    .map_err(ApiError::internal)?;
+    let started = state
+        .jobs()?
+        .trigger_with(JOB_NAME, authz.account_id(), input)
+        .await;
+    let run_id = match started {
+        Ok(run_id) => run_id,
+        Err(JobError::AlreadyRunning) => {
+            return Err(ApiError::Conflict(
+                "the games of the catalog are being added already".into(),
+            ));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let removed = if body.include_removed {
+        ", with the removed ones"
+    } else {
+        ""
+    };
+    state.auth.audit(
+        AuditEvent::new("game.add_all", audit_actor(&authz))
+            .ip(ip.addr)
+            .summary(format!(
+                "asked for all games of the catalog{removed}, run {run_id}"
+            )),
+    );
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(AddAllStarted {
+            status: "started",
+            run_id,
+        }),
     ))
 }

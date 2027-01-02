@@ -984,6 +984,7 @@ pub async fn run(job: &VersionCheckJob) -> String {
         run_id: "test".into(),
         cancel: CancellationToken::new(),
         progress: gw_server::jobs::Progress::detached(),
+        input: serde_json::Value::Null,
         clock: Arc::new(SystemClock),
     };
     job.run(&ctx).await.unwrap().message

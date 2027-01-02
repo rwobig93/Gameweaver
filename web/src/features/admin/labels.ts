@@ -24,6 +24,7 @@ const SETTING_NAMES: ReadonlyMap<string, string> = new Map([
 	["auth.stepup.tokens", "Ask for a code: API tokens"],
 	["auth.stepup.updates", "Ask for a code: updates"],
 	["auth.stepup.users_roles", "Ask for a code: accounts and roles"],
+	["catalog.auto_add", "Add catalog games automatically"],
 	["catalog.custom_branch", "Custom catalog branch"],
 	["catalog.custom_minisign_pubkey", "Custom catalog public key"],
 	["catalog.custom_unsigned_url", "Custom catalog used without a signature"],
@@ -74,6 +75,7 @@ const SETTING_NAMES: ReadonlyMap<string, string> = new Map([
 const JOB_NAMES: ReadonlyMap<string, string> = new Map([
 	["audit.retention", "Audit event cleanup"],
 	["backups.schedule", "Scheduled backups"],
+	["catalog.add_all", "Add all games of the catalog"],
 	["catalog.sync", "Game catalog sync"],
 	["catalog.upstream", "Upstream catalog import"],
 	["commands.lease_expiry", "Requeue expired commands"],

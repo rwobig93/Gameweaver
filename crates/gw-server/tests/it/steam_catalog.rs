@@ -45,7 +45,7 @@ const IMAGE: &str =
     "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1/header.jpg";
 
 #[derive(Clone, Default)]
-struct Mock {
+pub struct Mock {
     hits: Arc<Mutex<HashMap<String, usize>>>,
     builds: Arc<Mutex<HashMap<i64, String>>>,
     /// More branches of every app: their build and whether they have a password.
@@ -67,7 +67,7 @@ impl Mock {
         *count
     }
 
-    fn hits(&self, key: &str) -> usize {
+    pub fn hits(&self, key: &str) -> usize {
         self.hits.lock().unwrap().get(key).copied().unwrap_or(0)
     }
 }
@@ -187,19 +187,19 @@ async fn serve(mock: &Mock) -> SteamEndpoints {
     }
 }
 
-async fn client(mock: &Mock) -> Arc<SteamClient> {
+pub async fn client(mock: &Mock) -> Arc<SteamClient> {
     let client = SteamClient::for_loopback(serve(mock).await, Duration::from_secs(20)).unwrap();
     Arc::new(client.with_interval(Duration::ZERO))
 }
 
 async fn catalog(db: &Db, mock: &Mock) -> SteamCatalog {
-    SteamCatalog::new(
-        db.clone(),
-        None,
-        Arc::new(EventBus::default()),
-        client(mock).await,
-    )
-    .with_servers(list(SERVERS))
+    catalog_with(db, client(mock).await)
+}
+
+/// The sync of [`SERVERS`] through `client`.
+pub fn catalog_with(db: &Db, client: Arc<SteamClient>) -> SteamCatalog {
+    SteamCatalog::new(db.clone(), None, Arc::new(EventBus::default()), client)
+        .with_servers(list(SERVERS))
 }
 
 async fn all_games(db: &Db) -> Vec<GameRow> {

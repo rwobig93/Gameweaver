@@ -19,7 +19,7 @@ pub mod refresh;
 pub mod store;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
@@ -36,8 +36,8 @@ use tokio::sync::{Mutex, Semaphore};
 use crate::auth::hex;
 use crate::catalog::steam;
 use crate::catalog::steam::client::{SteamClient, SteamError};
+use crate::jobs::JobScheduler;
 use crate::jobs::clock::stamp;
-use crate::jobs::{JobError, JobScheduler};
 use crate::settings::Settings;
 
 use fetch::{ImageError, ImageFetcher};
@@ -50,14 +50,18 @@ pub const CONTENT_TYPE: &str = "image/jpeg";
 pub const MAX_STORE_BYTES: u64 = 512 * 1024 * 1024;
 /// Time an admin waits for the images of the links they save.
 const SAVE_TIMEOUT: Duration = Duration::from_secs(15);
-/// Pause before asking the scheduler again while the job runs.
-const RETRY_PAUSE: Duration = Duration::from_secs(5);
 /// Downloads at once; the refresh uses fewer, so saving a link never waits for it.
 const MAX_DOWNLOADS: usize = 4;
 /// Time until a stored copy is checked again.
 const REFRESH_AFTER: Duration = Duration::from_hours(30 * 24);
 /// First pause after a failure; shorter than a day, so the next daily run tries again.
 const RETRY_AFTER: Duration = Duration::from_hours(20);
+/// Time until an image is due again that Steam did not answer about; less than [`RETRY_PAUSE`].
+const RETRY_SOON: Duration = Duration::from_mins(45);
+/// Pause before another run when Steam did not answer.
+const RETRY_PAUSE: Duration = Duration::from_hours(1);
+/// Such runs in a row; after them only the daily run tries again.
+const MAX_RETRIES: u32 = 6;
 
 /// Which image of a game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -284,7 +288,9 @@ pub struct GameImages {
     /// Held while a copy is counted, written and recorded, so the limit holds.
     recording: Mutex<()>,
     jobs: OnceLock<Weak<JobScheduler>>,
-    waiting: AtomicBool,
+    /// Runs in a row that Steam did not answer.
+    unanswered: AtomicU32,
+    retry_pause: Duration,
 }
 
 impl GameImages {
@@ -299,7 +305,8 @@ impl GameImages {
             rendering: Semaphore::new(1),
             recording: Mutex::new(()),
             jobs: OnceLock::new(),
-            waiting: AtomicBool::new(false),
+            unanswered: AtomicU32::new(0),
+            retry_pause: RETRY_PAUSE,
         }
     }
 
@@ -317,6 +324,14 @@ impl GameImages {
     #[must_use]
     pub fn with_max_bytes(mut self, bytes: u64) -> Self {
         self.max_bytes = bytes;
+        self
+    }
+
+    /// Wait `pause` before another run when Steam did not answer.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn with_retry_pause(mut self, pause: Duration) -> Self {
+        self.retry_pause = pause;
         self
     }
 
@@ -339,36 +354,28 @@ impl GameImages {
     /// Ask for a refresh soon because games changed. Requests during a run lead to one more
     /// run after it. Does nothing without a scheduler or when an operator disabled the job.
     pub fn request_run(self: &Arc<Self>) {
-        if self.jobs.get().is_none() || self.waiting.swap(true, Ordering::SeqCst) {
-            return;
+        if let Some(jobs) = self.jobs.get().and_then(Weak::upgrade) {
+            jobs.request(job::NAME, None);
         }
-        let this = Arc::clone(self);
-        tokio::spawn(async move {
-            while this.start_run().await {
-                tokio::time::sleep(RETRY_PAUSE).await;
-            }
-        });
     }
 
-    /// Start the job; `true` when it has to be tried again because it is still running.
-    async fn start_run(&self) -> bool {
-        // Cleared first: a change from here on may be too late for the run that starts now.
-        self.waiting.store(false, Ordering::SeqCst);
-        let Some(jobs) = self.jobs.get().and_then(Weak::upgrade) else {
-            return false;
-        };
-        if !jobs.get(job::NAME).await.is_ok_and(|view| view.enabled) {
-            return false;
+    /// Note whether Steam answered a run. When it did not, ask for another run after a pause, a
+    /// limited number of times in a row.
+    fn note_answer(self: &Arc<Self>, answered: bool) {
+        if answered {
+            self.unanswered.store(0, Ordering::SeqCst);
+            return;
         }
-        match jobs.trigger(job::NAME).await {
-            // Another request that came in meanwhile has its own loop by now.
-            Err(JobError::AlreadyRunning) => !self.waiting.swap(true, Ordering::SeqCst),
-            Err(error) => {
-                tracing::debug!(%error, "cannot start the game image refresh");
-                false
+        if self.unanswered.fetch_add(1, Ordering::SeqCst) >= MAX_RETRIES {
+            return;
+        }
+        let (images, pause) = (Arc::downgrade(self), self.retry_pause);
+        tokio::spawn(async move {
+            tokio::time::sleep(pause).await;
+            if let Some(images) = images.upgrade() {
+                images.request_run();
             }
-            Ok(_) => false,
-        }
+        });
     }
 
     /// Fetch the images behind the links just saved on `game`, for each of `kinds` that has a
@@ -543,7 +550,9 @@ impl GameImages {
                 Ok(())
             }
             Err(error) => {
-                if error.is_transient() {
+                if error.is_silence() && target.source == ImageSource::Steam {
+                    row.next_attempt_at = later(now, RETRY_SOON);
+                } else if error.is_transient() {
                     row.next_attempt_at = later(now, RETRY_AFTER);
                 } else {
                     row.failures = row.failures.saturating_add(1);

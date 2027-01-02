@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gw_db::DbError;
+use gw_db::repo::catalog_dismissed::{DismissedRepo, EntryKeys, SqlDismissedRepo};
 use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, SqlGameRepo};
 use gw_db::repo::profiles::{KIND_DEFAULT, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_gamedef::{Definition, SCHEMA_VERSION};
@@ -257,6 +258,8 @@ pub struct SyncReport {
     pub filtered: usize,
     /// Entries skipped because one of their apps failed earlier.
     pub skipped: usize,
+    /// Entries whose game somebody removed here.
+    pub removed: usize,
     /// Games added to the catalog.
     pub imported: usize,
     /// Apps that could not be read or added.
@@ -282,10 +285,31 @@ impl fmt::Display for SyncReport {
                 self.differing
             )?;
         }
+        if self.removed > 0 {
+            write!(f, "; {} removed here stay away", self.removed)?;
+        }
         for note in &self.notes {
             write!(f, "; {note}")?;
         }
         Ok(())
+    }
+}
+
+/// How an attempt to add a game ended.
+enum Import {
+    Added,
+    /// A game for it is here by now.
+    Here,
+    /// Somebody removed it.
+    Removed,
+}
+
+/// What names the dedicated server `app` among the games and the removed ones, with the entry the
+/// catalog has for it.
+fn keys_of(app: i64, entry: Option<&CatalogGame>) -> EntryKeys {
+    EntryKeys {
+        steam_server_app_id: Some(app),
+        ..entry.map_or_else(EntryKeys::default, |entry| entry.link_target().keys())
     }
 }
 
@@ -315,6 +339,12 @@ impl SteamCatalog {
             listed: list.entries().len(),
             ..SyncReport::default()
         };
+        let dismissed = SqlDismissedRepo::new(self.db.clone()).all().await?;
+        let keys_of = |app: i64| keys_of(app, catalog.as_ref().and_then(|c| c.by_server_app(app)));
+        let is_removed = |app: i64| {
+            let keys = keys_of(app);
+            dismissed.iter().any(|row| row.covers(&keys))
+        };
         let mut candidates = Vec::new();
         for entry in list.entries() {
             if let Some(games) = by_server.get(&entry.server_app_id) {
@@ -330,6 +360,8 @@ impl SteamCatalog {
                 }
             } else if !matcher.accepts(entry) {
                 report.filtered += 1;
+            } else if is_removed(entry.server_app_id) {
+                report.removed += 1;
             } else if skip.contains(&entry.server_app_id) || skip.contains(&entry.game_app_id) {
                 report.skipped += 1;
             } else {
@@ -378,8 +410,11 @@ impl SteamCatalog {
                 .filter(|_| !off)
                 .and_then(|c| c.by_server_app(candidate.known.server_app_id))
                 .map(CatalogGame::link_target);
-            match self.import(&repo, &candidate, entry).await {
-                Ok(()) => {
+            let keys = keys_of(candidate.known.server_app_id);
+            match self.import(&repo, &candidate, entry, keys).await {
+                Ok(Import::Here) => report.existing += 1,
+                Ok(Import::Removed) => report.removed += 1,
+                Ok(Import::Added) => {
                     report.imported += 1;
                     self.progress.count("added", 1);
                     self.progress.info(&format!(
@@ -445,13 +480,15 @@ impl SteamCatalog {
     }
 
     /// Add the game of `candidate`; a slug clash is resolved with the server app id. It follows
-    /// `entry` when there is one, else it gets an empty default profile.
+    /// `entry` when there is one, else it gets an empty default profile. Nothing is written when a
+    /// game with one of `keys` is here by now or was removed.
     async fn import(
         &self,
         repo: &SqlGameRepo,
         candidate: &Candidate,
         entry: Option<LinkTarget>,
-    ) -> Result<(), DbError> {
+        keys: EntryKeys,
+    ) -> Result<Import, DbError> {
         let at = timestamp(now());
         let known = &candidate.known;
         let has_page = candidate.details.is_some();
@@ -507,7 +544,7 @@ impl SteamCatalog {
             .unwrap_or_else(|| ProfileRules::with_limit(DEFAULT_MAX_FILE_BYTES));
         let links = Links::new(&self.db, rules);
         for attempt in 0..2 {
-            let (repo, game, version, profile, links, entry, profiles) = (
+            let (repo, game, version, profile, links, entry, profiles, dismissed, keys) = (
                 repo.clone(),
                 row.clone(),
                 version.clone(),
@@ -515,18 +552,32 @@ impl SteamCatalog {
                 links.clone(),
                 entry.clone(),
                 SqlProfileRepo::new(self.db.clone()),
+                SqlDismissedRepo::new(self.db.clone()),
+                keys.clone(),
             );
             let result = self
                 .db
                 .tx(move |tx| {
                     Box::pin(async move {
+                        dismissed.lock_in(tx).await?;
+                        // Another game may have the slug; this one gets a numbered one then.
+                        let here = EntryKeys {
+                            slug: None,
+                            ..keys.clone()
+                        };
+                        if dismissed.existing_in(tx, &here).await?.is_some() {
+                            return Ok(Import::Here);
+                        }
+                        if dismissed.find_in(tx, &keys).await?.is_some() {
+                            return Ok(Import::Removed);
+                        }
                         repo.create_in(tx, &game).await?;
                         if let Some(version) = &version {
                             repo.record_version_in(tx, version).await?;
                         }
                         if let Some(entry) = &entry {
                             match links.link_in(tx, &game, entry).await? {
-                                Ok(_) => return Ok(()),
+                                Ok(_) => return Ok(Import::Added),
                                 Err(error) => {
                                     tracing::warn!(game = %game.slug, %error, "the game does not follow its catalog entry");
                                 }
@@ -534,7 +585,7 @@ impl SteamCatalog {
                         }
                         // Creating the default profile also sets the game's default_profile_id.
                         profiles.create_in(tx, &profile).await?;
-                        Ok(())
+                        Ok(Import::Added)
                     })
                 })
                 .await;

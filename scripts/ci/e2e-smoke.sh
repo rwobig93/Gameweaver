@@ -133,6 +133,8 @@ rm -rf "$RUN_DIR"
 export GW_SETTING__COMMANDS__RETENTION_DAYS=45
 # No spec may depend on images fetched from Steam
 export GW_SETTING__STEAM__IMAGES_ENABLED=false
+# The specs count and name the games they make, and a first sync would contact the public catalog
+export GW_SETTING__CATALOG__AUTO_ADD=false
 
 start_server "$RUN_DIR" "$HTTP_PORT" "$WOVEN_PORT" "$URL"
 start_server "$RUN_DIR/named" "$NAMED_HTTP_PORT" "$NAMED_WOVEN_PORT" "$NAMED_URL"

@@ -4,7 +4,9 @@ import { type KeyValueItem, KeyValueList } from "@/components/data";
 import { CollapsibleSection, FilterItem, type FilterText } from "@/components/filter";
 import { Stack } from "@/components/layout";
 import { Alert, AlertDialog, Badge, type BadgeTone, Button, ErrorState, Skeleton, Text, useToast } from "@/components/ui";
+import { AddAllGames } from "@/features/games/AddAllGames";
 import { CATALOG_JOB, type CatalogStatus, catalogApi } from "@/features/games/catalogApi";
+import { useCatalogEntries } from "@/features/games/Untested";
 import { useCan } from "@/features/shell/useCan";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -55,6 +57,7 @@ function statusTerms(status: CatalogStatus): FilterText {
 		"Commit",
 		"Games",
 		"Sync now",
+		"Add all",
 		status.commit,
 		SITES[status.used_site ?? ""],
 		status.sites.map((site) => site.error),
@@ -116,6 +119,7 @@ function CatalogState({ unsaved }: { unsaved: boolean }) {
 	const can = useCan();
 	const { toast } = useToast();
 	const client = useQueryClient();
+	const catalog = useCatalogEntries();
 	const [waiting, setWaiting] = useState<{ lastRun: string | null; until: number } | null>(null);
 	const query = useQuery({
 		queryKey: queryKeys.catalog.status(),
@@ -151,12 +155,15 @@ function CatalogState({ unsaved }: { unsaved: boolean }) {
 	return (
 		<FilterItem className={classes.block} terms={statusTerms(query.data)}>
 			<StatusFacts status={query.data} />
-			{can("jobs.manage") ? (
+			{can("jobs.manage") || can("game.manage") ? (
 				<Stack direction="row" gap="sm">
-					<Button intent="neutral" disabled={unsaved} pending={sync.isPending} onClick={() => sync.mutate()}>
-						Sync now
-					</Button>
-					{unsaved ? (
+					{can("jobs.manage") ? (
+						<Button intent="neutral" disabled={unsaved} pending={sync.isPending} onClick={() => sync.mutate()}>
+							Sync now
+						</Button>
+					) : null}
+					<AddAllGames entries={catalog ?? []} />
+					{can("jobs.manage") && unsaved ? (
 						<Text as="span" tone="muted">
 							Save your changes first.
 						</Text>

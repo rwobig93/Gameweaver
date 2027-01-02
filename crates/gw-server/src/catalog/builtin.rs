@@ -3,8 +3,7 @@
 //! signature. A test checks it again.
 //!
 //! It is what a server uses that never got a copy from the network, and after an upgrade when it
-//! is newer than the last copy. Nothing is added at startup: a game comes from it when an
-//! authorized user asks, and the sync links games that were never edited.
+//! is newer than the last copy. `add` makes games of its entries.
 //!
 //! The Minecraft Java definition doubles as the reference for the manual game path.
 
