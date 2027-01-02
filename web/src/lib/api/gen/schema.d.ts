@@ -903,7 +903,11 @@ export interface paths {
 		head?: never;
 		/**
 		 * Change a game. Needs `game.manage`.
-		 * @description Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's
+		 * @description A description, developers, publishers or genres that are neither those of the catalog entry nor
+		 *     those of Steam are an edit, which no sync changes. Sending them empty brings the text of the
+		 *     source back in a game that follows a catalog.
+		 *
+		 *     Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's
 		 *     servers run, and with 409 `game_linked` when it changes the systems or Steam ids of a game
 		 *     that follows the catalog.
 		 */
@@ -5400,6 +5404,18 @@ export interface components {
 			 */
 			steam_server_app_id: number | null;
 		};
+		/**
+		 * @description Where a text of a game comes from.
+		 * @enum {string}
+		 */
+		GameTextOrigin: "steam" | "catalog" | "edited";
+		/** @description Where the texts of a game that follows a catalog come from; null for an empty one. */
+		GameTextOrigins: {
+			description: components["schemas"]["GameTextOrigin"] | null;
+			developers: components["schemas"]["GameTextOrigin"] | null;
+			genres: components["schemas"]["GameTextOrigin"] | null;
+			publishers: components["schemas"]["GameTextOrigin"] | null;
+		};
 		/** @description A game. */
 		GameView: {
 			/** @description The catalog entry the game follows; null for a local game. */
@@ -5457,6 +5473,7 @@ export interface components {
 			supports_linux: boolean;
 			/** @description Servers can be created on Windows hosts. */
 			supports_windows: boolean;
+			text_origins: components["schemas"]["GameTextOrigins"] | null;
 			/** @description Last change. */
 			updated_at: string;
 		};
@@ -6274,6 +6291,7 @@ export interface components {
 				supports_linux: boolean;
 				/** @description Servers can be created on Windows hosts. */
 				supports_windows: boolean;
+				text_origins: components["schemas"]["GameTextOrigins"] | null;
 				/** @description Last change. */
 				updated_at: string;
 			}[];

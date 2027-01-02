@@ -3383,7 +3383,7 @@
 			"patch": {
 				"tags": ["games"],
 				"summary": "Change a game. Needs `game.manage`.",
-				"description": "Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's\nservers run, and with 409 `game_linked` when it changes the systems or Steam ids of a game\nthat follows the catalog.",
+				"description": "A description, developers, publishers or genres that are neither those of the catalog entry nor\nthose of Steam are an edit, which no sync changes. Sending them empty brings the text of the\nsource back in a game that follows a catalog.\n\nRefused with 409 `game_system_in_use` when it takes away a system that hosts of the game's\nservers run, and with 409 `game_linked` when it changes the systems or Steam ids of a game\nthat follows the catalog.",
 				"operationId": "games_patch",
 				"parameters": [
 					{
@@ -22208,6 +22208,62 @@
 				},
 				"additionalProperties": false
 			},
+			"GameTextOrigin": {
+				"type": "string",
+				"description": "Where a text of a game comes from.",
+				"enum": ["steam", "catalog", "edited"]
+			},
+			"GameTextOrigins": {
+				"type": "object",
+				"description": "Where the texts of a game that follows a catalog come from; null for an empty one.",
+				"required": ["description", "developers", "publishers", "genres"],
+				"properties": {
+					"description": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/GameTextOrigin",
+								"description": "The description."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"developers": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/GameTextOrigin",
+								"description": "The developers."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"genres": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/GameTextOrigin",
+								"description": "The genres."
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"publishers": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/GameTextOrigin",
+								"description": "The publishers."
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				}
+			},
 			"GameView": {
 				"type": "object",
 				"description": "A game.",
@@ -22234,6 +22290,7 @@
 					"genres",
 					"managed_by",
 					"catalog_entry_id",
+					"text_origins",
 					"created_at",
 					"updated_at"
 				],
@@ -22340,6 +22397,17 @@
 					"supports_windows": {
 						"type": "boolean",
 						"description": "Servers can be created on Windows hosts."
+					},
+					"text_origins": {
+						"oneOf": [
+							{
+								"$ref": "#/components/schemas/GameTextOrigins",
+								"description": "Where the texts of a game that follows a catalog come from; null for a local game."
+							},
+							{
+								"type": "null"
+							}
+						]
 					},
 					"updated_at": {
 						"type": "string",
@@ -23826,6 +23894,7 @@
 								"genres",
 								"managed_by",
 								"catalog_entry_id",
+								"text_origins",
 								"created_at",
 								"updated_at"
 							],
@@ -23932,6 +24001,17 @@
 								"supports_windows": {
 									"type": "boolean",
 									"description": "Servers can be created on Windows hosts."
+								},
+								"text_origins": {
+									"oneOf": [
+										{
+											"$ref": "#/components/schemas/GameTextOrigins",
+											"description": "Where the texts of a game that follows a catalog come from; null for a local game."
+										},
+										{
+											"type": "null"
+										}
+									]
 								},
 								"updated_at": {
 									"type": "string",
