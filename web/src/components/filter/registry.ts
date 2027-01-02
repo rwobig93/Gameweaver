@@ -61,7 +61,7 @@ export class FilterRegistry {
 		return this._count((item) => item.matched) + [...this.#sections.values()].filter((section) => section.matched).length;
 	}
 
-	public sectionItems(section: string, is: "matched" | "changed" | "error"): number {
+	public sectionItems(section: string, is: "shown" | "matched" | "changed" | "error"): number {
 		return this._count((item) => item.section === section && item[is]);
 	}
 

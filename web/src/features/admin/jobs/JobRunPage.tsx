@@ -46,7 +46,7 @@ export function JobRunPage({ runId }: { runId: string }) {
 				{!error ? (
 					<Skeleton shape="block" />
 				) : isGone(query.error) ? (
-					<EmptyState title="Run not found" description="It does not exist, or it was removed with the old run history." />
+					<EmptyState title="Run not found" description="It does not exist, or it was removed with the old run history" />
 				) : (
 					<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />
 				)}
@@ -76,7 +76,7 @@ export function JobRunPage({ runId }: { runId: string }) {
 							onOpenChange={setConfirming}
 							trigger={<Button intent="error">Cancel run</Button>}
 							title={`Cancel this ${name} run?`}
-							description="The job is asked to stop and is ended if it does not. What it already did stays."
+							description="The job is asked to stop and is ended if it does not. What it already did stays"
 							cancelLabel="Keep running"
 							actionLabel="Cancel run"
 							actionIntent="error"

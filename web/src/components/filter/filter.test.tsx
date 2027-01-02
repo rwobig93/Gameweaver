@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { axeViolations } from "@/test/axe";
@@ -88,5 +88,88 @@ describe("page filter", () => {
 		await renderWithApp(<Page />, "/#two");
 		expect(await screen.findByRole("button", { name: "Beta" })).toHaveAttribute("aria-expanded", "true");
 		expect(screen.getByRole("button", { name: "Alpha" })).toHaveAttribute("aria-expanded", "false");
+	});
+});
+
+const switched = vi.fn();
+
+function Editable({ refused }: { refused: boolean }) {
+	const filter = usePageFilter();
+	const sections = useSectionState("test");
+	const [host, setHost] = useState("mail.example.test");
+	const [on, setOn] = useState(true);
+	return (
+		<PageFilterScope filter={filter} sections={sections}>
+			<PageFilterBar filter={filter} sections={sections} />
+			<CollapsibleSection id="one" title="Alpha">
+				<FilterItem terms={["Server", host]}>
+					<input aria-label="Server" value={host} onChange={(event) => setHost(event.target.value)} />
+				</FilterItem>
+				<FilterItem terms={["Codes", on ? "enabled" : "disabled"]}>
+					<input
+						type="checkbox"
+						aria-label="Codes"
+						checked={on}
+						onChange={() => {
+							switched(!on);
+							setOn(!on);
+						}}
+					/>
+				</FilterItem>
+				<FilterItem terms={["Port"]} error={refused}>
+					<input aria-label="Port" aria-invalid={refused} />
+				</FilterItem>
+			</CollapsibleSection>
+		</PageFilterScope>
+	);
+}
+
+describe("page filter while values change", () => {
+	beforeEach(() => window.sessionStorage.clear());
+
+	const box = () => screen.getByRole("searchbox", { name: "Filter this page" });
+
+	it("keeps a field found by its value while it is edited, until the typed text changes", async () => {
+		await renderWithApp(<Editable refused={false} />);
+		await userEvent.type(box(), "mail");
+		const field = screen.getByRole("textbox", { name: "Server" });
+		await userEvent.clear(field);
+		await userEvent.type(field, "smtp");
+		expect(field).toBeVisible();
+		expect(field).toHaveFocus();
+		expect(screen.getByRole("region", { name: "Alpha" })).toBeVisible();
+		expect(screen.getByRole("status")).toHaveTextContent("1 match");
+
+		await userEvent.type(box(), ".");
+		expect(screen.queryByRole("textbox", { name: "Server" })).toBeNull();
+		expect(screen.queryByRole("region", { name: "Alpha" })).toBeNull();
+		expect(screen.getByRole("status")).toHaveTextContent("No matches");
+
+		// Going back to an earlier text does not bring the old result back
+		await userEvent.type(box(), "{Backspace}");
+		expect(screen.queryByRole("textbox", { name: "Server" })).toBeNull();
+	});
+
+	it("keeps a switch that saves at once where it was clicked", async () => {
+		await renderWithApp(<Editable refused={false} />);
+		await userEvent.type(box(), "enabled");
+		await userEvent.click(screen.getByRole("checkbox", { name: "Codes" }));
+		expect(switched).toHaveBeenCalledWith(false);
+		expect(screen.getByRole("checkbox", { name: "Codes" })).toBeVisible();
+		expect(screen.getByRole("status")).toHaveTextContent("1 match");
+		await userEvent.clear(box());
+		await userEvent.type(box(), "enabled");
+		expect(screen.queryByRole("checkbox", { name: "Codes" })).toBeNull();
+		expect(screen.getByRole("status")).toHaveTextContent("No matches");
+	});
+
+	it("does not take the focus again when the section of a refused field is opened again", async () => {
+		await renderWithApp(<Editable refused />);
+		await waitFor(() => expect(screen.getByRole("textbox", { name: "Port" })).toHaveFocus());
+		const alpha = screen.getByRole("button", { name: "Alpha" });
+		await userEvent.click(alpha);
+		await userEvent.click(alpha);
+		expect(alpha).toHaveAttribute("aria-expanded", "true");
+		expect(alpha).toHaveFocus();
 	});
 });

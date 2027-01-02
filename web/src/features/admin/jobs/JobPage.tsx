@@ -7,6 +7,7 @@ import { Badge, Button, EmptyState, ErrorState, Skeleton } from "@/components/ui
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { formatDateTime } from "@/lib/format/dateTime";
+import { useConnectionState } from "@/lib/ws/useConnectionState";
 import { ActionError } from "../ActionError";
 import { AdminPage } from "../AdminPage";
 import { jobName } from "../labels";
@@ -14,6 +15,7 @@ import { jobsApi, type RunView } from "./api";
 import { durationOf, outcomeTone, startedBy } from "./format";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { useJobList } from "./useJobList";
+import { OFFLINE_POLL_MS } from "./useJobRun";
 
 export const RUNS_PER_PAGE = 20;
 
@@ -41,12 +43,15 @@ export function JobPage({ name }: { name: string }) {
 	const [page, setPage] = useState(1);
 	const list = useJobList();
 	const job = list.data?.find((entry) => entry.name === name);
+	const offline = useConnectionState().kind !== "live";
 	const runs = useQuery({
 		queryKey: queryKeys.admin.jobRuns(name, page),
 		queryFn: () => jobsApi.runs(name, page, RUNS_PER_PAGE),
 		enabled: job !== undefined,
 		retry: false,
 		staleTime: 0,
+		// A run that has just ended still reads as running here until the history is read once more
+		refetchInterval: ({ state }) => (offline && (job?.running || state.data?.items.some((entry) => entry.outcome === "running")) ? OFFLINE_POLL_MS : false),
 	});
 	const run = useMutation({
 		mutationFn: () => jobsApi.run(name),
@@ -68,7 +73,7 @@ export function JobPage({ name }: { name: string }) {
 				) : error ? (
 					<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void list.refetch()} />
 				) : (
-					<EmptyState title="No such job" description="No background job has this name." />
+					<EmptyState title="No such job" description="No background job has this name" />
 				)}
 			</AdminPage>
 		);
@@ -110,7 +115,7 @@ export function JobPage({ name }: { name: string }) {
 					fetching={runs.isFetching}
 					error={runs.isError ? describeError(runs.error) : null}
 					onRetry={() => void runs.refetch()}
-					empty={<EmptyState title="No runs" description="This job has not run, or its history was removed." />}
+					empty={<EmptyState title="No runs" description="This job has not run, or its history was removed" />}
 					viewKey={String(page)}
 				/>
 				{runs.data && runs.data.total > RUNS_PER_PAGE ? (

@@ -15,6 +15,7 @@ function game(id: string, name: string, overrides: Partial<Game> = {}): Game {
 		cover_image_url: "",
 		header_image_url: "",
 		catalog_entry_id: null,
+		text_origins: null,
 		managed_by: "local",
 		cover_image: { url: null, source: null, custom_type: null },
 		header_image: { url: null, source: null, custom_type: null },

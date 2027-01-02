@@ -13,6 +13,8 @@ import { JobPage } from "./JobPage";
 import { JobRunPage } from "./JobRunPage";
 import { JobLog } from "./jobLog";
 import { newestRun } from "./runState";
+import { REFRESH_THROTTLE_MS } from "./useJobList";
+import { OFFLINE_POLL_MS } from "./useJobRun";
 
 const ADMIN = fakeSession({ admin: true });
 const GAMES = fakeSession({ verbs: ["game.manage"] });
@@ -218,5 +220,60 @@ describe("JobPage", () => {
 		expect(row).toHaveTextContent("ada");
 		expect(within(row).getByRole("link")).toHaveAttribute("href", "/admin/jobs/runs/r1");
 		expect(screen.getByText("Reads the server list")).toBeInTheDocument();
+	});
+});
+
+describe("job list and history", () => {
+	const job = {
+		name: "steam.sync",
+		description: "Reads the server list",
+		enabled: true,
+		schedule: "daily 04:00",
+		default_schedule: "daily 04:00",
+		overridden: false,
+		next_run: null,
+		running: false,
+		last_run: null,
+	};
+	const event = { run_id: "r1", job: "steam.sync", outcome: "running", stage: "Reading", done: 1, total: 4, message: "" };
+	const jobRunEvent = { type: "job_run", run: { ...event, counters: {}, log_lines: 0, log_dropped: 0, at: "2026-12-20T10:00:00.000Z" } } as const;
+	const page = (items: RunView[]) => ({ items, page: 1, per_page: 20, total: items.length });
+
+	afterEach(() => vi.useRealTimers());
+
+	it("reads the list again for run events only, and not for each of them", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		const topics = fakeTopics();
+		const list = vi.spyOn(jobsApi, "list").mockResolvedValue([job]);
+		vi.spyOn(jobsApi, "runs").mockResolvedValue(page([]));
+		await renderWithApp(<JobPage name="steam.sync" />, "/", ADMIN);
+		await screen.findByText("Reads the server list");
+		list.mockClear();
+
+		await topics.emit("jobs", { type: "activity", activity: { id: "a", kind: "server_start", state: "running" } as never });
+		await act(() => vi.advanceTimersByTimeAsync(REFRESH_THROTTLE_MS * 2));
+		expect(list).not.toHaveBeenCalled();
+
+		for (let index = 0; index < 5; index += 1) {
+			await topics.emit("jobs", jobRunEvent);
+		}
+		expect(list).toHaveBeenCalledTimes(1);
+		await act(() => vi.advanceTimersByTimeAsync(REFRESH_THROTTLE_MS * 3));
+		expect(list).toHaveBeenCalledTimes(2);
+	});
+
+	it("polls the history of an active run without a live connection", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		fakeTopics();
+		vi.spyOn(jobsApi, "list").mockResolvedValue([job]);
+		const runs = vi.spyOn(jobsApi, "runs").mockResolvedValue(page([run()]));
+		await renderWithApp(<JobPage name="steam.sync" />, "/", ADMIN);
+		await screen.findByRole("row", { name: /running/ });
+		runs.mockResolvedValue(page([run({ outcome: "success", finished_at: "2026-12-20T10:01:00.000Z" })]));
+		await act(() => vi.advanceTimersByTimeAsync(OFFLINE_POLL_MS));
+		expect(await screen.findByRole("row", { name: /success/ })).toBeInTheDocument();
+		runs.mockClear();
+		await act(() => vi.advanceTimersByTimeAsync(OFFLINE_POLL_MS * 2));
+		expect(runs).not.toHaveBeenCalled();
 	});
 });

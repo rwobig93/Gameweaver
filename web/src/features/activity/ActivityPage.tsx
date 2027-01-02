@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { z } from "zod";
 import { type FilterGroup, ListToolbar, listQueryKey, listSearchSchema, Pagination, useListSearch } from "@/components/data";
 import { PageHeader, PageLayout, RowList, Stack } from "@/components/layout";
-import { Button, EmptyState, ErrorState, Skeleton, Switch, Text } from "@/components/ui";
+import { Alert, Button, EmptyState, ErrorState, Skeleton, Switch, Text } from "@/components/ui";
 import { ActivityProgress } from "@/features/servers/tabs/ActivityTab";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
@@ -68,7 +68,9 @@ export function ActivityPage() {
 		placeholderData: keepPreviousData,
 		refetchInterval: ({ state }) => (state.data?.items.some((item) => OPEN_STATES.includes(item.state)) ? OPEN_REFRESH_MS : IDLE_REFRESH_MS),
 	});
-	const error = query.isError ? describeError(query.error) : null;
+	const failure = query.isError ? describeError(query.error) : null;
+	// A later read that fails leaves the list of the last good one
+	const error = query.isRefetchError ? null : failure;
 	const rows = query.data?.items ?? [];
 
 	const filters: FilterGroup[] = [
@@ -93,6 +95,18 @@ export function ActivityPage() {
 					/>
 				}
 			/>
+			{query.isRefetchError && failure ? (
+				<Alert
+					tone="warning"
+					action={
+						<Button intent="neutral" variant="text" onClick={() => void query.refetch()}>
+							Retry
+						</Button>
+					}
+				>
+					The activity could not be refreshed and may be out of date: {failure.message}
+				</Alert>
+			) : null}
 			{query.isPending ? (
 				<div role="status" aria-label="Loading activity">
 					<Skeleton shape="block" />
@@ -113,7 +127,7 @@ export function ActivityPage() {
 			) : controls.filtered ? (
 				<EmptyState
 					title="No matching activity"
-					description="No activity matches the search or filters."
+					description="No activity matches the search or filters"
 					action={
 						<Button intent="neutral" onClick={controls.clearFilters}>
 							Clear filters
@@ -121,7 +135,7 @@ export function ActivityPage() {
 					}
 				/>
 			) : (
-				<EmptyState title="No activity yet" description="Starting, stopping, installing and backing up servers show up here." />
+				<EmptyState title="No activity yet" description="Starting, stopping, installing and backing up servers show up here" />
 			)}
 			<Pagination page={search.page} perPage={search.per_page} total={query.data?.total ?? 0} onPageChange={controls.setPage} />
 		</PageLayout>

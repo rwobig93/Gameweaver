@@ -142,7 +142,7 @@ export function JobsPage() {
 						rowKey={(job) => job.name}
 						empty={
 							filter.active ? (
-								<EmptyState title="No results" description="No job matches the search." />
+								<EmptyState title="No results" description="No job matches the search" />
 							) : (
 								<EmptyState title="No jobs" description="No background jobs are registered." />
 							)

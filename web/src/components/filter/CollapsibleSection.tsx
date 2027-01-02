@@ -8,7 +8,7 @@ import type { FilterText } from "./matchesFilter";
 export interface CollapsibleSectionProps extends Omit<SectionProps, "collapse" | "id"> {
 	/** Unique on the page; a link to `#<id>` opens the section. */
 	id: string;
-	/** Always open and shown, for what must not be missed. */
+	/** Always open and shown, for what must not be missed; afterwards it stays open until it is closed. */
 	pinned?: boolean;
 	/** Open and shown while a field inside is changed and not applied. */
 	pinWhileChanged?: boolean;
@@ -58,6 +58,7 @@ function ScopedSection({
 	const matches = useSyncExternalStore(registry.subscribe, () => registry.sectionItems(id, "matched"));
 	const changed = useSyncExternalStore(registry.subscribe, () => registry.sectionItems(id, "changed"));
 	const errors = useSyncExternalStore(registry.subscribe, () => registry.sectionItems(id, "error"));
+	const visible = useSyncExternalStore(registry.subscribe, () => registry.sectionItems(id, "shown"));
 	const [textMatched, setTextMatched] = useState(false);
 
 	useLayoutEffect(() => {
@@ -76,7 +77,7 @@ function ScopedSection({
 	const failed = error || errors > 0;
 	const unsaved = changed > 0;
 	const held = pinned || (pinWhileChanged && changed > 0);
-	const shown = !filter.active || textMatched || matches > 0 || failed || held;
+	const shown = !filter.active || textMatched || matches > 0 || visible > 0 || failed || held;
 	const collapsible = sections !== undefined;
 	const open = !collapsible || held || filter.active || sections.isOpen(id);
 	const set = sections?.set;
@@ -91,6 +92,14 @@ function ScopedSection({
 			set?.(id, true);
 		}
 	}, [set, id, unsaved, failed]);
+
+	// Also after "Collapse all", which does not close what is pinned and so must not decide how it is left
+	const stored = sections?.isOpen(id);
+	useEffect(() => {
+		if (pinned && stored === false) {
+			set?.(id, true);
+		}
+	}, [set, id, pinned, stored]);
 
 	useEffect(() => {
 		if (linked) {

@@ -351,6 +351,7 @@ function RestoreNoticeSection({ notice, onDismissed }: { notice: RestoreNotice; 
 		<CollapsibleSection
 			id={`updates-restore-${notice.id}`}
 			searchContent
+			pinned
 			error={dismiss.isError}
 			title="Database restored"
 			footer={

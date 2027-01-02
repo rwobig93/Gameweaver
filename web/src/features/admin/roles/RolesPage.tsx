@@ -83,7 +83,7 @@ export function RolesPage({ canManage }: { canManage: boolean }) {
 						rowKey={(role) => role.id}
 						empty={
 							terms.length > 0 ? (
-								<EmptyState title="No roles match" description="Change or clear the search." />
+								<EmptyState title="No roles match" description="Change or clear the search" />
 							) : (
 								<EmptyState title="No roles" description="Create a role to group permissions." />
 							)

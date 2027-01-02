@@ -38,6 +38,7 @@ export function WovenBundleStatus() {
 			id="updates-woven"
 			title="Woven for hosts"
 			searchContent
+			pinned={bundle.fallback_hosts > 0}
 			actions={<Badge tone={STATUS_TONE[bundle.status] ?? "neutral"}>bundle {bundle.status}</Badge>}
 		>
 			{bundle.fallback_hosts > 0 ? (

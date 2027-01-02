@@ -21,6 +21,7 @@ Canceling needs the same permission as starting the action
 - Search by kind or message, and filter by state (**Not finished** covers waiting and running) or by last change: 24 hours or 7 days
 - Short lookups, such as file lists and log reads, are hidden. Turn on **Show short lookups** to see them
 - The filters are part of the address, so you can copy and share it
+- The list refreshes by itself. When a refresh fails, the last list stays with a notice and **Retry**
 
 The [dashboard](getting-around.md#dashboard) counts unfinished activities and the failures of the last 24 hours, without short lookups, and links to this page
 

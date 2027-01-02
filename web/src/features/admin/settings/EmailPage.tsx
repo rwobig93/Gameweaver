@@ -56,7 +56,7 @@ function StatusPanel() {
 	const { label, tone } = STATUS_TEXT[status.data.status];
 	const { queued, sent, failed } = status.data.outbox;
 	return (
-		<CollapsibleSection id="email-status" title="Delivery status" searchContent>
+		<CollapsibleSection id="email-status" title="Delivery status" searchContent pinned={status.data.certificate_verification_off}>
 			<KeyValueList
 				items={[
 					{ label: "Status", value: <Badge tone={tone}>{label}</Badge> },

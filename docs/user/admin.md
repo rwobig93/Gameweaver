@@ -24,9 +24,9 @@ To back up Gameweaver itself, see [back up and recover](backup-and-recovery.md)
 
 ## Find a setting
 
-Type in **Filter this page** at the top of a settings or admin page. Only the fields that match stay, by name, key, description or value. Passwords and other secrets are never matched by their value
+Type in **Filter this page** at the top of a settings or admin page. Only the fields that match stay, by name, key, description or value. Passwords and other secrets are never matched by their value. A field that is shown stays while you change it, until you change the filter text
 
-On pages with several sections, such as **Settings**, **Email** and **Updates**, the sections are closed at first. Select a title to open one, or choose **Expand all** or **Collapse all**. A section with an unsaved change or a failed save opens by itself
+On pages with several sections, such as **Settings**, **Email** and **Updates**, the sections are closed at first. Select a title to open one, or choose **Expand all** or **Collapse all**. A section with an unsaved change or a failed save opens by itself. So does a section with something you must not miss, such as a running update or a warning; it cannot be closed while that applies
 
 The pages for roles, IP rules and notification channels have a search box for their list
 

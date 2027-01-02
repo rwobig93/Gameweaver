@@ -54,7 +54,7 @@ export function AddAllGames({ entries }: AddAllGamesProps) {
 				open={asking}
 				onOpenChange={setAsking}
 				title="Add all games of the catalog?"
-				description={`${count(games)} will be added. Nothing is downloaded before a game has a server, no license is accepted, and the games you have stay as they are.`}
+				description={`${count(games)} will be added. Nothing is downloaded before a game has a server, no license is accepted, and the games you have stay as they are`}
 				actionLabel={games > 0 ? `Add ${count(games)}` : "Add games"}
 				actionDisabled={games === 0}
 				actionPending={addAll.isPending}

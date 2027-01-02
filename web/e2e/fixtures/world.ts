@@ -121,6 +121,7 @@ export class World {
 	public makeGame(name: string, id: string = IDS.game): Game {
 		return {
 			catalog_entry_id: null,
+			text_origins: null,
 			managed_by: "local",
 			cover_image: { custom_type: null, source: null, url: null },
 			cover_image_url: "",

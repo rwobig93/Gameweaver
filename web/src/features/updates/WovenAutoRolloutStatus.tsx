@@ -72,6 +72,7 @@ export function WovenAutoRolloutStatus() {
 		<CollapsibleSection
 			id="updates-rollout"
 			searchContent
+			pinned={rollout?.state === "paused"}
 			error={act.isError}
 			title="Automatic Woven updates"
 			actions={<Badge tone={view.enabled ? "success" : "neutral"}>{view.enabled ? "on" : "off"}</Badge>}

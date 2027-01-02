@@ -101,7 +101,7 @@ function FilterSample() {
 				</FilterItem>
 			</CollapsibleSection>
 			<CollapsibleSection id="sample-about" title="About this install" searchContent>
-				<Text>Installed from a tarball.</Text>
+				<Text>Installed from a tarball</Text>
 			</CollapsibleSection>
 		</PageFilterScope>
 	);

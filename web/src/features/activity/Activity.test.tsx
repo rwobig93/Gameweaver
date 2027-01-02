@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { Toaster } from "@/components/ui";
@@ -49,7 +49,7 @@ function page(items: ActivityRow[]) {
 			</Toaster>
 		</QueryClientProvider>,
 	);
-	return { get, view };
+	return { get, view, client };
 }
 
 describe("ActivityPage", () => {
@@ -91,5 +91,17 @@ describe("ActivityPage", () => {
 		});
 		await userEvent.click(screen.getByRole("switch", { name: "Show short lookups" }));
 		expect(router.navigate).toHaveBeenCalledWith({ search: { state: "failed", since: "24h", lookups: "shown" }, replace: false });
+	});
+
+	it("keeps the list and says so when a later read fails", async () => {
+		const { get, client } = page([row({})]);
+		await screen.findByRole("list", { name: "Activity" });
+		get.mockRejectedValue(new Error("down"));
+		await act(() => client.refetchQueries());
+		expect(await screen.findByText(/could not be refreshed and may be out of date/)).toBeInTheDocument();
+		expect(screen.getByRole("list", { name: "Activity" })).toBeInTheDocument();
+		get.mockResolvedValue({ data: { items: [row({})], total: 1 }, response: new Response() } as never);
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(screen.queryByText(/could not be refreshed/)).toBeNull());
 	});
 });
