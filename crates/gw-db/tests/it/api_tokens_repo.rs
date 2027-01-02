@@ -154,3 +154,33 @@ repo_suite!(api_token_repo_suite, |db: Db| async move {
     assert_eq!(names, ["another-bot", "bot"]);
     assert!(services.iter().all(|u| u.kind == UserKind::Service));
 });
+
+repo_suite!(only_long_ended_tokens_are_deleted, |db: Db| async move {
+    let repo = SqlApiTokenRepo::new(db.clone());
+    let alice = create_user(&db, "alice", UserKind::User).await;
+    // The cut-off is T1: T0 is older, T2 newer.
+    let cases: [(&str, &str, Option<&str>, bool); 7] = [
+        ("WORKING1", T9, None, true),
+        ("EXPIRED0", T0, None, false),
+        ("EXPIREDC", T1, None, true),
+        ("EXPIRED2", T2, None, true),
+        ("REVOKED0", T9, Some(T0), false),
+        ("REVOKEDC", T9, Some(T1), true),
+        ("REVOKED2", T9, Some(T2), true),
+    ];
+    for (marker, (id, expires_at, revoked_at, _)) in (1u8..).zip(cases) {
+        let mut row = token(id, &alice, marker, T0);
+        row.expires_at = expires_at.to_owned();
+        row.revoked_at = revoked_at.map(str::to_owned);
+        create(&db, &row).await.expect("create");
+    }
+
+    assert_eq!(repo.delete_ended(T1).await.expect("delete"), 2);
+    for (id, _, _, kept) in cases {
+        assert_eq!(repo.get(id).await.expect("get").is_some(), kept, "{id}");
+    }
+    // The scopes went too, so the id is free again.
+    create(&db, &token("EXPIRED0", &alice, 9, T0))
+        .await
+        .expect("create again");
+});

@@ -24,6 +24,8 @@ Choose **Revoke** next to a token to end it
 
 With a second factor, creating or revoking a token asks for a fresh [code](security.md#confirm-sensitive-changes). An account can have 50 active tokens. A token loses a permission as soon as you do
 
+Expired and revoked tokens are removed from the list 90 days later. The [audit log](audit.md) keeps their history
+
 ## Keep tokens safe
 
 - Treat a token like a password: keep it in a secret store, not in scripts or repositories

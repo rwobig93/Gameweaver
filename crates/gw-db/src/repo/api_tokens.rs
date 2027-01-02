@@ -127,6 +127,9 @@ pub trait ApiTokenRepo: Send + Sync {
         user_id: &str,
         now: &str,
     ) -> impl Future<Output = Result<u64, DbError>> + Send;
+    /// Delete tokens that expired or were revoked before `cutoff`; their scopes go with them.
+    /// Returns how many.
+    fn delete_ended(&self, cutoff: &str) -> impl Future<Output = Result<u64, DbError>> + Send;
     /// Every service account, by username.
     fn service_accounts(&self) -> impl Future<Output = Result<Vec<UserRow>, DbError>> + Send;
 }
@@ -199,6 +202,10 @@ mod sql {
         "UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL";
     pub const REVOKE_USER_PG: &str =
         "UPDATE api_tokens SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL";
+    pub const DELETE_ENDED_SQLITE: &str =
+        "DELETE FROM api_tokens WHERE expires_at < ? OR revoked_at < ?";
+    pub const DELETE_ENDED_PG: &str =
+        "DELETE FROM api_tokens WHERE expires_at < $1 OR revoked_at < $2";
     pub const SERVICE_ACCOUNTS: &str = "SELECT id, username, email, email_verified_at, display_name, kind, disabled, password_hash, created_at, updated_at FROM users WHERE kind = 'service' ORDER BY username";
 }
 
@@ -411,6 +418,24 @@ impl ApiTokenRepo for SqlApiTokenRepo {
                 .bind(now)
                 .bind(user_id)
                 .execute(c)
+                .await?
+                .rows_affected(),
+        };
+        Ok(affected)
+    }
+
+    async fn delete_ended(&self, cutoff: &str) -> Result<u64, DbError> {
+        let affected = match &self.db {
+            Db::Sqlite(p) => sqlx::query(sql::DELETE_ENDED_SQLITE)
+                .bind(cutoff)
+                .bind(cutoff)
+                .execute(&p.writer)
+                .await?
+                .rows_affected(),
+            Db::Postgres(p) => sqlx::query(sql::DELETE_ENDED_PG)
+                .bind(cutoff)
+                .bind(cutoff)
+                .execute(&p.pool)
                 .await?
                 .rows_affected(),
         };

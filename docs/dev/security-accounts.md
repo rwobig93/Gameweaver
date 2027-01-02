@@ -101,6 +101,7 @@ The WebSocket upgrade takes the session from the cookie only and never from the 
 - Only `Authorization: Bearer` counts. Bearer requests skip the `X-GW-CSRF` header but keep the `Origin`, `Sec-Fetch-Site` and JSON checks; a request with both a bearer token and a session cookie is refused with 400 `ambiguous_credentials`; session-bound handlers answer 403 `session_required` to bearer requests.
 - Minting and revoking need a browser session, the target-account ceiling and step-up (`tokens` group). Lifetimes are 1 to 365 days (default 90), with at most 50 active tokens per account.
 - Failed bearer attempts are throttled per address (`Scope::Token`); the owner's account is never locked. Disabling an account revokes its tokens in the same transaction.
+- `sessions.cleanup` deletes tokens (and their scopes) that expired or were revoked more than 90 days ago; the audit log keeps the history.
 - Audit actions `token.create`, `token.revoke` and `token.auth` (denied) carry the token id, never the token.
 - A token that keeps the owner's Admin role (its scopes cover every verb) is admin level: minting returns a `token_full_access` warning, token lists flag `admin_level`, and the `token.create` audit summary notes `admin_level`. Tokens still skip step-up; the UI must show the warning and ask for an acknowledgment.
 

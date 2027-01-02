@@ -32,7 +32,7 @@ Use its **Enabled** switch. You can still run it by hand
 
 | Job | When | Does |
 | --- | --- | --- |
-| Session and token cleanup | every 15 minutes | Removes expired sessions, links and unconfirmed registrations |
+| Session and token cleanup | every 15 minutes | Removes expired sessions, links and unconfirmed registrations, and API tokens that expired or were revoked over 90 days ago |
 | Job history cleanup | daily | Removes run history older than 30 days |
 | Audit event cleanup | daily | Removes old [audit](audit.md) entries |
 | Notification cleanup | daily | Removes notifications older than 90 days |

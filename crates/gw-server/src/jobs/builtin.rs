@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gw_db::Db;
+use gw_db::repo::api_tokens::{ApiTokenRepo, SqlApiTokenRepo};
 use gw_db::repo::email_tokens::{EmailTokenRepo, SqlEmailTokenRepo};
 use gw_db::repo::job_runs::{JobRunRepo, SqlJobRunRepo};
 use gw_db::repo::users::{SqlUserRepo, UserRepo};
@@ -18,8 +19,12 @@ pub const RUN_RETENTION: Duration = Duration::from_hours(720);
 
 const SESSION_CLEANUP_INTERVAL: Duration = Duration::from_mins(15);
 
+/// How long an expired or revoked API token stays listed.
+const ENDED_TOKEN_RETENTION: Duration = Duration::from_hours(90 * 24);
+
 /// Removes expired and idle sessions, expired password reset tokens, expired email
-/// confirmation tokens and self-registered accounts that stayed unconfirmed for too long.
+/// confirmation tokens, self-registered accounts that stayed unconfirmed for too long and
+/// API tokens that ended long ago.
 pub struct SessionCleanup {
     db: Db,
     auth: Arc<AuthState>,
@@ -41,7 +46,7 @@ impl Job for SessionCleanup {
     }
 
     fn description(&self) -> &'static str {
-        "Remove expired sessions, password reset and email confirmation tokens, and unconfirmed registrations older than 24 hours"
+        "Remove expired sessions, password reset and email confirmation tokens, unconfirmed registrations older than 24 hours, and API tokens that expired or were revoked over 90 days ago"
     }
 
     fn schedule(&self) -> Schedule {
@@ -62,8 +67,12 @@ impl Job for SessionCleanup {
             let registrations = SqlUserRepo::new(self.db.clone())
                 .delete_stale_registrations(&stale)
                 .await?;
+            let ended = timestamp(now() - ENDED_TOKEN_RETENTION);
+            let api_tokens = SqlApiTokenRepo::new(self.db.clone())
+                .delete_ended(&ended)
+                .await?;
             Ok(JobReport::new(format!(
-                "{sessions} sessions, {tokens} reset tokens, {confirmations} confirmation tokens and {registrations} unconfirmed registrations removed"
+                "{sessions} sessions, {tokens} reset tokens, {confirmations} confirmation tokens, {registrations} unconfirmed registrations and {api_tokens} old API tokens removed"
             )))
         })
     }
