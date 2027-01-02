@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Stack } from "@/components/layout";
+import { Section, Stack } from "@/components/layout";
 import { Alert, Button, ErrorState, FormRow, Select, Skeleton, Switch, TextArea, TextField, useToast } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
@@ -48,6 +48,49 @@ const BLANK: FormValues = {
 	hashFile: "",
 	hosts: "",
 };
+
+/** The fields that stand under "Advanced". */
+const ADVANCED = [
+	"versionPattern",
+	"followSelector",
+	"followTemplate",
+	"downloadSelector",
+	"downloadTemplate",
+	"hashSelector",
+	"hashFile",
+	"hashAlgo",
+	"fileNameTemplate",
+	"versionTemplate",
+	"windowsName",
+	"linuxName",
+	"values",
+] as const satisfies readonly (keyof FormValues)[];
+
+/** The field each location of a refused setup points at; longer locations come before their prefixes. */
+const LOCATIONS: [string, keyof FormValues][] = [
+	["config.url", "url"],
+	["config.version_selector", "versionSelector"],
+	["config.version_pattern", "versionPattern"],
+	["config.follow.url_template", "followTemplate"],
+	["config.follow", "followSelector"],
+	["config.download_url_selector", "downloadSelector"],
+	["config.download_url_template", "downloadTemplate"],
+	["config.hash_selector", "hashSelector"],
+	["config.hash_file", "hashFile"],
+	["config.file_name_template", "fileNameTemplate"],
+	["config.version_template", "versionTemplate"],
+	["config.os_names", "windowsName"],
+	["config.values", "values"],
+	["allowed_download_hosts", "hosts"],
+	["auto_fetch", "autoFetch"],
+];
+
+/** The field and text of a server message such as `config.url: not a valid URL`. */
+function fieldError(message: string | null): { field: keyof FormValues; text: string } | null {
+	const match = /^([a-z_]+(?:\.\w+)*): (.+)$/s.exec(message ?? "");
+	const found = LOCATIONS.find(([location]) => match?.[1] === location || match?.[1]?.startsWith(`${location}.`));
+	return match?.[2] && found ? { field: found[1], text: match[2] } : null;
+}
 
 const optional = (text: string) => text.trim() || null;
 
@@ -132,6 +175,9 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 	const { toast } = useToast();
 	const [values, setValues] = useState(valuesOf(initial));
 	const [serverError, setServerError] = useState<string | null>(null);
+	const [advanced, setAdvanced] = useState(() => ADVANCED.some((field) => valuesOf(initial)[field] !== BLANK[field]));
+	const refused = fieldError(serverError);
+	const errorOf = (field: keyof FormValues) => (refused?.field === field ? refused.text : undefined);
 	const set = (patch: Partial<FormValues>) => setValues((previous) => ({ ...previous, ...patch }));
 	const setup = setupOf(values);
 
@@ -142,7 +188,15 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 			client.setQueryData(queryKeys.catalog.versionCheck(gameId), saved);
 			toast({ title: "Version check saved", tone: "success" });
 		},
-		onError: (error) => setServerError(describeError(error).message),
+		onError: (error) => {
+			const { message } = describeError(error);
+			setServerError(message);
+			const field = fieldError(message)?.field;
+			// What makes automatic downloads possible stands under Advanced too
+			if (field && (field === "autoFetch" || (ADVANCED as readonly string[]).includes(field))) {
+				setAdvanced(true);
+			}
+		},
 	});
 
 	return (
@@ -158,113 +212,22 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 				<Switch label="Check hourly" checked={values.enabled} onCheckedChange={(enabled) => set({ enabled })} />
 				<TextField
 					label="URL to fetch"
+					error={errorOf("url")}
 					type="url"
 					value={values.url}
 					onChange={(e) => set({ url: e.target.value })}
 					hint="https, unless the host is on the server's private host allowlist"
 				/>
-				<FormRow>
-					<TextField
-						label="Version selector"
-						value={values.versionSelector}
-						onChange={(e) => set({ versionSelector: e.target.value })}
-						hint="A dot for the whole response, or a JSONPath such as $.latest.release"
-					/>
-					<TextField
-						label="Version inside a file name"
-						value={values.versionPattern}
-						onChange={(e) => set({ versionPattern: e.target.value })}
-						hint="Optional, when the selector gives a file name or URL, such as game-{version}.zip"
-					/>
-					<TextField
-						label="Second request selector"
-						value={values.followSelector}
-						onChange={(e) => set({ followSelector: e.target.value })}
-						hint="Optional JSONPath giving the URL of a second response; {version} stands for the selected version"
-					/>
-				</FormRow>
-				<FormRow>
-					<TextField
-						label="Download URL selector"
-						value={values.downloadSelector}
-						onChange={(e) => set({ downloadSelector: e.target.value })}
-						hint="Optional"
-					/>
-					<TextField
-						label="Hash selector"
-						value={values.hashSelector}
-						onChange={(e) => set({ hashSelector: e.target.value })}
-						hint="Optional, read from the same response as the download URL"
-					/>
-					<Select
-						label="Hash algorithm"
-						showLabel
-						value={values.hashAlgo}
-						options={[
-							{ value: "sha256", label: "SHA-256" },
-							{ value: "sha1", label: "SHA-1" },
-						]}
-						onValueChange={(hashAlgo) => set({ hashAlgo: hashAlgo === "sha1" ? "sha1" : "sha256" })}
-					/>
-				</FormRow>
-				<FormRow>
-					<TextField
-						label="Download URL"
-						value={values.downloadTemplate}
-						onChange={(e) => set({ downloadTemplate: e.target.value })}
-						hint="Optional, instead of the selector: an https URL with {version} in it"
-					/>
-					<TextField
-						label="Hash file URL"
-						value={values.hashFile}
-						onChange={(e) => set({ hashFile: e.target.value })}
-						hint="Optional, instead of the hash selector: an https URL of a file that holds the hash, or a list of hashes and file names"
-					/>
-				</FormRow>
-				<FormRow>
-					<TextField
-						label="Second request URL"
-						value={values.followTemplate}
-						onChange={(e) => set({ followTemplate: e.target.value })}
-						hint="Optional, instead of its selector: an https URL with {version} in it"
-					/>
-					<TextField
-						label="File name"
-						value={values.fileNameTemplate}
-						onChange={(e) => set({ fileNameTemplate: e.target.value })}
-						hint="Optional, when the download URL does not end with it, such as game-{version}.zip"
-					/>
-					<TextField
-						label="Version to record"
-						value={values.versionTemplate}
-						onChange={(e) => set({ versionTemplate: e.target.value })}
-						hint="Optional, such as {version}-{build}"
-					/>
-				</FormRow>
-				<FormRow>
-					<TextField
-						label="Name for Windows"
-						value={values.windowsName}
-						onChange={(e) => set({ windowsName: e.target.value })}
-						hint="Optional, for one file per system: what {os} stands for in the download URL, file name and hash"
-					/>
-					<TextField
-						label="Name for Linux"
-						value={values.linuxName}
-						onChange={(e) => set({ linuxName: e.target.value })}
-						hint="Optional, such as linux-x64"
-					/>
-				</FormRow>
-				<TextArea
-					label="More values"
-					hint="One per line as name = selector, read from the same response as the download URL. The URLs, the file name and the version can use them like {version}."
-					rows={2}
-					value={values.values}
-					spellCheck={false}
-					onChange={(e) => set({ values: e.target.value })}
+				<TextField
+					label="Version selector"
+					error={errorOf("versionSelector")}
+					value={values.versionSelector}
+					onChange={(e) => set({ versionSelector: e.target.value })}
+					hint="A dot for the whole response, or a JSONPath such as $.latest.release"
 				/>
 				<TextArea
 					label="Allowed download hosts"
+					error={errorOf("hosts")}
 					hint="One host per line; *.example.org allows subdomains. Every request and redirect must stay within these hosts."
 					rows={3}
 					value={values.hosts}
@@ -272,6 +235,117 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 					onChange={(e) => set({ hosts: e.target.value })}
 				/>
 				<Switch label="Download new versions automatically" checked={values.autoFetch} onCheckedChange={(autoFetch) => set({ autoFetch })} />
+				<Section title="Advanced" level={3} collapse={{ open: advanced, onToggle: () => setAdvanced(!advanced) }}>
+					<Stack>
+						<FormRow>
+							<TextField
+								label="Version inside a file name"
+								error={errorOf("versionPattern")}
+								value={values.versionPattern}
+								onChange={(e) => set({ versionPattern: e.target.value })}
+								hint="Optional, when the selector gives a file name or URL, such as game-{version}.zip"
+							/>
+							<TextField
+								label="Second request selector"
+								error={errorOf("followSelector")}
+								value={values.followSelector}
+								onChange={(e) => set({ followSelector: e.target.value })}
+								hint="Optional JSONPath giving the URL of a second response; {version} stands for the selected version"
+							/>
+						</FormRow>
+						<FormRow>
+							<TextField
+								label="Download URL selector"
+								error={errorOf("downloadSelector")}
+								value={values.downloadSelector}
+								onChange={(e) => set({ downloadSelector: e.target.value })}
+								hint="Optional"
+							/>
+							<TextField
+								label="Hash selector"
+								error={errorOf("hashSelector")}
+								value={values.hashSelector}
+								onChange={(e) => set({ hashSelector: e.target.value })}
+								hint="Optional, read from the same response as the download URL"
+							/>
+							<Select
+								label="Hash algorithm"
+								error={errorOf("hashAlgo")}
+								showLabel
+								value={values.hashAlgo}
+								options={[
+									{ value: "sha256", label: "SHA-256" },
+									{ value: "sha1", label: "SHA-1" },
+								]}
+								onValueChange={(hashAlgo) => set({ hashAlgo: hashAlgo === "sha1" ? "sha1" : "sha256" })}
+							/>
+						</FormRow>
+						<FormRow>
+							<TextField
+								label="Download URL"
+								error={errorOf("downloadTemplate")}
+								value={values.downloadTemplate}
+								onChange={(e) => set({ downloadTemplate: e.target.value })}
+								hint="Optional, instead of the selector: an https URL with {version} in it"
+							/>
+							<TextField
+								label="Hash file URL"
+								error={errorOf("hashFile")}
+								value={values.hashFile}
+								onChange={(e) => set({ hashFile: e.target.value })}
+								hint="Optional, instead of the hash selector: an https URL of a file that holds the hash, or a list of hashes and file names"
+							/>
+						</FormRow>
+						<FormRow>
+							<TextField
+								label="Second request URL"
+								error={errorOf("followTemplate")}
+								value={values.followTemplate}
+								onChange={(e) => set({ followTemplate: e.target.value })}
+								hint="Optional, instead of its selector: an https URL with {version} in it"
+							/>
+							<TextField
+								label="File name"
+								error={errorOf("fileNameTemplate")}
+								value={values.fileNameTemplate}
+								onChange={(e) => set({ fileNameTemplate: e.target.value })}
+								hint="Optional, when the download URL does not end with it, such as game-{version}.zip"
+							/>
+							<TextField
+								label="Version to record"
+								error={errorOf("versionTemplate")}
+								value={values.versionTemplate}
+								onChange={(e) => set({ versionTemplate: e.target.value })}
+								hint="Optional, such as {version}-{build}"
+							/>
+						</FormRow>
+						<FormRow>
+							<TextField
+								label="Name for Windows"
+								error={errorOf("windowsName")}
+								value={values.windowsName}
+								onChange={(e) => set({ windowsName: e.target.value })}
+								hint="Optional, for one file per system: what {os} stands for in the download URL, file name and hash"
+							/>
+							<TextField
+								label="Name for Linux"
+								error={errorOf("linuxName")}
+								value={values.linuxName}
+								onChange={(e) => set({ linuxName: e.target.value })}
+								hint="Optional, such as linux-x64"
+							/>
+						</FormRow>
+						<TextArea
+							label="More values"
+							error={errorOf("values")}
+							hint="One per line as name = selector, read from the same response as the download URL. The URLs, the file name and the version can use them like {version}."
+							rows={2}
+							value={values.values}
+							spellCheck={false}
+							onChange={(e) => set({ values: e.target.value })}
+						/>
+					</Stack>
+				</Section>
 				{initial?.last_error ? (
 					<Alert tone="warning" role="note">
 						Last check failed: {initial.last_error}

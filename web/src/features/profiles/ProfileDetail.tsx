@@ -6,6 +6,7 @@ import { SystemList } from "@/components/status";
 import { Alert, Badge, Button, Card, CodeBlock, ConfirmDestructive, ErrorState, Skeleton, Tabs, Text, TextField, useToast } from "@/components/ui";
 import { gamesApi } from "@/features/games/api";
 import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
+import { useCan } from "@/features/shell/useCan";
 import { describeError } from "@/lib/api/describeError";
 import { ApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/keys";
@@ -13,14 +14,16 @@ import { downloadJson } from "@/lib/download";
 import { type Profile, profilesApi } from "./api";
 import { ConfigEditor } from "./ConfigEditor";
 import { DiscoveryReview } from "./DiscoveryReview";
-import { type ConfigRow, DefinitionEdit, itemRowOfLocation, type Overlay, parseIssue, type Resolved } from "./definition";
+import { type ConfigRow, DefinitionEdit, itemRowOfLocation, type Overlay, parseIssues, type Resolved } from "./definition";
 import { FromCatalogNotice } from "./FromCatalogNotice";
 import { ImportExportDialog } from "./ImportExportDialog";
+import { InstallSettings } from "./InstallSettings";
 import classes from "./ProfileDetail.module.css";
 import { ProfileWarnings } from "./ProfileWarnings";
 import { RawFileEditor } from "./RawFileEditor";
 import { ResourceList } from "./ResourceList";
 import { StartupEditor, StartupOptions } from "./StartupEditor";
+import { StopSettings } from "./StopSettings";
 import { VariablesEditor } from "./VariablesEditor";
 
 export const PROFILE_TABS = ["config", "expert", "startup", "transfer"] as const;
@@ -47,12 +50,11 @@ interface SaveProblem {
 
 function problemOf(error: unknown): SaveProblem {
 	const described = describeError(error);
-	const issue = parseIssue(described.message);
 	return {
 		message: described.message,
 		...(described.requestId ? { requestId: described.requestId } : {}),
 		conflict: error instanceof ApiError && error.code === "version_conflict",
-		locations: issue ? [issue] : [],
+		locations: parseIssues(described.message),
 	};
 }
 
@@ -107,6 +109,7 @@ function DocumentEditor({ document, onApply }: DocumentEditorProps) {
 export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDeleted, onCloned }: ProfileDetailProps) {
 	const client = useQueryClient();
 	const { toast } = useToast();
+	const mayChangeStop = useCan()("settings.manage");
 	const [edited, setEdited] = useState<unknown>(undefined);
 	const [editedName, setEditedName] = useState<string | undefined>(undefined);
 	const [problem, setProblem] = useState<SaveProblem | null>(null);
@@ -122,6 +125,11 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 	const previewQuery = useQuery({
 		queryKey: queryKeys.catalog.preview(profile?.game_id ?? "", profileId),
 		queryFn: () => profilesApi.preview(profile?.game_id ?? "", profileId),
+		enabled: Boolean(profile) && !isDefault,
+	});
+	const inheritedQuery = useQuery({
+		queryKey: queryKeys.catalog.preview(profile?.game_id ?? "", null),
+		queryFn: () => profilesApi.preview(profile?.game_id ?? "", null),
 		enabled: Boolean(profile) && !isDefault,
 	});
 	// The catalog writes the default profile of a linked game; the server refuses every other write
@@ -276,18 +284,56 @@ export function ProfileDetail({ profileId, tab, onTabChange, onDirtyChange, onDe
 		</Stack>
 	);
 
+	const errors = new Map((problem?.locations ?? []).map((entry) => [entry.location, entry.text]));
+
+	// An overlay without a method inherits method, command and signal from the game
+	const inherited = inheritedQuery.data?.resolved.stop ?? resolved?.stop ?? {};
+	const ownMethod = overlay.stop?.method !== undefined;
+	const sharedStop = { ...inherited, ...(ownMethod ? { command: undefined, signal: undefined, ...overlay.stop } : {}) };
+
 	const startup = isDefault ? (
-		<StartupEditor readOnly={linked} steps={definition.launch} onChange={(launch) => setDoc({ ...definition, launch })} />
-	) : previewQuery.isPending ? (
+		<Stack gap="lg">
+			<StartupEditor readOnly={linked} steps={definition.launch} onChange={(launch) => setDoc({ ...definition, launch })} />
+			<StopSettings
+				readOnly={linked}
+				stop={definition.stop ?? {}}
+				timeout={definition.stop?.graceful_timeout_secs}
+				errors={errors}
+				onMethodChange={(changes) => setDoc({ ...definition, stop: DefinitionEdit.changeStop(definition.stop ?? {}, changes) })}
+				onTimeoutChange={(seconds) =>
+					setDoc({ ...definition, stop: DefinitionEdit.changeStop(definition.stop ?? {}, { graceful_timeout_secs: seconds }) })
+				}
+			/>
+			<InstallSettings
+				readOnly={linked}
+				definition={definition}
+				steam={gameQuery.data?.source_kind === "steam"}
+				errors={errors}
+				onChange={(field, os, text) => setDoc(DefinitionEdit.setPerSystem(definition, field, os, text))}
+			/>
+		</Stack>
+	) : previewQuery.isPending || inheritedQuery.isPending ? (
 		<Card>
 			<Skeleton shape="block" />
 		</Card>
 	) : resolved ? (
-		<StartupOptions
-			steps={resolved.launch}
-			overlay={overlay}
-			onToggle={(step, option, enabled) => setDoc(DefinitionEdit.setOverlayOption(overlay as Overlay, step, option, enabled))}
-		/>
+		<Stack gap="lg">
+			<StartupOptions
+				steps={resolved.launch}
+				overlay={overlay}
+				onToggle={(step, option, enabled) => setDoc(DefinitionEdit.setOverlayOption(overlay as Overlay, step, option, enabled))}
+			/>
+			<StopSettings
+				stop={sharedStop}
+				timeout={overlay.stop?.graceful_timeout_secs}
+				errors={errors}
+				overridden={overlay.stop !== undefined}
+				methodLocked={mayChangeStop ? undefined : "Changing the stop method, command or signal needs the settings.manage permission"}
+				onMethodChange={(changes) => setDoc(DefinitionEdit.setOverlayStop(overlay, inherited, changes))}
+				onTimeoutChange={(seconds) => setDoc(DefinitionEdit.setOverlayStopTimeout(overlay, seconds))}
+				onReset={ownMethod ? () => setDoc(DefinitionEdit.resetOverlayStopMethod(overlay)) : undefined}
+			/>
+		</Stack>
 	) : (
 		<ErrorState message={describeError(previewQuery.error).message} onRetry={() => void previewQuery.refetch()} />
 	);

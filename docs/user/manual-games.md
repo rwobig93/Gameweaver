@@ -34,11 +34,13 @@ A file for Windows or Linux hosts is current for that system only. Such a host i
 
 1. Open the game and find **Version check**
 2. Enter **URL to fetch** and **Version selector**
-3. Optional: name the download with **Download URL selector** or **Download URL**, and its hash with **Hash selector** or **Hash file URL**
+3. Optional: open **Advanced** and name the download with **Download URL selector** or **Download URL**, and its hash with **Hash selector** or **Hash file URL**
 4. Enter **Allowed download hosts**, one per line. Every host the check uses must be on it, also those a download is redirected to
 5. Choose **Test the check** to see what each selector finds. Nothing is saved
 6. Turn on **Check hourly**, and **Download new versions automatically** if you want
 7. Choose **Save version check**
+
+**Advanced** holds all optional fields. It is open when one of them has a value, and opens when saving refuses one of them
 
 You are notified of a new version. An automatic download is checked against the hash and made current. A file that does not match is deleted and the check shows the error
 

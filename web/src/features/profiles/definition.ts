@@ -65,10 +65,32 @@ export interface LaunchStep {
 	first_start?: { creates: string; unless?: string; timeout_secs?: number };
 }
 
+export type StopMethod = "signal" | "stdin" | "rcon";
+export type StopSignal = "sigterm" | "sigint";
+
+/** How the server is stopped. A default profile holds the whole of it, an overlay only what it changes. */
+export interface Stop {
+	method?: StopMethod | undefined;
+	command?: string | undefined;
+	before?: string[] | undefined;
+	wait_secs?: number | undefined;
+	signal?: StopSignal | undefined;
+	graceful_timeout_secs?: number | undefined;
+}
+
+/** One text per operating system. */
+export interface PerSystem {
+	windows?: string;
+	linux?: string;
+}
+
 export interface Definition {
 	schema_version: number;
 	resources: Resource[];
 	launch: LaunchStep[];
+	stop?: Stop;
+	profile_folder?: PerSystem;
+	steam_branch?: PerSystem;
 	[other: string]: unknown;
 }
 
@@ -101,6 +123,7 @@ export interface Overlay {
 	schema_version: number;
 	resources: ResourcePatch[];
 	launch: LaunchPatch[];
+	stop?: Stop;
 	/** Chosen values of the variables the game declares. */
 	variables?: Record<string, string>;
 	[other: string]: unknown;
@@ -144,6 +167,7 @@ export interface ResolveWarning {
 export interface Resolved {
 	resources: ResolvedResource[];
 	launch: ResolvedLaunchStep[];
+	stop?: Stop;
 	variables?: Record<string, ResolvedVariable>;
 	warnings?: ResolveWarning[];
 }
@@ -305,6 +329,61 @@ export const DefinitionEdit = {
 		return next.length === 0 ? rest : { ...rest, variables: Object.fromEntries(next) };
 	},
 
+	/** `stop` with `changes` laid over it, without what the resulting method does not take. */
+	changeStop(stop: Stop, changes: Stop): Stop {
+		const next: Stop = { ...stop, ...changes };
+		if (next.method === "signal") {
+			delete next.command;
+			delete next.before;
+			delete next.wait_secs;
+		}
+		if (next.method === "stdin" || next.signal === "sigterm") {
+			delete next.signal;
+		}
+		if (!next.command) {
+			delete next.command;
+		}
+		if (next.graceful_timeout_secs === undefined) {
+			delete next.graceful_timeout_secs;
+		}
+		return next;
+	},
+
+	/**
+	 * Changes the method, command or signal of an overlay. A stop method replaces all of them at once, so the first change
+	 * starts from what is inherited.
+	 */
+	setOverlayStop(overlay: Overlay, inherited: Stop, changes: Pick<Stop, "method" | "command" | "signal">): Overlay {
+		const { graceful_timeout_secs: _timeout, ...base } = inherited;
+		const current = overlay.stop?.method ? overlay.stop : { ...base, ...overlay.stop };
+		return { ...overlay, stop: DefinitionEdit.changeStop(current, changes) };
+	},
+
+	/** Drops the overlay's stop method with its command and signal; its time limit stays. */
+	resetOverlayStopMethod(overlay: Overlay): Overlay {
+		const { stop, ...rest } = overlay;
+		const timeout = stop?.graceful_timeout_secs;
+		return timeout === undefined ? (rest as Overlay) : { ...overlay, stop: { graceful_timeout_secs: timeout } };
+	},
+
+	setOverlayStopTimeout(overlay: Overlay, seconds: number | undefined): Overlay {
+		const { stop, ...rest } = overlay;
+		const next = DefinitionEdit.changeStop(stop ?? {}, { graceful_timeout_secs: seconds });
+		return Object.keys(next).length === 0 ? (rest as Overlay) : { ...overlay, stop: next };
+	},
+
+	/** Sets one system's text of a per-system field; an empty text removes it, and a field without texts is left out. */
+	setPerSystem(definition: Definition, field: "profile_folder" | "steam_branch", os: OsName, text: string): Definition {
+		const next: PerSystem = { ...definition[field] };
+		if (text === "") {
+			delete next[os];
+		} else {
+			next[os] = text;
+		}
+		const { [field]: _previous, ...rest } = definition;
+		return Object.keys(next).length === 0 ? (rest as Definition) : { ...definition, [field]: next };
+	},
+
 	optionState(overlay: Overlay, stepKey: string, optionKey: string): boolean | undefined {
 		return overlay.launch.find((patch) => patch.step === stepKey)?.options?.[optionKey];
 	},
@@ -357,10 +436,17 @@ export interface ParsedIssue {
 	text: string;
 }
 
-/** Reads `location: message` from a validation answer, including the "N validation issue(s); first: ..." summary form. */
+/** Reads every `location: message` of a validation answer, including the "N validation issue(s): ...; ..." summary form. */
+export function parseIssues(message: string): ParsedIssue[] {
+	const body = message.trim().replace(/^(?:\d+ validation issues?\(s\)(?:; first)?: |invalid definition at )/, "");
+	return body.split(/; (?=[A-Za-z_]\w*(?:\[\d+\]|\.\w+)*: )/).flatMap((part) => {
+		const match = /^([A-Za-z_]\w*(?:\[\d+\]|\.\w+)*): (.+)$/s.exec(part);
+		return match?.[1] && match[2] ? [{ location: match[1], text: match[2] }] : [];
+	});
+}
+
 export function parseIssue(message: string): ParsedIssue | null {
-	const match = /^(?:\d+ validation issues?\(s\); first: )?([A-Za-z_][\w]*(?:\[\d+\]|\.[A-Za-z_][\w]*)*): (.+)$/s.exec(message.trim());
-	return match?.[1] && match[2] ? { location: match[1], text: match[2] } : null;
+	return parseIssues(message)[0] ?? null;
 }
 
 /** The row id of the item a location such as `resources[1].items[0].value` points at, when it exists in `definition`. */

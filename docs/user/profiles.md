@@ -52,11 +52,32 @@ Some settings and options say **Left out while its password or limit is not set*
 
 A game can have up to 4 steps per operating system. They stop in reverse order
 
+## Change how a server stops
+
+Under **Stop** on the **Startup** tab:
+
+| Field | What it does |
+| --- | --- |
+| **Stop method** | **Signal** asks the process to end. **Console command** and **RCON command** send **Stop command** first |
+| **Stop signal** | The signal on Linux, SIGTERM or SIGINT (Ctrl+C) |
+| **Stop time limit (seconds)** | How long the server gets before it is killed, 1 to 3600. Empty means 60 on a default profile, and the game's value on a shared one |
+
+On a shared profile, **Reset stop method** returns to the game's method. Changing the method, command or signal there needs `settings.manage`; every editor of the profile can change the time limit
+
+## Set the profile folder and Steam branch
+
+Both are on the **Startup** tab of a default profile, per operating system:
+
+- **Profile folder**: a folder inside the server folder that the game gets as its user profile, for games that keep saves or settings there
+- **Steam branch**: the public branch to install from, for Steam games only. Empty installs the default branch. Installed servers move to it with their next update, and the game may not read the saves of another branch
+
+See [game definitions](../dev/game-definitions.md#user-profile-of-the-game)
+
 ## Edit files and JSON
 
 The **Expert** tab of a default profile adds and removes managed files with **Add resource**, and has an editor for the whole document. Choose **Apply JSON to the draft**, then **Save**
 
-For changes the other tabs do not offer, such as another program, arguments, environment variables or stop command for one group of servers, edit the document of a shared profile. The format is in [game definitions](../dev/game-definitions.md#layering). These changes need `settings.manage`
+For changes the other tabs do not offer, such as another program, arguments or environment variables for one group of servers, edit the document of a shared profile. The format is in [game definitions](../dev/game-definitions.md#layering). These changes need `settings.manage`
 
 ## Games that follow the catalog
 

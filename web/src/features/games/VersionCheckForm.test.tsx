@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Toaster } from "@/components/ui";
+import { ApiError } from "@/lib/api/errors";
 import { gamesApi, type VersionCheck } from "./api";
 import { VersionCheckForm } from "./VersionCheckForm";
 
@@ -29,8 +30,8 @@ const CHECK: VersionCheck = {
 	updated_at: "2026-01-01T00:00:00Z",
 };
 
-async function renderForm() {
-	vi.spyOn(gamesApi, "versionCheck").mockResolvedValue(CHECK);
+async function renderForm(check: VersionCheck = CHECK) {
+	vi.spyOn(gamesApi, "versionCheck").mockResolvedValue(check);
 	const save = vi.spyOn(gamesApi, "saveVersionCheck").mockResolvedValue(CHECK);
 	render(
 		<QueryClientProvider client={new QueryClient()}>
@@ -58,5 +59,21 @@ describe("VersionCheckForm", () => {
 		await userEvent.click(submit);
 		await waitFor(() => expect(save).toHaveBeenCalled());
 		expect(save.mock.calls[0]?.[1].config.values).toEqual({ ...CHECK.config.values, loader: "" });
+	});
+
+	it("opens Advanced when one of its fields has a value", async () => {
+		await renderForm();
+		expect(screen.getByRole("button", { name: "Advanced" })).toHaveAttribute("aria-expanded", "true");
+	});
+
+	it("keeps Advanced closed without values and opens it for a refused field", async () => {
+		const config = { url: "https://www.example.com/v", version_selector: ".", hash_algo: "sha256" as const };
+		const { save, submit } = await renderForm({ ...CHECK, auto_fetch: false, config: config as VersionCheck["config"] });
+		const advanced = screen.getByRole("button", { name: "Advanced" });
+		expect(advanced).toHaveAttribute("aria-expanded", "false");
+		save.mockRejectedValue(new ApiError(400, "validation", "config.hash_selector: not a JSONPath", "r1"));
+		await userEvent.click(submit);
+		await waitFor(() => expect(advanced).toHaveAttribute("aria-expanded", "true"));
+		expect(screen.getByLabelText("Hash selector")).toHaveAccessibleDescription(/not a JSONPath/);
 	});
 });

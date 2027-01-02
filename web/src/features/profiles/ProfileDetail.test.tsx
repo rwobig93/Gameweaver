@@ -221,4 +221,53 @@ describe("ProfileDetail", () => {
 		expect(screen.queryByRole("button", { name: "Add launch step" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Move game up" })).toBeDisabled();
 	});
+
+	it("saves the stop settings and the profile folder, and keeps what the form does not show", async () => {
+		const stop = { method: "stdin", command: "quit", before: ["save"], graceful_timeout_secs: 30 };
+		const definition = { ...DEFINITION, stop, mods: { kept: true } };
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile({ definition: definition as never }));
+		const save = vi.spyOn(profilesApi, "save").mockResolvedValue(profile({ version: 4 }));
+		await renderDetail("startup");
+		await userEvent.type(await screen.findByLabelText("Stop command"), " now");
+		await userEvent.type(screen.getByLabelText("Profile folder on Linux"), "data");
+		expect(screen.queryByLabelText("Steam branch on Linux")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+		expect(save.mock.calls[0]?.[1].document).toEqual({ ...definition, stop: { ...stop, command: "quit now" }, profile_folder: { linux: "data" } });
+	});
+
+	it("offers the Steam branch for a Steam game and shows a refusal at its field", async () => {
+		vi.mocked(gamesApi.get).mockResolvedValue({ id: "g1", name: "Minecraft", source_kind: "steam" } as never);
+		vi.spyOn(profilesApi, "get").mockResolvedValue(profile());
+		vi.spyOn(profilesApi, "save").mockRejectedValue(new ApiError(400, "validation", "1 validation issue(s): steam_branch.linux: not a branch", "r4"));
+		await renderDetail("startup");
+		const branch = await screen.findByLabelText("Steam branch on Linux");
+		await userEvent.type(branch, "-x");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		await screen.findAllByText(/not a branch/);
+		expect(branch).toHaveAccessibleDescription(/not a branch/);
+	});
+
+	it.each([
+		{ session: fakeSession({ verbs: ["profile.edit"] }), locked: true },
+		{ session: fakeSession({ verbs: ["profile.edit", "settings.manage"] }), locked: false },
+	])("locks the stop method of a shared profile without settings.manage: $locked", async ({ session, locked }) => {
+		const shared = profile({ kind: "shared", definition: { schema_version: 1, resources: [], launch: [] } as never });
+		vi.spyOn(profilesApi, "get").mockResolvedValue(shared);
+		vi.spyOn(profilesApi, "preview").mockResolvedValue({
+			issues: [],
+			warnings: [],
+			resolved: { resources: [], launch: [], stop: { method: "stdin", command: "quit", graceful_timeout_secs: 30 } },
+		});
+		const save = vi.spyOn(profilesApi, "save").mockResolvedValue(shared);
+		await renderWithApp(<ProfileDetail profileId="p1" tab="startup" onTabChange={() => undefined} />, "/", session);
+		const command = await screen.findByLabelText("Stop command");
+		expect(command).toHaveValue("quit");
+		expect(command.hasAttribute("disabled")).toBe(locked);
+		expect(screen.queryByText(/needs the settings.manage permission/) !== null).toBe(locked);
+		await userEvent.type(screen.getByLabelText("Stop time limit (seconds)"), "45");
+		await userEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(save.mock.calls[0]?.[1].document).toMatchObject({ stop: { graceful_timeout_secs: 45 } });
+		expect(save.mock.calls[0]?.[1].document).not.toHaveProperty("stop.method");
+	});
 });

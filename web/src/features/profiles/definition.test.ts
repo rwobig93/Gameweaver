@@ -1,4 +1,4 @@
-import { type ConfigRow, DefinitionEdit, itemRowOfLocation, type LaunchStep, parseIssue } from "./definition";
+import { type ConfigRow, DefinitionEdit, itemRowOfLocation, type LaunchStep, parseIssue, parseIssues } from "./definition";
 
 const STEPS: LaunchStep[] = [
 	{ key: "web", os: "linux", executable: "web.sh", args: [], priority: 1 },
@@ -82,5 +82,48 @@ describe("server issue mapping", () => {
 		const definition = DefinitionEdit.asDefinition({ resources: [{ key: "a", kind: "config_file", content: "ini", items: [{ key: "x", value: "1" }] }] });
 		expect(itemRowOfLocation("resources[0].items[0].value", definition)).toBe(DefinitionEdit.rowId("a", { key: "x" }));
 		expect(itemRowOfLocation("resources[3].items[0].value", definition)).toBeNull();
+	});
+});
+
+describe("DefinitionEdit stop", () => {
+	const inherited = { method: "stdin" as const, command: "/stop", before: ["/save"], wait_secs: 5, graceful_timeout_secs: 90 };
+
+	it("drops what the chosen method does not take", () => {
+		expect(DefinitionEdit.changeStop(inherited, { method: "signal" })).toEqual({ method: "signal", graceful_timeout_secs: 90 });
+		expect(DefinitionEdit.changeStop({ method: "rcon", command: "quit", signal: "sigint" }, { method: "stdin" })).toEqual({
+			method: "stdin",
+			command: "quit",
+		});
+	});
+
+	it("starts an overlay from the inherited method and keeps its own time limit", () => {
+		const limited = DefinitionEdit.setOverlayStopTimeout(DefinitionEdit.emptyOverlay(), 30);
+		expect(limited.stop).toEqual({ graceful_timeout_secs: 30 });
+		const changed = DefinitionEdit.setOverlayStop(limited, inherited, { command: "/quit" });
+		expect(changed.stop).toEqual({ method: "stdin", command: "/quit", before: ["/save"], wait_secs: 5, graceful_timeout_secs: 30 });
+		const reset = DefinitionEdit.resetOverlayStopMethod(changed);
+		expect(reset.stop).toEqual({ graceful_timeout_secs: 30 });
+		expect(DefinitionEdit.setOverlayStopTimeout(reset, undefined)).not.toHaveProperty("stop");
+	});
+});
+
+describe("DefinitionEdit per-system texts", () => {
+	it("removes an emptied system and then the field, keeping the rest of the document", () => {
+		const definition = DefinitionEdit.asDefinition({ mods: { kept: true } });
+		const set = DefinitionEdit.setPerSystem(definition, "steam_branch", "linux", "beta");
+		expect(set.steam_branch).toEqual({ linux: "beta" });
+		expect(DefinitionEdit.setPerSystem(set, "steam_branch", "linux", "")).toEqual(definition);
+	});
+});
+
+describe("server issue lists", () => {
+	it("splits a summary into its locations and reads a parse error", () => {
+		expect(parseIssues("2 validation issue(s): stop.command: the stop command is empty; profile_folder.linux: use `/`")).toEqual([
+			{ location: "stop.command", text: "the stop command is empty" },
+			{ location: "profile_folder.linux", text: "use `/`" },
+		]);
+		expect(parseIssues("invalid definition at stop.graceful_timeout_secs: invalid value")).toEqual([
+			{ location: "stop.graceful_timeout_secs", text: "invalid value" },
+		]);
 	});
 });
