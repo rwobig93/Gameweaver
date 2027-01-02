@@ -4,15 +4,15 @@
 
 Run game servers on your own Windows and Linux machines, and manage them all from one web page.
 
-Gameweaver is a ground-up rebuild of the [original C# and Blazor version](https://github.com/rwobig93/GameWeaver-OG).
+Gameweaver is a ground-up rebuild of the [original C# and Blazor version](https://github.com/rwobig93/GameWeaver-OG) in Rust with a React frontend.
 
 The game pictures in these screenshots are placeholders drawn for the demo, out of respect for the owners of the real artwork. In Gameweaver, pictures come from Steam or are uploaded by the users of your server.
 
 | All your servers on one page | One game server |
 | --- | --- |
 | [![Dashboard with server counts, open problems and four favorite servers](docs/images/screenshots/overview-dashboard.png)](docs/screenshots.md) | [![Page of a running game server with its details and ports](docs/images/screenshots/overview-server.png)](docs/screenshots.md) |
-| **Live console** | **Light theme** |
-| [![Console of a game server with live output and a command box](docs/images/screenshots/overview-console.png)](docs/screenshots.md) | [![The same dashboard in the light theme](docs/images/screenshots/overview-light.png)](docs/screenshots.md) |
+| **Live console** | **Backups** |
+| [![Console of a game server with live output and a command box](docs/images/screenshots/overview-console.png)](docs/screenshots.md) | [![Backups tab with five backups and a schedule](docs/images/screenshots/user-backups.png)](docs/screenshots.md) |
 
 See more in the [screenshot gallery](docs/screenshots.md).
 
