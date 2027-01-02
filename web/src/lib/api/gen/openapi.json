@@ -20673,7 +20673,7 @@
 					},
 					"enabled": {
 						"type": "boolean",
-						"description": "The hourly job runs the check."
+						"description": "The hourly job runs the check while the game has a server."
 					}
 				},
 				"additionalProperties": false
@@ -20681,7 +20681,7 @@
 			"CheckView": {
 				"type": "object",
 				"description": "The version check of a game and how its last run went.",
-				"required": ["enabled", "auto_fetch", "allowed_download_hosts", "config", "last_checked_at", "last_error", "updated_at"],
+				"required": ["enabled", "has_server", "auto_fetch", "allowed_download_hosts", "config", "last_checked_at", "last_error", "updated_at"],
 				"properties": {
 					"allowed_download_hosts": {
 						"type": "array",
@@ -20700,7 +20700,11 @@
 					},
 					"enabled": {
 						"type": "boolean",
-						"description": "The hourly job runs the check."
+						"description": "The hourly job runs the check while the game has a server."
+					},
+					"has_server": {
+						"type": "boolean",
+						"description": "The game has a server; without one nothing is checked or downloaded."
 					},
 					"last_checked_at": {
 						"type": ["string", "null"],

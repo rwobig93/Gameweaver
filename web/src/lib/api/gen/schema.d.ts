@@ -4644,7 +4644,7 @@ export interface components {
 			auto_fetch?: boolean;
 			/** @description What to fetch. */
 			config: components["schemas"]["VersionCheckConfig"];
-			/** @description The hourly job runs the check. */
+			/** @description The hourly job runs the check while the game has a server. */
 			enabled: boolean;
 		};
 		/** @description The version check of a game and how its last run went. */
@@ -4655,8 +4655,10 @@ export interface components {
 			auto_fetch: boolean;
 			/** @description What to fetch and select. */
 			config: components["schemas"]["VersionCheckConfig"];
-			/** @description The hourly job runs the check. */
+			/** @description The hourly job runs the check while the game has a server. */
 			enabled: boolean;
+			/** @description The game has a server; without one nothing is checked or downloaded. */
+			has_server: boolean;
 			/** @description When the last check ran. */
 			last_checked_at: string | null;
 			/** @description Why the last check failed; empty when it did not. */
