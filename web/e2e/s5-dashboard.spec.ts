@@ -18,6 +18,8 @@ test.describe("dashboard", () => {
 	});
 
 	test("every tile opens a list with as many entries as it says", async ({ page }) => {
+		// Eight lists, each compiled by the dev server on its first visit
+		test.slow();
 		const world = new World(page);
 		for (const [index, state] of ["stopped", "crashed", "failed", "installing"].entries()) {
 			world.servers.push(world.makeServer(`Extra ${state}`, state, `00000000-0000-4000-8000-0000000000e${index}`));
@@ -38,10 +40,11 @@ test.describe("dashboard", () => {
 			{ label: "Running activities", count: 1, entries: activities },
 			{ label: "Failed activities", count: 1, entries: activities },
 		];
+		await page.goto("/");
 		for (const tile of tiles) {
-			await page.goto("/");
 			await page.getByRole("link", { name: `${tile.count} ${tile.label}` }).click();
 			await expect(tile.entries).toHaveCount(tile.count);
+			await page.goBack();
 		}
 		expect(world.unhandled).toEqual([]);
 	});

@@ -91,7 +91,7 @@ test.describe("Gamer Mode", () => {
 			.filter({ has: page.getByRole("link", { name }) })
 			.first();
 	const heading = (page: Page) => page.getByRole("heading", { name: "Your servers" });
-	const tile = (page: Page) => page.getByRole("list", { name: "Summary" }).getByRole("listitem").first().locator("> div");
+	const tile = (page: Page) => page.getByRole("list", { name: "Summary" }).getByRole("link").first();
 
 	/** What the browser draws for the element, its ring and halo, and its title. */
 	const look = (target: Locator) =>
@@ -147,6 +147,12 @@ test.describe("Gamer Mode", () => {
 		const ring = () => tile(page).evaluate((element) => getComputedStyle(element, "::after").animationName);
 		expect(await ring()).toBe("none");
 		await tile(page).hover();
+		expect(await ring()).toBe("rainbow-rotate");
+
+		// A keyboard reaches the tile itself, as it is the link
+		await page.mouse.move(0, 0);
+		expect(await ring()).toBe("none");
+		await tile(page).focus();
 		expect(await ring()).toBe("rainbow-rotate");
 
 		await page.emulateMedia({ reducedMotion: "reduce" });

@@ -226,16 +226,30 @@ test.describe("app shell", () => {
 				.evaluateAll((list) => list.map((icon) => `${icon.getBoundingClientRect().x},${icon.getBoundingClientRect().y}`));
 		const transitions = (page: Page) => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition).length);
 
-		/** Stops the width transition halfway, so the moving rail can be inspected. */
-		const holdHalfway = (page: Page) =>
-			rail(page).evaluate((element) => {
-				const [transition] = element.getAnimations();
-				if (!transition) {
-					throw new Error("the rail has no transition");
-				}
-				transition.pause();
-				transition.currentTime = 100;
+		/**
+		 * Clicks the toggle and stops the rail's transitions halfway, so the moving rail can be inspected. The page itself
+		 * stops them as they start: one round trip from here can outlast all 225 ms.
+		 */
+		const toggleAndHoldHalfway = async (page: Page) => {
+			await rail(page).evaluate((element) => {
+				element.removeAttribute("data-held");
+				const hold = (event: Event) => {
+					if (event.target !== element || (event as TransitionEvent).propertyName !== "width") {
+						return;
+					}
+					element.removeEventListener("transitionrun", hold);
+					// The labels hide by a transition of their own
+					for (const transition of element.getAnimations({ subtree: true })) {
+						transition.pause();
+						transition.currentTime = 100;
+					}
+					element.setAttribute("data-held", "");
+				};
+				element.addEventListener("transitionrun", hold);
 			});
+			await toggle(page).click();
+			await expect(rail(page), "the rail has no transition").toHaveAttribute("data-held");
+		};
 		const finish = (page: Page) =>
 			page.evaluate(() => {
 				for (const animation of document.getAnimations()) {
@@ -261,8 +275,7 @@ test.describe("app shell", () => {
 			const label = rail(page).getByText("Dashboard", { exact: true });
 			await expect(label).toBeHidden();
 
-			await toggle(page).click();
-			await holdHalfway(page);
+			await toggleAndHoldHalfway(page);
 			const halfway = (await width(page)) ?? 0;
 			expect(halfway).toBeGreaterThan(58);
 			expect(halfway).toBeLessThan(220);
@@ -276,8 +289,7 @@ test.describe("app shell", () => {
 			await expect(toggle(page)).toBeFocused();
 			await expect(rail(page).getByRole("link", { name: "Dashboard" })).toBeVisible();
 
-			await toggle(page).click();
-			await holdHalfway(page);
+			await toggleAndHoldHalfway(page);
 			await expect(label).toBeVisible();
 			expect(await icons(page)).toEqual(before);
 			await finish(page);
@@ -321,6 +333,8 @@ test.describe("app shell", () => {
 					await page.addInitScript(() => window.localStorage.setItem("gw.motion", "reduced"));
 				}
 				await open(page);
+				// A transition could be over before the count below, so its absence shows in the style first
+				await expect(rail(page)).toHaveCSS("transition-duration", "0s");
 				await toggle(page).click();
 				expect(await transitions(page)).toBe(0);
 				expect(await width(page)).toBe(220);
