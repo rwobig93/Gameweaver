@@ -6,13 +6,16 @@
 
 use crate::{auth_support, authz, harness, woven_support};
 
+use std::future::Future;
 use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
 
 use auth_support::Call;
 use authz::{Who, World};
 use axum::http::{Method, StatusCode};
 use gw_db::Db;
-use gw_db::repo::backups::{BackupRepo, BackupRow, SqlBackupRepo};
+use gw_db::repo::backups::{BackupRepo, BackupRow, BackupScheduleRow, SqlBackupRepo};
 use gw_db::repo::commands::{CommandRepo, SUCCEEDED, SqlCommandRepo};
 use gw_db::repo::game_servers::{GameServerRepo, GameServerRow, SqlGameServerRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
@@ -20,12 +23,13 @@ use gw_db::repo::hosts::{HostHello, HostTelemetryRepo, SqlHostRepo};
 use gw_db::repo::profiles::{ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_protocol::command::CommandKind;
 use gw_protocol::event::ResultData;
+use gw_server::jobs::{JobContext, Progress, SystemClock};
 use gw_server::rbac::Level;
 use gw_server::servers::backups::BackupService;
 use gw_server::woven::commands::Finished;
 use harness::with_each_backend;
 use serde_json::{Value, json};
-use woven_support::rig;
+use woven_support::{exec, rig};
 
 const GAME: &str = "00000000-0000-7000-8000-0000000000bb";
 const OLD: &str = "2020-01-01T00:00:00.000Z";
@@ -884,6 +888,121 @@ async fn the_save_commands_of_named_steps_need_a_woven_that_knows_them() {
                 assert_eq!(plan.quiesce.unwrap().steps, ["caves", "surface"]);
             }
             rig.world.app.state.shutdown.cancel();
+        })
+    })
+    .await;
+}
+
+/// Run `work` for at most `steps` steps and then drop it, as the end of a process does.
+async fn stop_after<T>(steps: usize, work: impl Future<Output = T>) -> Option<T> {
+    let mut work = std::pin::pin!(work);
+    let mut left = steps;
+    std::future::poll_fn(|cx| {
+        if left == 0 {
+            return Poll::Ready(None);
+        }
+        left -= 1;
+        match work.as_mut().poll(cx) {
+            Poll::Ready(done) => Poll::Ready(Some(done)),
+            Poll::Pending if left == 0 => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        }
+    })
+    .await
+}
+
+fn schedule_due(server: &str, due: &str) -> BackupScheduleRow {
+    BackupScheduleRow {
+        server_id: server.to_owned(),
+        cron: Some("0 4 * * *".into()),
+        keep_last: 7,
+        pre_update: false,
+        next_run_at: Some(due.to_owned()),
+        last_run_at: None,
+        updated_at: OLD.into(),
+    }
+}
+
+fn job() -> JobContext {
+    JobContext {
+        run_id: "test".into(),
+        cancel: tokio_util::sync::CancellationToken::new(),
+        progress: Progress::detached(),
+        input: Value::Null,
+        clock: Arc::new(SystemClock),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_at_any_point_neither_loses_nor_repeats_a_scheduled_backup() {
+    with_each_backend(|db, _| {
+        Box::pin(async move {
+            let rig = Rig::new(db.clone()).await;
+            let own = rig.world.entities.server_own.clone();
+            let (backups, repo) = (rig.backups(), SqlBackupRepo::new(db.clone()));
+            let servers = Arc::clone(rig.world.app.state.servers().unwrap());
+            let (mut before, mut stopped_early) = (0, 0);
+            for steps in 1..1000 {
+                let due = format!("2021-01-01T00:00:00.{steps:03}Z");
+                repo.put_schedule(&schedule_due(&own, &due)).await.unwrap();
+                let job = job();
+                let run = Box::pin(backups.run_due(&servers, &job));
+                let done = stop_after(steps, run).await;
+                // A commit that was sent can still arrive.
+                let mut tries = 0;
+                let (queued, open) = loop {
+                    let schedule = repo.schedule(&own).await.unwrap().unwrap();
+                    let open = schedule.next_run_at.as_deref() == Some(due.as_str());
+                    let queued = repo.for_source(&own).await.unwrap().len() - before;
+                    if queued == usize::from(!open) || tries == 20 {
+                        break (queued, open);
+                    }
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                };
+                assert_eq!(queued, usize::from(!open), "stopped after {steps} steps");
+                before += queued;
+                if let Some(done) = done {
+                    assert_eq!((done.unwrap(), open), (1, false));
+                    assert!(stopped_early > 0);
+                    return;
+                }
+                stopped_early += 1;
+            }
+            panic!("the run never ends");
+        })
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_runs_at_once_queue_a_scheduled_backup_once() {
+    with_each_backend(|db, _| {
+        Box::pin(async move {
+            let rig = Rig::new(db.clone()).await;
+            let own = rig.world.entities.server_own.clone();
+            let (backups, repo) = (rig.backups(), SqlBackupRepo::new(db.clone()));
+            let servers = Arc::clone(rig.world.app.state.servers().unwrap());
+            for round in 1..=5 {
+                repo.put_schedule(&schedule_due(&own, OLD)).await.unwrap();
+                let (one, two) = (job(), job());
+                let (one, two) = tokio::join!(
+                    backups.run_due(&servers, &one),
+                    backups.run_due(&servers, &two)
+                );
+                assert_eq!(one.unwrap() + two.unwrap(), 1, "round {round}");
+                assert_eq!(repo.for_source(&own).await.unwrap().len(), round);
+            }
+
+            // One that cannot be queued is over as well.
+            let other = rig.world.entities.server_other.clone();
+            let sql = "UPDATE game_servers SET actual_state = $1 WHERE id = $2";
+            exec(&db, sql, sql, "not_installed", &other).await;
+            repo.put_schedule(&schedule_due(&other, OLD)).await.unwrap();
+            assert_eq!(backups.run_due(&servers, &job()).await.unwrap(), 0);
+            let schedule = repo.schedule(&other).await.unwrap().unwrap();
+            assert_ne!(schedule.next_run_at.as_deref(), Some(OLD));
+            assert!(schedule.last_run_at.is_some());
         })
     })
     .await;

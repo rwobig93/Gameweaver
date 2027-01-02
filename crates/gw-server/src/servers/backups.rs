@@ -25,7 +25,7 @@ use gw_db::repo::backups::{
 use gw_db::repo::commands::{CANCELED, CommandRepo, EXPIRED, FAILED, SUCCEEDED};
 use gw_db::repo::game_servers::{GameServerRepo, GameServerRow};
 use gw_db::repo::hosts::{HostRepo, SqlHostRepo};
-use gw_db::{Db, DbError};
+use gw_db::{Db, DbError, Tx};
 use gw_gamedef::backup::BackupSpec;
 use gw_protocol::backup::{
     BackupPlan, BackupSkipped, BackupUnsent, MAX_BACKUP_CHUNK_BYTES, MAX_BACKUP_INCLUDES, Quiesce,
@@ -121,6 +121,25 @@ pub struct ScheduleChange {
     pub keep_last: i64,
     /// Take a backup before every update.
     pub pre_update: bool,
+}
+
+/// One run of a backup schedule.
+#[derive(Debug, Clone)]
+struct DueRun {
+    server_id: String,
+    /// The time the schedule gave for it.
+    due: String,
+    at: String,
+    next: Option<String>,
+}
+
+impl DueRun {
+    /// Record the run; `false` when it is not due any more.
+    async fn mark_in(&self, tx: &mut Tx, repo: &SqlBackupRepo) -> Result<bool, DbError> {
+        let next = self.next.as_deref();
+        repo.mark_run_in(tx, &self.server_id, &self.due, &self.at, next)
+            .await
+    }
 }
 
 /// The backups feature, attached to [`ServerService`].
@@ -350,6 +369,25 @@ impl BackupService {
         note: &str,
         ip: Option<IpAddr>,
     ) -> Result<BackupRow, ApiError> {
+        self.queue(servers, authz, origin, row, kind, note, ip, None)
+            .await?
+            .ok_or_else(|| ApiError::internal(anyhow::anyhow!("the backup was not queued")))
+    }
+
+    /// [`Self::create_for`], together with recording the scheduled run it is for. `None` when that
+    /// run is not due any more; nothing is queued then.
+    #[allow(clippy::too_many_arguments)]
+    async fn queue(
+        &self,
+        servers: &ServerService,
+        authz: Option<&Authz>,
+        origin: Option<&CommandActor>,
+        row: &GameServerRow,
+        kind: BackupKind,
+        note: &str,
+        ip: Option<IpAddr>,
+        due: Option<DueRun>,
+    ) -> Result<Option<BackupRow>, ApiError> {
         if let Some(authz) = authz.filter(|_| kind != BackupKind::PreUpdate) {
             authz.authorize(Verb::ServerBackup, Some(&scope_of(row)))?;
         }
@@ -429,15 +467,25 @@ impl BackupService {
             prepared.clone(),
             backup.clone(),
         );
-        self.db
+        let queued = self
+            .db
             .tx(move |tx| {
                 Box::pin(async move {
+                    if let Some(due) = &due
+                        && !due.mark_in(tx, &repo).await?
+                    {
+                        return Ok(false);
+                    }
                     repo.insert_in(tx, &stored).await?;
-                    commands.insert_in(tx, &insert).await
+                    commands.insert_in(tx, &insert).await?;
+                    Ok(true)
                 })
             })
             .await
             .map_err(ApiError::internal)?;
+        if !queued {
+            return Ok(None);
+        }
         self.commands().enqueued(&prepared);
         let mut event = AuditEvent::new("backup.create", audit_by)
             .target("backup", &backup.id)
@@ -450,7 +498,7 @@ impl BackupService {
             event = event.ip(ip);
         }
         self.auth.audit(event);
-        Ok(backup)
+        Ok(Some(backup))
     }
 
     /// Queue a restore of `backup` into `target`; returns the restore activity's id.
@@ -702,7 +750,9 @@ impl BackupService {
     }
 
     /// Take the backups whose schedule is due for the run `job`; returns how many were queued.
-    /// The ones that are left when the run is canceled stay due.
+    /// The ones that are left when the run is canceled stay due. A run of a schedule is recorded in
+    /// the transaction that queues its backup, so a stop at any point neither loses it nor queues
+    /// it twice; one that cannot be queued is recorded as well and not tried again.
     pub async fn run_due(&self, servers: &ServerService, job: &JobContext) -> Result<u32, DbError> {
         let at = job.clock.now();
         let due = self.repo.due(&stamp(at)).await?;
@@ -721,27 +771,45 @@ impl BackupService {
                 .cron
                 .as_deref()
                 .and_then(|cron| next_run(cron, &self.tz, at).ok().flatten());
-            self.repo
-                .mark_run(&schedule.server_id, &stamp(at), next.as_deref())
-                .await?;
-            let Ok(row) = servers.find(&schedule.server_id).await else {
+            let Some(was_due) = schedule.next_run_at else {
                 continue;
             };
+            let run = DueRun {
+                server_id: schedule.server_id,
+                due: was_due,
+                at: stamp(at),
+                next,
+            };
+            let Ok(row) = servers.find(&run.server_id).await else {
+                self.mark(run).await?;
+                continue;
+            };
+            let (kind, due) = (BackupKind::Scheduled, Some(run.clone()));
             match self
-                .create(servers, None, &row, BackupKind::Scheduled, "", None)
+                .queue(servers, None, None, &row, kind, "", None, due)
                 .await
             {
-                Ok(_) => {
+                Ok(None) => {}
+                Ok(Some(_)) => {
                     queued += 1;
                     progress.info(&format!("queued a backup of {}", row.name));
                 }
                 Err(error) => {
                     progress.warn(&format!("no backup of {}: {error}", row.name));
                     tracing::warn!(%error, server = %row.id, "a scheduled backup was not queued");
+                    self.mark(run).await?;
                 }
             }
         }
         Ok(queued)
+    }
+
+    async fn mark(&self, run: DueRun) -> Result<(), DbError> {
+        let repo = self.repo.clone();
+        self.db
+            .tx(move |tx| Box::pin(async move { run.mark_in(tx, &repo).await }))
+            .await?;
+        Ok(())
     }
 
     /// Take a pre-update backup of `row` when its settings ask for one. A game that names no

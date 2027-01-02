@@ -190,13 +190,17 @@ pub trait BackupRepo: Send + Sync {
         &self,
         now: &str,
     ) -> impl Future<Output = Result<Vec<BackupScheduleRow>, DbError>> + Send;
-    /// Record a scheduled run of `server_id` at `at` and its next run.
-    fn mark_run(
+    /// Record the scheduled run of `server_id` that was due at `due`: it ran at `at`, and when the
+    /// next one is. `false` without a change when that run is not due any more, because it was
+    /// recorded already or the schedule changed.
+    fn mark_run_in(
         &self,
+        tx: &mut Tx,
         server_id: &str,
+        due: &str,
         at: &str,
         next_run_at: Option<&str>,
-    ) -> impl Future<Output = Result<(), DbError>> + Send;
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
 }
 
 /// [`BackupRepo`] on the configured SQLite or PostgreSQL database.
@@ -283,7 +287,7 @@ mod sql {
          AND next_run_at <= $1 ORDER BY next_run_at, server_id"
     );
     pub const MARK_RUN: &str = "UPDATE backup_schedules SET last_run_at = $2, next_run_at = $3 \
-        WHERE server_id = $1";
+        WHERE server_id = $1 AND next_run_at = $4";
 }
 
 macro_rules! read {
@@ -488,19 +492,22 @@ impl BackupRepo for SqlBackupRepo {
             .await?))
     }
 
-    async fn mark_run(
+    async fn mark_run_in(
         &self,
+        tx: &mut Tx,
         server_id: &str,
+        due: &str,
         at: &str,
         next_run_at: Option<&str>,
-    ) -> Result<(), DbError> {
-        on_writer!(&self.db, |p| sqlx::query(sql::MARK_RUN)
+    ) -> Result<bool, DbError> {
+        let marked = in_tx!(tx, |c| sqlx::query(sql::MARK_RUN)
             .bind(server_id)
             .bind(at)
             .bind(next_run_at)
-            .execute(p)
+            .bind(due)
+            .execute(c)
             .await?
             .rows_affected());
-        Ok(())
+        Ok(marked > 0)
     }
 }
