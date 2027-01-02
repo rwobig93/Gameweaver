@@ -593,3 +593,67 @@ async fn a_game_cannot_lose_the_system_of_a_host_with_its_servers() {
     })
     .await;
 }
+
+repo_suite!(only_games_with_a_server_are_checked, |db: Db| async move {
+    use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo, VersionCheckRow};
+
+    let (repo, files) = (
+        SqlGameServerRepo::new(db.clone()),
+        SqlGameFileRepo::new(db.clone()),
+    );
+    let f = fixture(&db).await;
+    let set = async |enabled: bool| {
+        let (write, row) = (
+            files.clone(),
+            VersionCheckRow {
+                game_id: f.game.clone(),
+                enabled,
+                auto_fetch: false,
+                config_json: "{}".into(),
+                allowed_download_hosts: "[]".into(),
+                configured_by: None,
+                updated_at: T0.into(),
+                last_checked_at: None,
+                last_error: String::new(),
+            },
+        );
+        tx(&db, move |tx| {
+            Box::pin(async move { write.put_check_in(tx, &row).await })
+        })
+        .await
+        .expect("check");
+    };
+    // All three ways to ask agree.
+    let wanted = async || {
+        let all = files.wanted_checks().await.expect("all").len();
+        let one = files.wanted_check(&f.game).await.expect("one").is_some();
+        let (read, game) = (files.clone(), f.game.clone());
+        let inside = db
+            .tx(move |tx| Box::pin(async move { read.wanted_check_in(tx, &game).await }))
+            .await
+            .expect("in a transaction");
+        assert_eq!((all == 1, inside.is_some()), (one, one));
+        one
+    };
+    set(true).await;
+    assert!(!wanted().await && !files.has_server(&f.game).await.expect("none"));
+
+    let row = server(&f, "only", &profile(&db, &f.game, "server").await);
+    add(&db, &row).await.expect("server");
+    assert!(wanted().await && files.has_server(&f.game).await.expect("one"));
+    set(false).await;
+    assert!(!wanted().await && files.has_server(&f.game).await.expect("one"));
+    set(true).await;
+
+    let (write, id) = (repo.clone(), row.id.clone());
+    tx(&db, move |tx| {
+        Box::pin(async move { write.mark_deleting_in(tx, &id, false, None, T1).await })
+    })
+    .await
+    .expect("deleting");
+    assert!(!wanted().await, "a server that goes does not count");
+    repo.clear_deleting(&row.id, "uninstall_failed", T1)
+        .await
+        .expect("kept");
+    assert!(wanted().await, "a server whose removal failed counts again");
+});

@@ -69,6 +69,19 @@ describe("ActivityPage", () => {
 		expect(await axeViolations(view.container)).toEqual([]);
 	});
 
+	it("shows what a queued install waits for", async () => {
+		page([
+			row({ kind: "server_install", state: "queued", phase: "waiting_for_game_file", cancelable: true }),
+			row({ id: "a2", kind: "server_install", state: "queued", phase: "downloading_game_file", percent: 40, cancelable: true }),
+		]);
+		const rows = within(await screen.findByRole("list", { name: "Activity" }));
+		const steps = rows.getAllByRole("list", { name: "Phases" });
+		expect(steps[0]).toHaveTextContent("Waiting for game file");
+		expect(steps[1]).toHaveTextContent("Downloading game file");
+		expect(rows.getAllByRole("progressbar")[1]).toHaveAttribute("value", "40");
+		expect(rows.getAllByRole("button", { name: /^Cancel Server install/ })).toHaveLength(2);
+	});
+
 	it("sends the filters of the address and leaves short lookups out until asked", async () => {
 		router.search = { state: "failed", since: "24h" };
 		const { get } = page([]);

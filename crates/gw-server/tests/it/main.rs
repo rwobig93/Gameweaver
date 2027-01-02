@@ -90,6 +90,7 @@ mod servers_console;
 mod servers_console_steps;
 mod servers_desired_state;
 mod servers_files;
+mod servers_install_wait;
 mod servers_launch_values;
 mod servers_launch_values_capture;
 mod servers_manual_install;

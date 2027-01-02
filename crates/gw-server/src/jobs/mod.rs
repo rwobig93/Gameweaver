@@ -8,6 +8,7 @@
 
 pub mod builtin;
 pub mod clock;
+pub mod exclusive;
 pub mod filter;
 mod lease;
 mod live;
@@ -28,6 +29,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 pub use clock::{Clock, SystemClock, TokioClock};
+pub use exclusive::Exclusive;
 pub use filter::TextFilter;
 pub use lease::LeaseTimes;
 pub use progress::Progress;

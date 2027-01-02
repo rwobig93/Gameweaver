@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::authz::Who;
-use crate::game_files_api::{Reply, files, job, new_game, reply, run, send, serve, set_setting};
+use crate::game_files_api::{
+    Reply, files, give_server, job, new_game, reply, run, send, serve, set_setting,
+};
 use crate::harness::with_each_backend;
 use crate::woven_support::rig;
 
@@ -290,6 +292,7 @@ async fn a_download_is_checked_against_the_list_of_the_vendor() {
         let (world, settings) = rig(db.clone()).await;
         set_setting(&world, "net.allowed_private_hosts", json!(["127.0.0.1"])).await;
         let game = new_game(&world, "Listed").await;
+        give_server(&world, &game).await;
         let me = world.admin.0.id.clone();
         let job = job(&world, Arc::clone(&settings)).with_fetcher(Fetcher::new().with_plain_http());
 
@@ -377,6 +380,7 @@ async fn each_system_gets_its_own_file() {
         let (world, settings) = rig(db.clone()).await;
         set_setting(&world, "net.allowed_private_hosts", json!(["127.0.0.1"])).await;
         let game = new_game(&world, "Two systems").await;
+        give_server(&world, &game).await;
         let me = world.admin.0.id.clone();
         let job = job(&world, Arc::clone(&settings)).with_fetcher(Fetcher::new().with_plain_http());
         // One asset per system, as TShock and BeamMP publish them. The digest of the Linux one
@@ -502,6 +506,7 @@ async fn without_a_hash_a_new_version_is_only_announced() {
         let (world, settings) = rig(db.clone()).await;
         set_setting(&world, "net.allowed_private_hosts", json!(["127.0.0.1"])).await;
         let game = new_game(&world, "Announced").await;
+        give_server(&world, &game).await;
         let port = serve(|_, _| reply(json!({ "v": "1.5" }).to_string())).await;
         let mut config = config(port, "/v", "$.v");
         config.download_url_template = Some(at(port, "/game-{version}.zip"));
@@ -553,6 +558,7 @@ async fn a_file_for_one_system_does_not_stand_for_the_one_for_all() {
         let (world, settings) = rig(db.clone()).await;
         set_setting(&world, "net.allowed_private_hosts", json!(["127.0.0.1"])).await;
         let game = new_game(&world, "One for all").await;
+        give_server(&world, &game).await;
         stored(&db, &game, "1.5", "windows").await;
         let hash = sha256(PACKAGE);
         let port = serve(move |_, path| match path {
@@ -585,6 +591,7 @@ async fn a_version_that_every_system_has_is_not_announced_again() {
         set_setting(&world, "net.allowed_private_hosts", json!(["127.0.0.1"])).await;
         // Only for Linux.
         let game = new_game(&world, "Known").await;
+        give_server(&world, &game).await;
         stored(&db, &game, "1.5", "linux").await;
         // The last file somebody uploaded was an older one for another system.
         let (games, id) = (SqlGameRepo::new(db.clone()), game.clone());

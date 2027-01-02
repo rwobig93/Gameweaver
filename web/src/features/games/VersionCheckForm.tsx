@@ -346,6 +346,11 @@ function Form({ gameId, initial }: { gameId: string; initial: VersionCheck | nul
 						/>
 					</Stack>
 				</Section>
+				{initial?.enabled && !initial.has_server ? (
+					<Alert tone="info" role="note">
+						Checked once the game has a server
+					</Alert>
+				) : null}
 				{initial?.last_error ? (
 					<Alert tone="warning" role="note">
 						Last check failed: {initial.last_error}

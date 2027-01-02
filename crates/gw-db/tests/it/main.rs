@@ -28,6 +28,7 @@ mod grants_repo;
 mod host_metrics_repo;
 mod hosts_enroll_repo;
 mod identity_links_repo;
+mod install_waits_repo;
 mod invitations_repo;
 mod ip_rules_repo;
 mod job_run_log_repo;

@@ -25,6 +25,7 @@ use gw_db::repo::game_servers::{
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::grants::{GrantRepo, SqlGrantRepo};
 use gw_db::repo::hosts::{HostRepo, HostRow, SqlHostRepo};
+use gw_db::repo::install_waits::{InstallWaitRepo, SqlInstallWaitRepo};
 use gw_db::repo::profiles::{KIND_SERVER, KIND_SHARED, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_db::repo::secrets::SecretRow;
 use gw_db::{Db, DbError, Tx};
@@ -44,6 +45,7 @@ use super::desired_state::{DesiredStateSource, SourceFuture};
 use super::events;
 use super::host_profile::{StartWith, archive_folder_on, definition_hash, paths_on};
 use super::install_plan;
+use super::install_wait::{self, InstallWaits};
 use super::license::License;
 use super::limits::{ServerLimits, host_memory_bytes};
 use super::required_values::{check_chosen, check_text, needs};
@@ -410,6 +412,8 @@ pub struct ServerService {
     pub files: Arc<super::files::FileTransfers>,
     /// Live and rolled-up resource use of every server.
     pub metrics: super::metrics::ServerTelemetry,
+    /// Installs that wait for the file of their game.
+    pub install_waits: InstallWaits,
 }
 
 impl fmt::Debug for ServerService {
@@ -508,6 +512,12 @@ impl ServerService {
             )),
         );
         let settings = state.settings.clone();
+        let install_waits = InstallWaits::new(
+            db.clone(),
+            settings.clone(),
+            Arc::clone(&state.events),
+            &state.config.paths.data_dir,
+        );
         Ok(Self {
             metrics: super::metrics::ServerTelemetry::new(db.clone(), Arc::clone(&state.events)),
             repo: SqlGameServerRepo::new(db.clone()),
@@ -527,6 +537,7 @@ impl ServerService {
             backups: std::sync::OnceLock::new(),
             schedules: std::sync::OnceLock::new(),
             files: Arc::default(),
+            install_waits,
         })
     }
 
@@ -871,7 +882,7 @@ impl ServerService {
             created_at: at.clone(),
             updated_at: at,
         };
-        let (manual, profile) = {
+        let (manual, profile, wait) = {
             let layers = self.layers(&row).await?;
             let effective = layers.effective(&chosen);
             check_chosen(&effective.resolved, &chosen)?;
@@ -908,8 +919,17 @@ impl ServerService {
             let os = host_os(&host.os).ok_or_else(|| {
                 ApiError::internal(anyhow::anyhow!("host os {} is not known", host.os))
             })?;
+            let wait = install_wait::needed(&self.db, &game, os).await?;
+            let manual = if wait.is_some_and(|wait| !wait.has_file) {
+                install_plan::check_usable(&effective)?;
+                None
+            } else {
+                // An older file is planned to refuse at once what it would be refused for later.
+                let plan = self.manual_plan(&game, &row, os, &effective).await?;
+                plan.filter(|_| wait.is_none())
+            };
             (
-                self.manual_plan(&game, &row, os, &effective).await?,
+                manual,
                 SentProfile {
                     hash: layers.process_hash(&effective),
                     definition: definition_hash(&effective.resolved),
@@ -921,6 +941,7 @@ impl ServerService {
                         Some(os),
                     ),
                 },
+                wait,
             )
         };
         // A Steam install asks for its definition when it runs; what it gets is recorded then.
@@ -935,6 +956,13 @@ impl ServerService {
             },
             CommandActor::of(authz),
         ))?;
+        let (install, hold) = match wait {
+            Some(wait) => {
+                let (install, hold) = wait.hold(install, &row);
+                (install, Some(hold))
+            }
+            None => (install, None),
+        };
         let ctx = Arc::new(CreateContext {
             authz: authz.clone(),
             request,
@@ -944,11 +972,12 @@ impl ServerService {
         });
 
         let failure: Arc<Mutex<Option<ApiError>>> = Arc::new(Mutex::new(None));
-        let (hooks, repo, commands, secrets) = (
+        let (hooks, repo, commands, secrets, waits) = (
             self.hooks(),
             self.repo.clone(),
             Arc::clone(self.commands()),
             Arc::clone(&self.secrets),
+            SqlInstallWaitRepo::new(self.db.clone()),
         );
         let (insert, prepared, slot, context) = (
             row.clone(),
@@ -990,6 +1019,9 @@ impl ServerService {
                         .await
                         .map_err(&stash)?;
                     commands.insert_in(tx, &prepared).await?;
+                    if let Some(hold) = &hold {
+                        waits.create_in(tx, hold).await?;
+                    }
                     if let Some(sent) = &sent {
                         repo.profile_sent_in(tx, &insert.id, &prepared.row().id, sent)
                             .await?;
@@ -1025,6 +1057,9 @@ impl ServerService {
             });
         }
         self.commands().enqueued(&install);
+        if wait.is_some() {
+            self.install_waits.wake();
+        }
         // The create effects (port allocation) wrote to the row after it was built.
         let row = self.find(&row.id).await.unwrap_or(row);
         self.rbac.cache.invalidate(&Invalidation::User(owner));
@@ -1168,6 +1203,57 @@ impl ServerService {
             .manual_plan(&game, row, os, &state.effective)
             .await?
             .map(|plan| (plan, state.to_send(row, os))))
+    }
+
+    /// The command that installs `row`, made from what is stored now, with the record of the
+    /// definition it carries.
+    pub(super) async fn install_command(
+        &self,
+        row: &GameServerRow,
+    ) -> Result<(CommandKind, Option<SentProfile>), ApiError> {
+        self.check_installable(row).await?;
+        let (plan, profile) = self.install_plan(row, false).await?.unzip();
+        let kind = CommandKind::ServerInstall {
+            server_id: server_uuid(&row.id)?,
+            game_id: row.game_id.clone(),
+            branch: None,
+            manual: plan.map(Box::new),
+        };
+        Ok((kind, profile))
+    }
+
+    /// Refuse to install `row` on a host that cannot run its game.
+    async fn check_installable(&self, row: &GameServerRow) -> Result<(), ApiError> {
+        let game = self.game(&row.game_id).await?;
+        let host = self.host(&row.host_id).await?;
+        Systems::of(&game).check_host(&game.name, &host.os)?;
+        self.check_woven_for(row, &host).await
+    }
+
+    /// Whether an install of `row` has to wait for the file of its game. Refuses what the install
+    /// would be refused for anyway, and a second install while one waits.
+    async fn install_waits_for(
+        &self,
+        row: &GameServerRow,
+    ) -> Result<Option<install_wait::Wait>, ApiError> {
+        install_wait::refuse_second(&self.db, &row.id).await?;
+        let game = self.game(&row.game_id).await?;
+        if !install_plan::is_manual(&game) {
+            return Ok(None);
+        }
+        let os = self.os_of(&row.host_id).await?;
+        let wait = install_wait::needed(&self.db, &game, os).await?;
+        match wait {
+            Some(wait) if wait.has_file => drop(self.install_command(row).await?),
+            Some(_) => {
+                self.check_installable(row).await?;
+                let state = self.host_state(row).await?;
+                Self::check_replaceable(row, &state)?;
+                install_plan::check_usable(&state.effective)?;
+            }
+            None => {}
+        }
+        Ok(wait)
     }
 
     /// [`install_plan::manual_plan`] for a file that the host of `row` can unpack.
@@ -1355,6 +1441,7 @@ impl ServerService {
         };
         let (brought, mut sent) = bundle.map(|b| (b.profile, b.sent)).unzip();
         let mut follow = None;
+        let mut wait = None;
         // Prepared first so its id sorts before the action's: a server's commands run in id
         // order and the game must start with the configuration it will read. The host starts the
         // game with the values it holds, so they are brought up to date right before a start.
@@ -1368,22 +1455,22 @@ impl ServerService {
         };
         let kind = match action {
             ServerAction::Install => {
-                let (game, host) = (
-                    self.game(&row.game_id).await?,
-                    self.host(&row.host_id).await?,
-                );
-                Systems::of(&game).check_host(&game.name, &host.os)?;
-                self.check_woven_for(row, &host).await?;
-                let (plan, profile) = self.install_plan(row, false).await?.unzip();
-                sent = profile;
-                CommandKind::ServerInstall {
-                    server_id,
-                    game_id: row.game_id.clone(),
-                    branch: None,
-                    manual: plan.map(Box::new),
+                wait = self.install_waits_for(row).await?;
+                if wait.is_some() {
+                    CommandKind::ServerInstall {
+                        server_id,
+                        game_id: row.game_id.clone(),
+                        branch: None,
+                        manual: None,
+                    }
+                } else {
+                    let (kind, profile) = self.install_command(row).await?;
+                    sent = profile;
+                    kind
                 }
             }
             ServerAction::Update { validate } => {
+                install_wait::refuse_second(&self.db, &row.id).await?;
                 let host = self.host(&row.host_id).await?;
                 self.check_woven_for(row, &host).await?;
                 follow = self.start_after_update(row).await?;
@@ -1427,6 +1514,14 @@ impl ServerService {
         let prepared =
             self.commands()
                 .prepare(NewCommand::new(row.host_id.clone(), kind, actor.clone()))?;
+        let (prepared, hold) = match wait {
+            Some(wait) => {
+                let (prepared, hold) = wait.hold(prepared, row);
+                (prepared, Some(hold))
+            }
+            None => (prepared, None),
+        };
+        let waits = SqlInstallWaitRepo::new(self.db.clone());
         let start = match follow {
             Some(bundle) => {
                 sent = Some(bundle.sent);
@@ -1467,6 +1562,9 @@ impl ServerService {
                         commands.insert_in(tx, values).await?;
                     }
                     commands.insert_in(tx, &insert).await?;
+                    if let Some(hold) = &hold {
+                        waits.create_in(tx, hold).await?;
+                    }
                     if let Some(last) = &last {
                         commands.insert_in(tx, last).await?;
                     }
@@ -1487,6 +1585,9 @@ impl ServerService {
             self.commands().enqueued(values);
         }
         self.commands().enqueued(&prepared);
+        if wait.is_some() {
+            self.install_waits.wake();
+        }
         if let Some(start) = &start {
             self.commands().enqueued(start);
         }
@@ -1569,25 +1670,34 @@ impl ServerService {
             },
             actor,
         ))?;
-        let (repo, commands, first, second, id, at) = (
+        let (repo, commands, first, second, id, at, db) = (
             self.repo.clone(),
             Arc::clone(self.commands()),
             stop.clone(),
             uninstall.clone(),
             row.id.clone(),
             timestamp(now()),
+            self.db.clone(),
         );
-        self.db
+        let waited = self
+            .db
             .tx(move |tx| {
                 Box::pin(async move {
                     repo.mark_deleting_in(tx, &id, delete_backups, Some(&second.row().id), &at)
                         .await?;
+                    let waited = install_wait::cancel_in(&commands, &db, tx, &id).await?;
                     commands.insert_in(tx, &first).await?;
-                    commands.insert_in(tx, &second).await
+                    commands.insert_in(tx, &second).await?;
+                    Ok(waited)
                 })
             })
             .await
             .map_err(|e| ApiError::from(CommandError::from(e)))?;
+        if let Some(waited) = &waited {
+            self.commands()
+                .canceled(waited, &CommandActor::of(authz))
+                .await;
+        }
         self.commands().enqueued(&stop);
         self.commands().enqueued(&uninstall);
         self.desired_changed(&row.host_id).await;
@@ -1615,16 +1725,20 @@ impl ServerService {
         row: &GameServerRow,
         delete_backups: bool,
     ) -> Result<(), ApiError> {
-        let (repo, grants, profiles, secrets, server) = (
+        let (repo, grants, profiles, secrets, server, commands, db) = (
             self.repo.clone(),
             SqlGrantRepo::new(self.db.clone()),
             SqlProfileRepo::new(self.db.clone()),
             Arc::clone(&self.secrets),
             row.clone(),
+            Arc::clone(self.commands()),
+            self.db.clone(),
         );
-        self.db
+        let waited = self
+            .db
             .tx(move |tx| {
                 Box::pin(async move {
+                    let waited = install_wait::cancel_in(&commands, &db, tx, &server.id).await?;
                     repo.delete_in(tx, &server.id).await?;
                     grants
                         .delete_scope_in(tx, ScopeKind::Server.as_str(), &server.id)
@@ -1641,11 +1755,16 @@ impl ServerService {
                     {
                         secrets.delete_in(tx, secret).await?;
                     }
-                    Ok(())
+                    Ok(waited)
                 })
             })
             .await
             .map_err(db_error)?;
+        if let Some(waited) = &waited {
+            self.commands()
+                .canceled(waited, &CommandActor::System("server_removal"))
+                .await;
+        }
         self.rbac
             .cache
             .invalidate(&Invalidation::Server(row.id.clone()));
@@ -2246,6 +2365,10 @@ pub fn start(state: AppState) -> anyhow::Result<AppState> {
     ServerOwnerSources::register(Arc::clone(&sources) as Arc<dyn ServerOwners>);
     DownloadGates::register(sources as Arc<dyn DownloadGate>);
     drop(events::start(Arc::clone(&service), state.shutdown.clone()));
+    drop(install_wait::start(
+        Arc::clone(&service),
+        state.shutdown.clone(),
+    ));
     drop(super::launch_drift::start(
         Arc::clone(&service),
         state.shutdown.clone(),

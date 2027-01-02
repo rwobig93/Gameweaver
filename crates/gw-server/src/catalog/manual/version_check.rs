@@ -13,35 +13,30 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gw_common::net::{
     CallerHosts, HostAllowlist, NetClient, NetClientBuilder, NetError, SharedAllowlist, Url,
 };
-use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo, VersionCheckRow};
-use gw_db::repo::games::{GameRepo, GameRow, GameVersionRow, SqlGameRepo};
-use gw_db::{Db, new_id};
+use gw_db::Db;
+use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo, VersionCheckRow};
+use gw_db::repo::games::GameRow;
 use gw_gamedef::Os;
-use gw_protocol::browser::NotificationLevel;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::files::{
-    FileFormat, FileStore, HashAlgo, StoreError, clean_filename, clean_version, current_for,
-};
+use super::files::{FileStore, HashAlgo, StoreError, clean_filename, clean_version};
+use super::game_checks::{Checked, GameChecks};
 use super::selectors::{Body, Selector};
 use super::templates::{
     OS, VERSION, Values, check_pattern, digest, is_value_name, published_digest, version_in,
 };
 use crate::auth::oidc::ALLOWED_PRIVATE_HOSTS;
-use crate::auth::{now, timestamp};
 use crate::catalog::discovery::os_name;
 use crate::catalog::source::{CheckFuture, SourceError, VersionInfo, VersionSource};
-use crate::catalog::systems::Systems;
-use crate::events::EventBus;
 use crate::jobs::registry::JobDeps;
 use crate::jobs::{Audience, Job, JobContext, JobFuture, JobReport, Schedule};
-use crate::notifications::{NewNotification, Notifier};
 use crate::settings::Settings;
 
 /// Largest response of a check request.
@@ -60,8 +55,6 @@ const INTERVAL: Duration = Duration::from_hours(1);
 pub const VERSION_TOKEN: &str = "{version}";
 /// Placeholder of the vendor's name of an operating system.
 const OS_TOKEN: &str = "{os}";
-/// Longest stored error text.
-const MAX_ERROR_LEN: usize = 500;
 /// Most named values besides the version.
 const MAX_VALUES: usize = 8;
 
@@ -340,7 +333,7 @@ const fn default_algo() -> HashAlgo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CheckSetup {
-    /// The hourly job runs the check.
+    /// The hourly job runs the check while the game has a server.
     pub enabled: bool,
     /// A new version's file is downloaded and stored; needs a download URL and its hash.
     #[serde(default)]
@@ -516,6 +509,12 @@ impl CheckSetup {
         })
     }
 
+    /// Whether a download of the check is for `os`.
+    pub fn downloads_for(&self, os: Os) -> bool {
+        let mut systems = self.config.os_names.iter().flat_map(OsNames::named);
+        self.auto_fetch && (self.config.os_names.is_none() || systems.any(|(on, _)| on == os))
+    }
+
     /// The row to store for `game_id`.
     pub fn to_row(&self, game_id: &str, by: Option<&str>, at: &str) -> VersionCheckRow {
         VersionCheckRow {
@@ -554,6 +553,9 @@ pub enum CheckError {
     /// Storing the file failed.
     #[error("{0}")]
     Store(#[from] StoreError),
+    /// Nobody needs the result any more.
+    #[error("the check was stopped")]
+    Stopped,
     /// The stored setup cannot be read.
     #[error("the version check setup is invalid: {0}")]
     Setup(String),
@@ -673,6 +675,34 @@ fn file_name_of(url: &str) -> String {
         .ok()
         .and_then(|u| u.path_segments()?.next_back().map(str::to_owned));
     clean_filename(&name.unwrap_or_default())
+}
+
+/// How much of a download arrived.
+#[derive(Debug, Default)]
+pub struct Meter {
+    received: AtomicU64,
+    /// Zero while it is not known.
+    total: AtomicU64,
+}
+
+impl Meter {
+    fn begin(&self, total: Option<u64>) {
+        self.received.store(0, Ordering::Relaxed);
+        self.total
+            .store(total.unwrap_or_default(), Ordering::Relaxed);
+    }
+
+    fn add(&self, bytes: u64) {
+        self.received.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// Percent of the download that arrived, when its size is known.
+    pub fn percent(&self) -> Option<i64> {
+        let total = self.total.load(Ordering::Relaxed);
+        let received = self.received.load(Ordering::Relaxed).min(total);
+        let percent = received.saturating_mul(100).checked_div(total)?;
+        i64::try_from(percent).ok()
+    }
 }
 
 /// Runs checks and downloads through the guarded client.
@@ -954,6 +984,20 @@ impl Fetcher {
         cap: u64,
         ids: (&str, &str),
     ) -> Result<super::files::Stored, CheckError> {
+        self.fetch_metered(setup, download, store, cap, ids, &Meter::default())
+            .await
+    }
+
+    /// [`Self::fetch`] that says through `meter` how far it is.
+    pub async fn fetch_metered(
+        &self,
+        setup: &CheckSetup,
+        download: &Download,
+        store: &FileStore,
+        cap: u64,
+        ids: (&str, &str),
+        meter: &Meter,
+    ) -> Result<super::files::Stored, CheckError> {
         let (Some(url), Some(hash)) = (&download.url, &download.hash) else {
             return Err(CheckError::Value(
                 "the check selected no download URL or hash".into(),
@@ -965,9 +1009,13 @@ impl Fetcher {
         if !stream.status.is_success() {
             return Err(CheckError::Status(stream.status.as_u16()));
         }
+        let length = stream.headers.get("content-length");
+        let length = length.and_then(|v| v.to_str().ok()?.parse().ok());
+        meter.begin(length);
         let mut incoming = store.begin(cap).await?.track_sha1();
         while let Some(chunk) = stream.chunk().await? {
             incoming.write(&chunk).await?;
+            meter.add(chunk.len() as u64);
         }
         if incoming.digest(setup.config.hash_algo).as_deref() != Some(hash.as_str()) {
             return Err(CheckError::HashMismatch);
@@ -1025,17 +1073,10 @@ impl VersionSource for ManualUrlSource {
     }
 }
 
-fn short(text: &str) -> String {
-    text.chars().take(MAX_ERROR_LEN).collect()
-}
-
-/// Hourly check of every game that opted in.
+/// Hourly check of every game that opted in and has a server.
 pub struct VersionCheckJob {
     db: Db,
-    settings: Option<Arc<Settings>>,
-    events: Option<Arc<EventBus>>,
-    store: FileStore,
-    fetcher: Fetcher,
+    checks: Arc<GameChecks>,
 }
 
 impl VersionCheckJob {
@@ -1043,10 +1084,12 @@ impl VersionCheckJob {
     pub fn new(deps: &JobDeps) -> Self {
         Self {
             db: deps.db.clone(),
-            settings: deps.settings.clone(),
-            events: deps.events.clone(),
-            store: FileStore::new(&deps.config.paths.data_dir),
-            fetcher: Fetcher::new(),
+            checks: Arc::new(GameChecks::new(
+                deps.db.clone(),
+                deps.settings.clone(),
+                deps.events.clone(),
+                &deps.config.paths.data_dir,
+            )),
         }
     }
 
@@ -1054,206 +1097,10 @@ impl VersionCheckJob {
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn with_fetcher(mut self, fetcher: Fetcher) -> Self {
-        self.fetcher = fetcher;
+        if let Some(checks) = Arc::get_mut(&mut self.checks) {
+            checks.ask_through(fetcher);
+        }
         self
-    }
-
-    fn max_upload(&self) -> u64 {
-        self.settings
-            .as_ref()
-            .and_then(|s| s.get::<i64>(super::MAX_UPLOAD_SETTING).ok())
-            .and_then(|v| u64::try_from(v).ok())
-            .unwrap_or(super::files::DEFAULT_MAX_UPLOAD_BYTES.unsigned_abs())
-    }
-
-    async fn record(&self, game_id: &str, error: &str) {
-        let repo = SqlGameFileRepo::new(self.db.clone());
-        let (id, at, error) = (game_id.to_owned(), timestamp(now()), short(error));
-        let result = self
-            .db
-            .tx(move |tx| Box::pin(async move { repo.record_check_in(tx, &id, &at, &error).await }))
-            .await;
-        if let Err(error) = result {
-            tracing::warn!(%error, game = game_id, "cannot record a version check outcome");
-        }
-    }
-
-    async fn notify(&self, row: &VersionCheckRow, game: &GameRow, found: &Found) {
-        let (Some(user), Some(events)) = (&row.configured_by, &self.events) else {
-            return;
-        };
-        let mut note = NewNotification::new(
-            user.clone(),
-            NotificationLevel::Info,
-            format!("{} {} is available", game.name, found.version),
-        )
-        .link(format!("/games/{}", game.id));
-        let urls: Vec<&str> = (found.downloads.iter())
-            .filter_map(|d| d.url.as_deref())
-            .collect();
-        if !row.auto_fetch && !urls.is_empty() {
-            note = note.body(match urls.as_slice() {
-                [url] => format!("Get it from {url} and upload it as a version file."),
-                several => format!(
-                    "Get the file for each system and upload it as a version file: {}",
-                    several.join(" , ")
-                ),
-            });
-        }
-        if let Err(error) = Notifier::new(self.db.clone(), Arc::clone(events))
-            .notify(note)
-            .await
-        {
-            tracing::warn!(%error, game = %game.id, "cannot notify about a new game version");
-        }
-    }
-
-    /// Download each artifact of `found` unless a file of that version exists for its system;
-    /// it becomes the current file. One system's failure does not keep the others back.
-    async fn auto_fetch(
-        &self,
-        setup: &CheckSetup,
-        found: &Found,
-        game: &GameRow,
-    ) -> Result<(), CheckError> {
-        if found.downloads.is_empty() {
-            return Err(CheckError::Value(
-                "the check selected no download URL or hash".into(),
-            ));
-        }
-        let mut outcome = Ok(());
-        for download in &found.downloads {
-            if let Err(error) = self.fetch_one(setup, &found.version, download, game).await {
-                outcome = Err(error);
-            }
-        }
-        outcome
-    }
-
-    async fn fetch_one(
-        &self,
-        setup: &CheckSetup,
-        version: &str,
-        download: &Download,
-        game: &GameRow,
-    ) -> Result<(), CheckError> {
-        let files = SqlGameFileRepo::new(self.db.clone());
-        let existing = files
-            .list(&game.id)
-            .await
-            .map_err(|e| CheckError::Setup(e.to_string()))?;
-        let covers = |file: &GameFileRow| {
-            file.version == version && (file.os.is_empty() || file.os == download.os)
-        };
-        if existing.iter().any(covers) {
-            return Ok(());
-        }
-        let file_id = new_id();
-        let stored = self
-            .fetcher
-            .fetch(
-                setup,
-                download,
-                &self.store,
-                self.max_upload(),
-                (&game.id, &file_id),
-            )
-            .await?;
-        let filename = clean_filename(download.file_name.as_deref().unwrap_or_default());
-        let row = GameFileRow {
-            id: file_id.clone(),
-            game_id: game.id.clone(),
-            version: version.to_owned(),
-            os: download.os.clone(),
-            format: FileFormat::from_filename(&filename).as_str().to_owned(),
-            filename,
-            size: i64::try_from(stored.size).unwrap_or(i64::MAX),
-            sha256: stored.sha256,
-            storage_path: stored.storage_path,
-            uploaded_by: None,
-            created_at: timestamp(now()),
-            is_current: false,
-            notes: "Fetched by the version check".into(),
-        };
-        let (repo, game_id) = (files, game.id.clone());
-        let write = row.clone();
-        let result = self
-            .db
-            .tx(move |tx| {
-                Box::pin(async move {
-                    repo.create_in(tx, &write).await?;
-                    repo.set_current_in(tx, &game_id, &write.id).await
-                })
-            })
-            .await;
-        if let Err(error) = result {
-            let _ = self.store.remove(&game.id, &file_id).await;
-            return Err(CheckError::Setup(error.to_string()));
-        }
-        Ok(())
-    }
-
-    /// Whether the current file for each system of `game` has `version`.
-    async fn is_current(&self, game: &GameRow, version: &str) -> Result<bool, CheckError> {
-        let files = SqlGameFileRepo::new(self.db.clone())
-            .list(&game.id)
-            .await
-            .map_err(|e| CheckError::Setup(e.to_string()))?;
-        let has = |os| current_for(&files, os).is_some_and(|file| file.version == version);
-        let systems = Systems::of(game);
-        Ok(systems.any()
-            && (!systems.windows || has(Os::Windows))
-            && (!systems.linux || has(Os::Linux)))
-    }
-
-    /// Check one game; returns whether it found a version that somebody still has to get.
-    async fn check_one(&self, row: &VersionCheckRow, run: &JobContext) -> Result<bool, CheckError> {
-        let games = SqlGameRepo::new(self.db.clone());
-        let game = games
-            .get(&row.game_id)
-            .await
-            .map_err(|e| CheckError::Setup(e.to_string()))?;
-        if game.source_kind != "manual" {
-            return Ok(false);
-        }
-        let setup = CheckSetup::from_row(row).map_err(CheckError::Setup)?;
-        self.fetcher.sync(self.settings.as_deref());
-        run.progress.message(&game.name);
-        let found = run
-            .cancel
-            .run_until_cancelled(self.fetcher.evaluate(&setup))
-            .await
-            .ok_or_else(|| CheckError::Setup("the check was canceled".into()))?
-            .into_found()?;
-        let mut is_new = found.version != game.latest_version;
-        if is_new {
-            // The last upload may have been an older file for one of several systems.
-            is_new = !self.is_current(&game, &found.version).await?;
-            let version = GameVersionRow {
-                id: new_id(),
-                game_id: game.id.clone(),
-                version: found.version.clone(),
-                build_id: String::new(),
-                detected_at: timestamp(now()),
-                source: "manual_url".into(),
-                notes: String::new(),
-                is_current: true,
-            };
-            self.db
-                .tx(move |tx| Box::pin(async move { games.record_version_in(tx, &version).await }))
-                .await
-                .map_err(|e| CheckError::Setup(e.to_string()))?;
-        }
-        if is_new {
-            run.progress.count("new versions", 1);
-            run.progress
-                .info(&format!("{}: version {} is out", game.name, found.version));
-            self.notify(row, &game, &found).await;
-        }
-        if setup.auto_fetch {
-            self.auto_fetch(&setup, &found, &game).await?;
-        }
-        Ok(is_new)
     }
 }
 
@@ -1263,7 +1110,7 @@ impl Job for VersionCheckJob {
     }
 
     fn description(&self) -> &'static str {
-        "Check the upstream version of manual games that have a version check enabled"
+        "Check the upstream version of manual games that have a version check enabled and a server"
     }
 
     fn schedule(&self) -> Schedule {
@@ -1281,7 +1128,7 @@ impl Job for VersionCheckJob {
     fn run<'a>(&'a self, ctx: &'a JobContext) -> JobFuture<'a> {
         Box::pin(async move {
             let rows = SqlGameFileRepo::new(self.db.clone())
-                .enabled_checks()
+                .wanted_checks()
                 .await?;
             let (mut checked, mut new, mut failed) = (0_u32, 0_u32, 0_u32);
             if !rows.is_empty() {
@@ -1291,24 +1138,25 @@ impl Job for VersionCheckJob {
                 if ctx.cancel.is_cancelled() {
                     break;
                 }
-                checked += 1;
-                match self.check_one(row, ctx).await {
-                    Ok(is_new) => {
+                let outcome = self
+                    .checks
+                    .run(&row.game_id, &ctx.cancel, &ctx.progress)
+                    .await;
+                match outcome {
+                    Ok(Checked::Done { is_new }) => {
+                        checked += 1;
                         new += u32::from(is_new);
-                        self.record(&row.game_id, "").await;
                     }
-                    Err(_) if ctx.cancel.is_cancelled() => {
-                        checked -= 1;
-                        break;
-                    }
-                    Err(error) => {
+                    Ok(Checked::Failed(_)) => {
+                        checked += 1;
                         failed += 1;
-                        let game = SqlGameRepo::new(self.db.clone()).get(&row.game_id).await;
-                        let name = game.map_or_else(|_| row.game_id.clone(), |game| game.name);
-                        ctx.progress.warn(&format!("{name}: {error}"));
-                        ctx.progress.count("failed", 1);
-                        tracing::info!(game = %row.game_id, %error, "version check failed");
-                        self.record(&row.game_id, &error.to_string()).await;
+                    }
+                    // Another check of the game runs, or nobody needs one any more.
+                    Ok(Checked::Busy | Checked::Stopped) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, game = %row.game_id, "cannot check a game");
+                        ctx.progress.warn("the check of a game could not be stored");
+                        failed += 1;
                     }
                 }
                 ctx.progress.advance(1);

@@ -12,6 +12,7 @@ pub mod files;
 pub mod host_profile;
 pub mod idempotency;
 pub mod install_plan;
+pub mod install_wait;
 pub mod launch_drift;
 pub mod launch_values;
 pub mod license;

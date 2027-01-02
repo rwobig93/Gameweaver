@@ -973,6 +973,12 @@ pub fn job(world: &World, settings: Arc<gw_server::settings::Settings>) -> Versi
     VersionCheckJob::new(&deps)
 }
 
+/// Give `game` a server, which the hourly job asks for.
+pub async fn give_server(world: &World, game: &str) {
+    let (host, owner) = (&world.entities.host_own, &world.admin.0.id);
+    crate::servers_manual_install::insert_server(&world.app.db, game, host, owner).await;
+}
+
 pub async fn run(job: &VersionCheckJob) -> String {
     let ctx = JobContext {
         run_id: "test".into(),
@@ -989,6 +995,7 @@ async fn the_hourly_job_records_a_new_version_notifies_and_fetches_the_verified_
         let (world, settings) = rig(db).await;
         set_setting(&world, "net.allowed_private_hosts", json!(["127.0.0.1"])).await;
         let game = new_game(&world, "Job").await;
+        give_server(&world, &game).await;
         let sha1 = sha1_of(JAR);
         let port = serve(move |port, path| mojang(port, path, &sha1)).await;
         let (status, put) = check_api(
@@ -1065,6 +1072,7 @@ async fn a_download_that_misses_its_published_hash_is_not_kept() {
         let (world, settings) = rig(db).await;
         set_setting(&world, "net.allowed_private_hosts", json!(["127.0.0.1"])).await;
         let game = new_game(&world, "Tampered").await;
+        give_server(&world, &game).await;
         let wrong = sha1_of(b"something else");
         let port = serve(move |port, path| mojang(port, path, &wrong)).await;
         let (status, put) = check_api(

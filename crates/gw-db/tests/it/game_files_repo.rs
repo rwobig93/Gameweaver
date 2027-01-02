@@ -206,7 +206,6 @@ async fn version_checks_store_config_and_outcome() {
             stored.last_error, "no answer",
             "the outcome survives a replace"
         );
-        assert_eq!(repo.enabled_checks().await.expect("enabled").len(), 0);
     })
     .await;
 }

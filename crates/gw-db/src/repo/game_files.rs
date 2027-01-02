@@ -45,7 +45,7 @@ pub struct GameFileRow {
 pub struct VersionCheckRow {
     /// The game.
     pub game_id: String,
-    /// The hourly job checks this game.
+    /// The hourly job checks this game while it has a server.
     pub enabled: bool,
     /// A new version's artifact is downloaded into `game_files`.
     pub auto_fetch: bool,
@@ -125,8 +125,29 @@ pub trait GameFileRepo: Send + Sync {
         tx: &mut Tx,
         row: &VersionCheckRow,
     ) -> impl Future<Output = Result<(), DbError>> + Send;
-    /// Configurations the hourly job checks.
-    fn enabled_checks(&self) -> impl Future<Output = Result<Vec<VersionCheckRow>, DbError>> + Send;
+    /// The enabled configurations of games that have a server. One that is being deleted does not
+    /// count, one on a disabled host does.
+    fn wanted_checks(&self) -> impl Future<Output = Result<Vec<VersionCheckRow>, DbError>> + Send;
+    /// The configuration of `game_id` when it is one of [`Self::wanted_checks`].
+    fn wanted_check(
+        &self,
+        game_id: &str,
+    ) -> impl Future<Output = Result<Option<VersionCheckRow>, DbError>> + Send;
+    /// [`Self::wanted_check`] inside `tx`.
+    fn wanted_check_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+    ) -> impl Future<Output = Result<Option<VersionCheckRow>, DbError>> + Send;
+    /// Whether `game_id` has a server, as [`Self::wanted_checks`] counts them.
+    fn has_server(&self, game_id: &str) -> impl Future<Output = Result<bool, DbError>> + Send;
+    /// Whether file `id` of `game_id` is a current one, inside `tx`.
+    fn is_current_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+        id: &str,
+    ) -> impl Future<Output = Result<bool, DbError>> + Send;
     /// Record the outcome of a check; an empty `error` means success.
     fn record_check_in(
         &self,
@@ -174,9 +195,18 @@ mod sql {
     pub const CHECK: &str = "SELECT game_id, enabled, auto_fetch, config_json, \
         allowed_download_hosts, configured_by, updated_at, last_checked_at, last_error \
         FROM game_version_checks WHERE game_id = $1";
-    pub const CHECKS_ENABLED: &str = "SELECT game_id, enabled, auto_fetch, config_json, \
+    pub const CHECKS_WANTED: &str = "SELECT game_id, enabled, auto_fetch, config_json, \
         allowed_download_hosts, configured_by, updated_at, last_checked_at, last_error \
-        FROM game_version_checks WHERE enabled ORDER BY game_id";
+        FROM game_version_checks c WHERE enabled AND EXISTS (SELECT 1 FROM game_servers s \
+        WHERE s.game_id = c.game_id AND s.delete_requested_at IS NULL) ORDER BY game_id";
+    pub const CHECK_WANTED: &str = "SELECT game_id, enabled, auto_fetch, config_json, \
+        allowed_download_hosts, configured_by, updated_at, last_checked_at, last_error \
+        FROM game_version_checks c WHERE game_id = $1 AND enabled AND EXISTS (SELECT 1 \
+        FROM game_servers s WHERE s.game_id = c.game_id AND s.delete_requested_at IS NULL)";
+    pub const HAS_SERVER: &str = "SELECT COUNT(*) FROM game_servers \
+        WHERE game_id = $1 AND delete_requested_at IS NULL";
+    pub const IS_CURRENT: &str =
+        "SELECT COUNT(*) FROM game_files WHERE game_id = $1 AND id = $2 AND is_current";
     pub const PUT_CHECK: &str = "INSERT INTO game_version_checks (game_id, enabled, auto_fetch, \
         config_json, allowed_download_hosts, configured_by, updated_at) \
         VALUES ($1, $2, $3, $4, $5, $6, $7) \
@@ -403,19 +433,90 @@ impl GameFileRepo for SqlGameFileRepo {
         Ok(())
     }
 
-    async fn enabled_checks(&self) -> Result<Vec<VersionCheckRow>, DbError> {
+    async fn wanted_checks(&self) -> Result<Vec<VersionCheckRow>, DbError> {
         Ok(match &self.db {
             Db::Sqlite(p) => {
-                sqlx::query_as(sql::CHECKS_ENABLED)
+                sqlx::query_as(sql::CHECKS_WANTED)
                     .fetch_all(&p.reader)
                     .await?
             }
             Db::Postgres(p) => {
-                sqlx::query_as(sql::CHECKS_ENABLED)
+                sqlx::query_as(sql::CHECKS_WANTED)
                     .fetch_all(&p.pool)
                     .await?
             }
         })
+    }
+
+    async fn wanted_check(&self, game_id: &str) -> Result<Option<VersionCheckRow>, DbError> {
+        Ok(match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_as(sql::CHECK_WANTED)
+                    .bind(game_id)
+                    .fetch_optional(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => {
+                sqlx::query_as(sql::CHECK_WANTED)
+                    .bind(game_id)
+                    .fetch_optional(&p.pool)
+                    .await?
+            }
+        })
+    }
+
+    async fn wanted_check_in(
+        &self,
+        tx: &mut Tx,
+        game_id: &str,
+    ) -> Result<Option<VersionCheckRow>, DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query_as(sql::CHECK_WANTED)
+                    .bind(game_id)
+                    .fetch_optional($c)
+                    .await?
+            };
+        }
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        })
+    }
+
+    async fn has_server(&self, game_id: &str) -> Result<bool, DbError> {
+        let servers: i64 = match &self.db {
+            Db::Sqlite(p) => {
+                sqlx::query_scalar(sql::HAS_SERVER)
+                    .bind(game_id)
+                    .fetch_one(&p.reader)
+                    .await?
+            }
+            Db::Postgres(p) => {
+                sqlx::query_scalar(sql::HAS_SERVER)
+                    .bind(game_id)
+                    .fetch_one(&p.pool)
+                    .await?
+            }
+        };
+        Ok(servers > 0)
+    }
+
+    async fn is_current_in(&self, tx: &mut Tx, game_id: &str, id: &str) -> Result<bool, DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query_scalar(sql::IS_CURRENT)
+                    .bind(game_id)
+                    .bind(id)
+                    .fetch_one($c)
+                    .await?
+            };
+        }
+        let current: i64 = match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        };
+        Ok(current > 0)
     }
 
     async fn record_check_in(

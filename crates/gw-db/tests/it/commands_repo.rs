@@ -15,7 +15,7 @@ const T1: &str = "2026-01-01T00:01:00.000Z";
 const T2: &str = "2026-01-01T00:02:00.000Z";
 const T3: &str = "2026-01-01T00:03:00.000Z";
 
-async fn host(db: &Db) -> String {
+pub(crate) async fn host(db: &Db) -> String {
     let row = HostRow {
         id: new_id(),
         name: "box".into(),
@@ -34,7 +34,12 @@ async fn host(db: &Db) -> String {
     row.id
 }
 
-fn command(host_id: &str, server_id: Option<&str>, kind: &str, mutating: bool) -> CommandRow {
+pub(crate) fn command(
+    host_id: &str,
+    server_id: Option<&str>,
+    kind: &str,
+    mutating: bool,
+) -> CommandRow {
     CommandRow {
         id: new_id(),
         host_id: host_id.to_owned(),
@@ -63,13 +68,18 @@ fn command(host_id: &str, server_id: Option<&str>, kind: &str, mutating: bool) -
     }
 }
 
-async fn insert(db: &Db, row: &CommandRow) -> Result<(), DbError> {
+pub(crate) async fn insert(db: &Db, row: &CommandRow) -> Result<(), DbError> {
     let (repo, row) = (SqlCommandRepo::new(db.clone()), row.clone());
     db.tx(move |tx| Box::pin(async move { repo.insert_in(tx, &row).await }))
         .await
 }
 
-async fn finish(db: &Db, id: &str, from: &'static [&'static str], state: &'static str) -> bool {
+pub(crate) async fn finish(
+    db: &Db,
+    id: &str,
+    from: &'static [&'static str],
+    state: &'static str,
+) -> bool {
     let (repo, id) = (SqlCommandRepo::new(db.clone()), id.to_owned());
     let finish = Finish {
         state,
@@ -84,7 +94,7 @@ async fn finish(db: &Db, id: &str, from: &'static [&'static str], state: &'stati
         .expect("finish")
 }
 
-fn ids(rows: &[CommandRow]) -> Vec<String> {
+pub(crate) fn ids(rows: &[CommandRow]) -> Vec<String> {
     rows.iter().map(|r| r.id.clone()).collect()
 }
 

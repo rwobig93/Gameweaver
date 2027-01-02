@@ -27,6 +27,7 @@ pub mod hosts;
 pub mod idempotency_keys;
 pub mod identity_links;
 pub mod identity_providers;
+pub mod install_waits;
 pub mod invitations;
 pub mod ip_rules;
 pub mod job_run_log;

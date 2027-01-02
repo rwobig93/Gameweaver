@@ -52,7 +52,7 @@ fn definition() -> Value {
     })
 }
 
-fn game_row(id: &str, slug: &str, source: &str) -> GameRow {
+pub(crate) fn game_row(id: &str, slug: &str, source: &str) -> GameRow {
     GameRow {
         id: id.to_owned(),
         name: format!("Game {slug}"),
@@ -77,7 +77,7 @@ fn game_row(id: &str, slug: &str, source: &str) -> GameRow {
     }
 }
 
-fn profile_row(game: &str, kind: &str, document: &Value) -> ProfileRow {
+pub(crate) fn profile_row(game: &str, kind: &str, document: &Value) -> ProfileRow {
     ProfileRow {
         id: gw_db::new_id(),
         game_id: game.to_owned(),

@@ -101,6 +101,20 @@ fn current_file(files: &[GameFileRow], os: Os) -> Result<&GameFileRow, ApiError>
     })
 }
 
+/// Refuse a definition with validation issues.
+pub fn check_usable(effective: &EffectiveConfig) -> Result<(), ApiError> {
+    let Some(issue) = effective.issues.first() else {
+        return Ok(());
+    };
+    Err(coded(
+        DEFINITION_INVALID,
+        format!(
+            "the server's game definition has {} validation issue(s), first: {issue}",
+            effective.issues.len()
+        ),
+    ))
+}
+
 /// The plan for installing `game` on `row`'s host (`os`) with the effective configuration
 /// `effective`, with the format of its file; `None` for a game that is not manual. Refuses before
 /// anything is queued when the license is not accepted, the game has no file or the definition
@@ -115,15 +129,7 @@ pub async fn manual_plan(
     if !is_manual(game) {
         return Ok(None);
     }
-    if let Some(issue) = effective.issues.first() {
-        return Err(coded(
-            DEFINITION_INVALID,
-            format!(
-                "the server's game definition has {} validation issue(s), first: {issue}",
-                effective.issues.len()
-            ),
-        ));
-    }
+    check_usable(effective)?;
     let definition = effective.resolved.to_definition();
     let license = License::of(db, &game.id, Some(&definition)).await?;
     if let Some(license) = &license {

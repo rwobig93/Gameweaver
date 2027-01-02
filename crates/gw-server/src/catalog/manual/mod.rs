@@ -2,10 +2,12 @@
 //! versions.
 //!
 //! [`files`] stores and hashes files, [`selectors`] picks values out of version check
-//! responses, [`templates`] builds addresses from them and [`version_check`] runs the guarded
-//! checks and the hourly job.
+//! responses, [`templates`] builds addresses from them, [`version_check`] makes the guarded
+//! requests and holds the hourly job, and [`game_checks`] runs the check of one game and keeps
+//! what it downloads.
 
 pub mod files;
+pub mod game_checks;
 pub mod selectors;
 pub mod templates;
 pub mod version_check;

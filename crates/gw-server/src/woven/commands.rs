@@ -358,6 +358,13 @@ impl PreparedCommand {
     pub fn row(&self) -> &CommandRow {
         &self.row
     }
+
+    /// The command showing `phase` while it is queued.
+    #[must_use]
+    pub(crate) fn in_phase(mut self, phase: &str) -> Self {
+        self.row.phase = Some(phase.to_owned());
+        self
+    }
 }
 
 /// Failure to queue a command.
@@ -578,6 +585,11 @@ impl CommandService {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Run `work` in a task the server waits for when it stops.
+    pub(crate) fn spawn(&self, work: impl Future<Output = ()> + Send + 'static) {
+        self.tasks.spawn(work);
     }
 
     /// Whether Woven ingest is open.
@@ -879,6 +891,62 @@ impl CommandService {
         Ok(())
     }
 
+    /// End the queued command `row` with `code` and `message`, because what it waited for failed.
+    /// `false` when it is not queued any more.
+    pub(crate) async fn fail_queued(
+        self: &Arc<Self>,
+        row: &CommandRow,
+        code: &str,
+        message: &str,
+    ) -> Result<bool, DbError> {
+        let failed = Finish {
+            state: states::FAILED,
+            at: at_text(now()),
+            error_code: Some(code.to_owned()),
+            message: Some(message.to_owned()),
+            result_json: None,
+            completed_after_expiry: false,
+        };
+        self.finish(row, &[states::QUEUED], failed, None).await
+    }
+
+    /// Cancel the queued command `id` inside `tx`. Call [`CommandService::canceled`] after the
+    /// commit when it answers `true`.
+    pub(crate) async fn cancel_queued_in(&self, tx: &mut Tx, id: &str) -> Result<bool, DbError> {
+        let canceled = Finish {
+            state: states::CANCELED,
+            at: at_text(now()),
+            error_code: None,
+            message: None,
+            result_json: None,
+            completed_after_expiry: false,
+        };
+        let done = self
+            .repo
+            .finish_in(tx, id, &[states::QUEUED], &canceled)
+            .await?;
+        if done {
+            self.repo.drop_secrets_in(tx, id).await?;
+        }
+        Ok(done)
+    }
+
+    /// Announce the command `id` that [`CommandService::cancel_queued_in`] canceled.
+    pub(crate) async fn canceled(self: &Arc<Self>, id: &str, by: &CommandActor) {
+        match self.repo.get(id).await {
+            Ok(Some(row)) => {
+                self.auth.audit(
+                    AuditEvent::new("command.cancel", by.audit())
+                        .target("command", row.id.clone())
+                        .summary(format!("canceled queued {}", row.kind)),
+                );
+                self.announce_end(&row, states::CANCELED, None);
+            }
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, command = %id, "cannot read a canceled command"),
+        }
+    }
+
     /// Relay a Steam Guard `code` from `authz` to the install or update `target_id` waiting
     /// for it. Only the command's actor or the owner of its Steam account may do this.
     pub async fn relay_steam_guard(
@@ -979,18 +1047,28 @@ impl CommandService {
                 after.message.clone_from(&finish.message);
             }
             after.updated_at.clone_from(&finish.at);
-            self.publish(&after);
-            let _ = self.finished.send(Arc::new(Finished {
-                command_id: row.id.clone(),
-                state: finish.state,
-                data,
-            }));
+            self.announce_end(&after, finish.state, data);
             if finish.state == states::EXPIRED {
                 self.notify_expired(row).await;
             }
-            self.wake(&row.host_id);
         }
         Ok(done)
+    }
+
+    /// Publish `row`, which reached the final `state`, tell result subscribers and wake its host.
+    fn announce_end(
+        self: &Arc<Self>,
+        row: &CommandRow,
+        state: &'static str,
+        data: Option<ResultData>,
+    ) {
+        self.publish(row);
+        let _ = self.finished.send(Arc::new(Finished {
+            command_id: row.id.clone(),
+            state,
+            data,
+        }));
+        self.wake(&row.host_id);
     }
 
     /// Queue `row` again from one of `from` when it has attempts left.
@@ -1035,7 +1113,7 @@ impl CommandService {
     }
 
     /// Publish the state of `row` on its server's topic and on `jobs`.
-    pub(super) fn publish(&self, row: &CommandRow) {
+    pub(crate) fn publish(&self, row: &CommandRow) {
         let activity = ActivityEvent {
             id: row.id.clone(),
             kind: row.kind.clone(),

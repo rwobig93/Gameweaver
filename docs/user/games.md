@@ -136,7 +136,7 @@ The sync reads from `store.steampowered.com` and `api.steamcmd.net`, a third-par
 
 ## Check for new versions
 
-Steam games with a server are checked every 15 minutes, and owners are notified of an update. Choose **Check now** on the game page to check at once. For manual games see [version checks](manual-games.md#check-a-url-for-new-versions)
+Steam games with a server are checked every 15 minutes, and owners are notified of an update. Choose **Check now** on the game page to check at once. Manual games are checked hourly, also only with a server. See [version checks](manual-games.md#check-a-url-for-new-versions)
 
 ## The game catalog
 

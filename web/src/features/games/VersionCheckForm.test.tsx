@@ -8,6 +8,7 @@ import { VersionCheckForm } from "./VersionCheckForm";
 
 const CHECK: VersionCheck = {
 	enabled: true,
+	has_server: true,
 	auto_fetch: true,
 	allowed_download_hosts: ["www.example.com"],
 	config: {
@@ -75,5 +76,18 @@ describe("VersionCheckForm", () => {
 		await userEvent.click(submit);
 		await waitFor(() => expect(advanced).toHaveAttribute("aria-expanded", "true"));
 		expect(screen.getByLabelText("Hash selector")).toHaveAccessibleDescription(/not a JSONPath/);
+	});
+
+	it("says that a game without a server is not checked", async () => {
+		await renderForm({ ...CHECK, has_server: false });
+		expect(screen.getByRole("note")).toHaveTextContent("Checked once the game has a server");
+	});
+
+	it.each([
+		{ enabled: true, has_server: true },
+		{ enabled: false, has_server: false },
+	])("says nothing with %o", async (state) => {
+		await renderForm({ ...CHECK, ...state });
+		expect(screen.queryByText("Checked once the game has a server")).not.toBeInTheDocument();
 	});
 });

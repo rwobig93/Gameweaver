@@ -10,9 +10,9 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::{FromRequest, Multipart, Path, Request, State};
 use axum::http::{StatusCode, header};
-use gw_db::DbError;
 use gw_db::repo::game_files::{GameFileRepo, GameFileRow, SqlGameFileRepo, VersionCheckRow};
 use gw_db::repo::games::{GameRepo, GameRow, GameVersionRow, MANAGED_CATALOG, SqlGameRepo};
+use gw_db::{Db, DbError};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
@@ -670,8 +670,10 @@ async fn delete_file(
 /// The version check of a game and how its last run went.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CheckView {
-    /// The hourly job runs the check.
+    /// The hourly job runs the check while the game has a server.
     enabled: bool,
+    /// The game has a server; without one nothing is checked or downloaded.
+    has_server: bool,
     /// New versions are downloaded.
     auto_fetch: bool,
     /// Hosts every request must stay within.
@@ -687,10 +689,15 @@ pub struct CheckView {
     updated_at: String,
 }
 
-fn check_view(row: &VersionCheckRow) -> Result<CheckView, ApiError> {
+async fn check_view(db: &Db, row: &VersionCheckRow) -> Result<CheckView, ApiError> {
     let setup = CheckSetup::from_row(row).map_err(|e| ApiError::internal(anyhow::anyhow!(e)))?;
+    let has_server = SqlGameFileRepo::new(db.clone())
+        .has_server(&row.game_id)
+        .await
+        .map_err(ApiError::internal)?;
     Ok(CheckView {
         enabled: setup.enabled,
+        has_server,
         auto_fetch: setup.auto_fetch,
         allowed_download_hosts: setup.allowed_download_hosts,
         config: setup.config,
@@ -720,12 +727,13 @@ async fn get_check(
     Path(id): Path<String>,
 ) -> Result<Json<CheckView>, ApiError> {
     let game = find_manual(&state, &id).await?;
-    let row = SqlGameFileRepo::new(state.db()?.clone())
+    let db = state.db()?;
+    let row = SqlGameFileRepo::new(db.clone())
         .check(&game.id)
         .await
         .map_err(ApiError::internal)?
         .ok_or_else(|| ApiError::not_found("this game has no version check"))?;
-    Ok(Json(check_view(&row)?))
+    Ok(Json(check_view(db, &row).await?))
 }
 
 /// Set up or replace the version check of a manual game. The URL, selectors and hosts are
@@ -790,12 +798,12 @@ async fn put_check(
                 crate::audit::summary::label(&game.name)
             )),
     );
-    let stored = SqlGameFileRepo::new(db)
+    let stored = SqlGameFileRepo::new(db.clone())
         .check(&game.id)
         .await
         .map_err(ApiError::internal)?
         .unwrap_or(row);
-    Ok(Json(check_view(&stored)?))
+    Ok(Json(check_view(&db, &stored).await?))
 }
 
 /// Run a version check without saving anything and report what each selector found and

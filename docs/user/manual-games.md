@@ -42,7 +42,21 @@ A file for Windows or Linux hosts is current for that system only. Such a host i
 
 **Advanced** holds all optional fields. It is open when one of them has a value, and opens when saving refuses one of them
 
+A game is checked only while it has a server, on any host, running or stopped. Before that the page shows **Checked once the game has a server**, and **Test the check** still works. After its last server is deleted, checks and downloads stop and the files stay
+
 You are notified of a new version. An automatic download is checked against the hash and made current. A file that does not match is deleted and the check shows the error
+
+### The first server
+
+If new versions are downloaded automatically, you can create a server before the game has a file. Creating it starts the check, and the install waits for the file. **Activity** shows **Waiting for game file**, then **Downloading game file**
+
+- All servers of the game wait for the same download
+- A file you upload meanwhile is used at once
+- You can cancel the install, or delete the server
+- If the last check is more than a day old, the install waits up to 2 minutes for a newer file, then uses the one that is there
+- If the check or the download fails and there is no older file, the install fails. Fix the cause, then install again
+
+Without automatic downloads, upload a file before you create the first server
 
 ### What the hash proves
 
@@ -140,6 +154,10 @@ The first update after that cannot tell which files the last version brought or 
 | Code | Fix |
 | --- | --- |
 | `no_game_file` | Upload a file and make it current |
+| `game_file_failed` | The version check or its download failed. The error is under **Version check** on the game page. Fix it, or upload a file, then install again |
+| `game_file_timeout` | The download took longer than 2 hours. Install again, or upload the file |
+| `version_check_off` | The version check was turned off or no longer downloads while the install waited. Turn it on, or upload a file |
+| `install_waiting` | An install already waits for the file. Wait for it or cancel it in **Activity** |
 | `acceptance_required` | Accept the game's license for the server |
 | `install_target_unknown` | The game definition must name exactly one program for a single-file version |
 | `definition_invalid` | Fix the errors in the server's profiles |

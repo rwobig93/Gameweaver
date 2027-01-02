@@ -5,6 +5,9 @@
 //! unique index allows one active mutating command per server; a dispatch that would break it
 //! is reported as [`ClaimOutcome::Busy`] and leaves the command queued.
 //!
+//! A queued install that waits for the file of its game ([`super::install_waits`]) is not dispatched.
+//! It stays `queued` for everything else, so later commands of its server line up behind it.
+//!
 //! Timestamps are fixed-width RFC 3339 UTC text supplied by the caller, so string comparison
 //! orders them. SQL uses `$n` placeholders, which both dialects accept.
 
@@ -242,7 +245,7 @@ pub trait CommandRepo: Send + Sync {
         limit: u32,
     ) -> impl Future<Output = Result<Vec<CommandRow>, DbError>> + Send;
     /// For each server of `host_id` without an active mutating command, its oldest queued
-    /// mutating command. Oldest first.
+    /// mutating command, unless that is an install that waits for its file. Oldest first.
     fn queued_heads(
         &self,
         host_id: &str,
@@ -297,7 +300,7 @@ pub trait CommandRepo: Send + Sync {
         at: &str,
     ) -> impl Future<Output = Result<u64, DbError>> + Send;
     /// Move `id` from one of `from` to a final state inside `tx`; `false` when it was in
-    /// none of them.
+    /// none of them. An install that waited for its file stops waiting.
     fn finish_in(
         &self,
         tx: &mut Tx,
@@ -407,8 +410,9 @@ mod sql {
     pub const GET: &str = "SELECT * FROM commands WHERE id = $1";
     pub const CANCEL_OF: &str = "SELECT * FROM commands WHERE target_id = $1 AND kind = 'cancel'";
     pub const QUEUED_UNSERIALIZED: &str = "SELECT * FROM commands WHERE host_id = $1 AND state = 'queued' AND (NOT mutating OR server_id IS NULL) ORDER BY id LIMIT $2";
-    pub const QUEUED_HEADS: &str = "SELECT c.* FROM commands c WHERE c.host_id = $1 AND c.state = 'queued' AND c.mutating AND c.server_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM commands e WHERE e.server_id = c.server_id AND e.mutating AND e.state = 'queued' AND e.id < c.id) AND NOT EXISTS (SELECT 1 FROM commands a WHERE a.server_id = c.server_id AND a.mutating AND a.state IN ('dispatched', 'acked', 'running')) ORDER BY c.id LIMIT $2";
-    pub const CLAIM: &str = "UPDATE commands SET state = 'dispatched', attempt = attempt + 1, lease_until = $1, expires_at = COALESCE($2, expires_at), started_at = COALESCE(started_at, $3), updated_at = $3, phase = NULL, percent = NULL WHERE id = $4 AND state = 'queued' AND attempt < max_attempts";
+    pub const QUEUED_HEADS: &str = "SELECT c.* FROM commands c WHERE c.host_id = $1 AND c.state = 'queued' AND c.mutating AND c.server_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM commands e WHERE e.server_id = c.server_id AND e.mutating AND e.state = 'queued' AND e.id < c.id) AND NOT EXISTS (SELECT 1 FROM commands a WHERE a.server_id = c.server_id AND a.mutating AND a.state IN ('dispatched', 'acked', 'running')) AND NOT EXISTS (SELECT 1 FROM install_waits w WHERE w.command_id = c.id) ORDER BY c.id LIMIT $2";
+    pub const CLAIM: &str = "UPDATE commands SET state = 'dispatched', attempt = attempt + 1, lease_until = $1, expires_at = COALESCE($2, expires_at), started_at = COALESCE(started_at, $3), updated_at = $3, phase = NULL, percent = NULL WHERE id = $4 AND state = 'queued' AND attempt < max_attempts AND NOT EXISTS (SELECT 1 FROM install_waits w WHERE w.command_id = commands.id)";
+    pub const DROP_WAIT: &str = "DELETE FROM install_waits WHERE command_id = $1";
     pub const RELEASE: &str = "UPDATE commands SET state = 'queued', attempt = attempt - 1, lease_until = NULL, updated_at = $1 WHERE id = $2 AND state = 'dispatched' AND attempt > 0";
     pub const OPEN_OF_KIND: &str = "SELECT * FROM commands WHERE host_id = $1 AND kind = $2 AND state IN ('queued', 'dispatched', 'acked', 'running') ORDER BY id";
     pub const DELETE_FINISHED: &str = "DELETE FROM commands WHERE state IN ('succeeded', 'failed', 'canceled', 'expired') AND COALESCE(finished_at, updated_at) < $1 AND NOT EXISTS (SELECT 1 FROM commands c WHERE c.target_id = commands.id AND c.state IN ('queued', 'dispatched', 'acked', 'running'))";
@@ -807,6 +811,11 @@ impl CommandRepo for SqlCommandRepo {
             }
             query.execute(c).await?.rows_affected()
         });
+        if affected > 0 {
+            on_tx!(tx, |c| {
+                sqlx::query(sql::DROP_WAIT).bind(id).execute(c).await?;
+            });
+        }
         Ok(affected > 0)
     }
 
