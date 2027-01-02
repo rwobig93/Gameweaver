@@ -54,10 +54,12 @@ import { Route as AuthedProfilesProfileIdRouteImport } from './routes/_authed/pr
 import { Route as AuthedServersIndexRouteImport } from './routes/_authed/servers/index'
 import { Route as AuthedServersServerIdRouteImport } from './routes/_authed/servers/$serverId'
 import { Route as AuthedServersNewRouteImport } from './routes/_authed/servers/new'
+import { Route as AuthedAdminJobsNameRouteImport } from './routes/_authed/admin/jobs_.$name'
 import { Route as AuthedAdminRolesIndexRouteImport } from './routes/_authed/admin/roles/index'
 import { Route as AuthedAdminRolesRoleIdRouteImport } from './routes/_authed/admin/roles/$roleId'
 import { Route as AuthedAdminUsersIndexRouteImport } from './routes/_authed/admin/users/index'
 import { Route as AuthedAdminUsersUserIdRouteImport } from './routes/_authed/admin/users/$userId'
+import { Route as AuthedAdminJobsRunsRunIdRouteImport } from './routes/_authed/admin_.jobs.runs.$runId'
 
 const _listRoute = _listRouteImport.update({
   id: '/__list',
@@ -288,6 +290,11 @@ const AuthedServersNewRoute = AuthedServersNewRouteImport.update({
   path: '/servers/new',
   getParentRoute: () => AuthedRoute,
 } as any)
+const AuthedAdminJobsNameRoute = AuthedAdminJobsNameRouteImport.update({
+  id: '/jobs_/$name',
+  path: '/jobs/$name',
+  getParentRoute: () => AuthedAdminRoute,
+} as any)
 const AuthedAdminRolesIndexRoute = AuthedAdminRolesIndexRouteImport.update({
   id: '/roles/',
   path: '/roles/',
@@ -308,6 +315,12 @@ const AuthedAdminUsersUserIdRoute = AuthedAdminUsersUserIdRouteImport.update({
   path: '/users/$userId',
   getParentRoute: () => AuthedAdminRoute,
 } as any)
+const AuthedAdminJobsRunsRunIdRoute =
+  AuthedAdminJobsRunsRunIdRouteImport.update({
+    id: '/admin_/jobs/runs/$runId',
+    path: '/admin/jobs/runs/$runId',
+    getParentRoute: () => AuthedRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/__list': typeof _listRoute
@@ -354,10 +367,12 @@ export interface FileRoutesByFullPath {
   '/hosts/': typeof AuthedHostsIndexRoute
   '/profiles/': typeof AuthedProfilesIndexRoute
   '/servers/': typeof AuthedServersIndexRoute
+  '/admin/jobs/$name': typeof AuthedAdminJobsNameRoute
   '/admin/roles/$roleId': typeof AuthedAdminRolesRoleIdRoute
   '/admin/users/$userId': typeof AuthedAdminUsersUserIdRoute
   '/admin/roles/': typeof AuthedAdminRolesIndexRoute
   '/admin/users/': typeof AuthedAdminUsersIndexRoute
+  '/admin/jobs/runs/$runId': typeof AuthedAdminJobsRunsRunIdRoute
 }
 export interface FileRoutesByTo {
   '/__list': typeof _listRoute
@@ -403,10 +418,12 @@ export interface FileRoutesByTo {
   '/hosts': typeof AuthedHostsIndexRoute
   '/profiles': typeof AuthedProfilesIndexRoute
   '/servers': typeof AuthedServersIndexRoute
+  '/admin/jobs/$name': typeof AuthedAdminJobsNameRoute
   '/admin/roles/$roleId': typeof AuthedAdminRolesRoleIdRoute
   '/admin/users/$userId': typeof AuthedAdminUsersUserIdRoute
   '/admin/roles': typeof AuthedAdminRolesIndexRoute
   '/admin/users': typeof AuthedAdminUsersIndexRoute
+  '/admin/jobs/runs/$runId': typeof AuthedAdminJobsRunsRunIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -455,10 +472,12 @@ export interface FileRoutesById {
   '/_authed/hosts/': typeof AuthedHostsIndexRoute
   '/_authed/profiles/': typeof AuthedProfilesIndexRoute
   '/_authed/servers/': typeof AuthedServersIndexRoute
+  '/_authed/admin/jobs_/$name': typeof AuthedAdminJobsNameRoute
   '/_authed/admin/roles/$roleId': typeof AuthedAdminRolesRoleIdRoute
   '/_authed/admin/users/$userId': typeof AuthedAdminUsersUserIdRoute
   '/_authed/admin/roles/': typeof AuthedAdminRolesIndexRoute
   '/_authed/admin/users/': typeof AuthedAdminUsersIndexRoute
+  '/_authed/admin_/jobs/runs/$runId': typeof AuthedAdminJobsRunsRunIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -507,10 +526,12 @@ export interface FileRouteTypes {
     | '/hosts/'
     | '/profiles/'
     | '/servers/'
+    | '/admin/jobs/$name'
     | '/admin/roles/$roleId'
     | '/admin/users/$userId'
     | '/admin/roles/'
     | '/admin/users/'
+    | '/admin/jobs/runs/$runId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/__list'
@@ -556,10 +577,12 @@ export interface FileRouteTypes {
     | '/hosts'
     | '/profiles'
     | '/servers'
+    | '/admin/jobs/$name'
     | '/admin/roles/$roleId'
     | '/admin/users/$userId'
     | '/admin/roles'
     | '/admin/users'
+    | '/admin/jobs/runs/$runId'
   id:
     | '__root__'
     | '/__list'
@@ -607,10 +630,12 @@ export interface FileRouteTypes {
     | '/_authed/hosts/'
     | '/_authed/profiles/'
     | '/_authed/servers/'
+    | '/_authed/admin/jobs_/$name'
     | '/_authed/admin/roles/$roleId'
     | '/_authed/admin/users/$userId'
     | '/_authed/admin/roles/'
     | '/_authed/admin/users/'
+    | '/_authed/admin_/jobs/runs/$runId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -946,6 +971,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedServersNewRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/admin/jobs_/$name': {
+      id: '/_authed/admin/jobs_/$name'
+      path: '/jobs/$name'
+      fullPath: '/admin/jobs/$name'
+      preLoaderRoute: typeof AuthedAdminJobsNameRouteImport
+      parentRoute: typeof AuthedAdminRoute
+    }
     '/_authed/admin/roles/': {
       id: '/_authed/admin/roles/'
       path: '/roles'
@@ -974,6 +1006,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedAdminUsersUserIdRouteImport
       parentRoute: typeof AuthedAdminRoute
     }
+    '/_authed/admin_/jobs/runs/$runId': {
+      id: '/_authed/admin_/jobs/runs/$runId'
+      path: '/admin/jobs/runs/$runId'
+      fullPath: '/admin/jobs/runs/$runId'
+      preLoaderRoute: typeof AuthedAdminJobsRunsRunIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
   }
 }
 
@@ -989,6 +1028,7 @@ interface AuthedAdminRouteChildren {
   AuthedAdminTroubleshootRoute: typeof AuthedAdminTroubleshootRoute
   AuthedAdminUpdatesRoute: typeof AuthedAdminUpdatesRoute
   AuthedAdminIndexRoute: typeof AuthedAdminIndexRoute
+  AuthedAdminJobsNameRoute: typeof AuthedAdminJobsNameRoute
   AuthedAdminRolesRoleIdRoute: typeof AuthedAdminRolesRoleIdRoute
   AuthedAdminUsersUserIdRoute: typeof AuthedAdminUsersUserIdRoute
   AuthedAdminRolesIndexRoute: typeof AuthedAdminRolesIndexRoute
@@ -1007,6 +1047,7 @@ const AuthedAdminRouteChildren: AuthedAdminRouteChildren = {
   AuthedAdminTroubleshootRoute: AuthedAdminTroubleshootRoute,
   AuthedAdminUpdatesRoute: AuthedAdminUpdatesRoute,
   AuthedAdminIndexRoute: AuthedAdminIndexRoute,
+  AuthedAdminJobsNameRoute: AuthedAdminJobsNameRoute,
   AuthedAdminRolesRoleIdRoute: AuthedAdminRolesRoleIdRoute,
   AuthedAdminUsersUserIdRoute: AuthedAdminUsersUserIdRoute,
   AuthedAdminRolesIndexRoute: AuthedAdminRolesIndexRoute,
@@ -1039,6 +1080,7 @@ interface AuthedRouteChildren {
   AuthedHostsIndexRoute: typeof AuthedHostsIndexRoute
   AuthedProfilesIndexRoute: typeof AuthedProfilesIndexRoute
   AuthedServersIndexRoute: typeof AuthedServersIndexRoute
+  AuthedAdminJobsRunsRunIdRoute: typeof AuthedAdminJobsRunsRunIdRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
@@ -1064,6 +1106,7 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedHostsIndexRoute: AuthedHostsIndexRoute,
   AuthedProfilesIndexRoute: AuthedProfilesIndexRoute,
   AuthedServersIndexRoute: AuthedServersIndexRoute,
+  AuthedAdminJobsRunsRunIdRoute: AuthedAdminJobsRunsRunIdRoute,
 }
 
 const AuthedRouteWithChildren =

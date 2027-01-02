@@ -24,6 +24,8 @@ type Phase = ConnectionState extends infer S ? (S extends unknown ? Omit<S, "las
 /** Receives what happens on one topic. */
 export interface TopicListener {
 	onEvent: (payload: EventPayload, seq: number) => void;
+	/** The server confirmed the subscription, also after a reconnect; what is read now misses nothing later. */
+	onSubscribed?: () => void;
 	/** Events were missed; the mapped queries are already invalidated. */
 	onResync?: () => void;
 	/** The server ended the subscription because access was withdrawn. */
@@ -295,6 +297,9 @@ export class WsManager {
 				if (entry) {
 					entry.epoch = message.epoch;
 					entry.lastSeq ??= message.seq;
+					for (const listener of entry.listeners) {
+						listener.onSubscribed?.();
+					}
 				}
 				break;
 			}

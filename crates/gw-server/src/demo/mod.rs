@@ -13,6 +13,7 @@ mod data;
 mod files;
 mod games;
 mod history;
+mod jobs;
 mod people;
 mod quiet;
 mod release;
@@ -143,6 +144,10 @@ async fn seed_and_hold(db: &Db, args: &SeedArgs) -> anyhow::Result<()> {
         data_dir: work_dir,
     };
     let world = seeding.run().await?;
+    let running = jobs::DemoJobs::new(db, clock)
+        .insert(people.admin())
+        .await?;
+    tokio::spawn(running.keep());
     let sessions = woven::connect(args.woven_port, hosts, &world).await?;
     let count = sessions.len();
     let mut holding = tokio::spawn(woven::hold(sessions));

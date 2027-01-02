@@ -119,6 +119,7 @@
 	}
 
 	.field dt {
+		flex: none;
 		color: var(--gw-text-muted);
 	}
 

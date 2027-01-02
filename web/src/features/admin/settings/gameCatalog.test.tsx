@@ -61,7 +61,7 @@ describe("GameCatalogSection", () => {
 
 	it("shows the state of the catalog, hides the custom fields and starts a sync", async () => {
 		vi.spyOn(catalogApi, "status").mockResolvedValue(status());
-		const run = vi.spyOn(jobsApi, "run").mockResolvedValue();
+		const run = vi.spyOn(jobsApi, "run").mockResolvedValue("r9");
 		await renderWithApp(<Harness source="github" onChange={() => undefined} />, "/", ADMIN);
 		expect(await screen.findByText("Up to date")).toBeInTheDocument();
 		expect(screen.getByText("GitHub")).toBeInTheDocument();

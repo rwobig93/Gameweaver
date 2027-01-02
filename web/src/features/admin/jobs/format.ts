@@ -28,3 +28,31 @@ export function outcomeTone(outcome: string): "success" | "warning" | "error" | 
 	}
 	return outcome === "failed" || outcome === "timeout" ? "error" : "warning";
 }
+
+/** Who or what started the run. */
+export function startedBy(run: Pick<RunView, "trigger" | "started_by">): string {
+	if (run.trigger !== "manual") {
+		return "Schedule";
+	}
+	if (!run.started_by) {
+		return "The server";
+	}
+	return run.started_by.name ?? "A deleted account";
+}
+
+/** `12 of 120` for a stage with a known size, the count alone otherwise, nothing before the first item. */
+export function progressText(run: Pick<RunView, "done" | "total">): string {
+	if (run.total) {
+		return `${run.done} of ${run.total}`;
+	}
+	return run.done > 0 ? `${run.done} done` : "";
+}
+
+/** What a screen reader hears of a run: its stage, progress in quarters and the end, so it is not told every item. */
+export function announcement(run: Pick<RunView, "outcome" | "stage" | "done" | "total">): string {
+	if (run.outcome !== "running") {
+		return `Run ended: ${run.outcome}`;
+	}
+	const quarter = run.total ? `, ${Math.floor(Math.min(1, run.done / run.total) * 4) * 25} percent` : "";
+	return `${run.stage || "Running"}${quarter}`;
+}

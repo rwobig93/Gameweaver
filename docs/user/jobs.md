@@ -4,12 +4,45 @@ Audience: people who run a Gameweaver server
 
 The server does housekeeping in background jobs. **Admin > Jobs** needs `jobs.manage`
 
+The list shows each job with its schedule and last run, and the stage and progress of a running one. **Search jobs** narrows it
+
 ## Run a job now
 
 1. Open **Admin > Jobs**
 2. Choose **Run now** on the job
 
-**Last run** shows how it ended. A job never runs twice at once
+The page of the new run opens. A job never runs twice at once
+
+## See what a job did
+
+1. Open **Admin > Jobs** and choose the name of a job
+2. **Run history** lists its runs with result, time taken and who or what started them
+3. Choose the start time of a run
+
+The date under **Last run** on the list opens that run directly
+
+A run page updates while the job works and shows:
+
+| Part | Content |
+| --- | --- |
+| Progress | What the job is busy with and how far it is. A bar that only moves means the job does not know how much there is |
+| Result | How an ended run went, with the error of a failed one |
+| Details | When it started and ended, how long it took and who started it |
+| Counts | What the job counted, when it counts anything |
+| Log | What the job reported. Filter it by **Level**, search it or download it |
+
+The log follows new lines. Scroll up to stop that, and choose **Jump to latest** to follow again. A very long log is shortened in the middle, and the page says how many lines are missing
+
+Run history is kept for 30 days. A link to a removed run says **Run not found**
+
+## Cancel a run
+
+1. Open the running run
+2. Choose **Cancel run** and confirm
+
+The job is asked to stop and is ended after 10 seconds if it does not. What it already did stays
+
+Accounts with `game.manage` but without `jobs.manage` can open runs of the jobs that keep the game catalog, such as the Steam sync, but cannot cancel them
 
 ## Change when a job runs
 
@@ -46,6 +79,10 @@ The page lists every job with its default schedule. Daily jobs run at the **Dail
 GET   /api/v1/jobs
 POST  /api/v1/jobs/{name}/run
 PATCH /api/v1/jobs/{name}
+GET   /api/v1/jobs/{name}/runs
+GET   /api/v1/jobs/runs/{id}
+GET   /api/v1/jobs/runs/{id}/log
+POST  /api/v1/jobs/runs/{id}/cancel
 ```
 
 `PATCH` takes `enabled` and `schedule` (`null` restores the default)

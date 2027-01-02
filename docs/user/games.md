@@ -115,9 +115,9 @@ The sync adds the dedicated servers on Steam that the [game catalog](#the-game-c
 1. Open **Admin > Settings** and turn on **Daily Steam sync**
 2. To run it now, open **Admin > Jobs** and choose **Run now** on **Steam sync**
 
-It then runs once a day. A Steam game page also has **Sync Steam catalog**. The first run can take half an hour
+It then runs once a day. A Steam game page also has **Sync Steam catalog** for accounts with `game.manage`, which opens the new run. **Sync progress** or **Last sync run** beside it opens the newest run. The first run can take half an hour
 
-- **Last run** on **Admin > Jobs** shows how many games were added, or why a run failed. A failed run keeps the games it added, and the next run continues
+- The [run page](jobs.md#see-what-a-job-did) shows the progress and the log, how many games were added, or why the run failed. A failed run keeps the games it added, and the next run continues
 - New games arrive with the game catalog and with Gameweaver updates. To have one sooner, [add it yourself](#add-a-game)
 - A game with separate servers for Windows and Linux gets two entries, such as **Killing Floor (Linux)** and **Killing Floor (Windows)**
 - The list says which systems a server supports

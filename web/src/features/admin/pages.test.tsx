@@ -220,8 +220,8 @@ describe("JobsPage", () => {
 
 	it("shows the last outcome and duration and runs a job now", async () => {
 		const list = vi.spyOn(jobsApi, "list").mockResolvedValue([job()]);
-		const run = vi.spyOn(jobsApi, "run").mockResolvedValue();
-		await renderWithApp(<JobsPage />);
+		const run = vi.spyOn(jobsApi, "run").mockResolvedValue("r9");
+		const { router } = await renderWithApp(<JobsPage />);
 		const card = await screen.findByRole("row", { name: /Audit event cleanup/ });
 		expect(card).toHaveTextContent("success");
 		expect(card).toHaveTextContent("(2 s)");
@@ -248,7 +248,40 @@ describe("JobsPage", () => {
 		]);
 		await userEvent.click(within(card).getByRole("button", { name: "Run now for Audit event cleanup" }));
 		await waitFor(() => expect(run).toHaveBeenCalledWith("audit.retention"));
+		await waitFor(() => expect(router.state.location.pathname).toBe("/admin/jobs/runs/r9"));
 		await waitFor(() => expect(screen.getByRole("row", { name: /Audit event cleanup/ })).toHaveTextContent("failed"));
+	});
+
+	it("shows the stage of a running job, links its run and searches the list", async () => {
+		vi.spyOn(jobsApi, "list").mockResolvedValue([
+			job(),
+			job({
+				name: "steam.sync",
+				description: "Reads the server list",
+				running: true,
+				last_run: {
+					...(job().last_run as NonNullable<JobView["last_run"]>),
+					id: "r7",
+					outcome: "running",
+					finished_at: null,
+					stage: "Reading servers",
+					done: 3,
+					total: 12,
+				},
+			}),
+		]);
+		await renderWithApp(<JobsPage />);
+		const row = await screen.findByRole("row", { name: /Steam sync/ });
+		expect(row).toHaveTextContent("Reading servers: 3 of 12");
+		expect(within(row).getByRole("progressbar")).toHaveAttribute("value", "3");
+		expect(
+			within(row)
+				.getAllByRole("link")
+				.map((link) => link.getAttribute("href")),
+		).toEqual(["/admin/jobs/steam.sync", "/admin/jobs/runs/r7"]);
+		await userEvent.type(screen.getByRole("searchbox", { name: "Search jobs" }), "server list");
+		expect(screen.queryByRole("row", { name: /Audit event cleanup/ })).not.toBeInTheDocument();
+		expect(screen.getByRole("row", { name: /Steam sync/ })).toBeInTheDocument();
 	});
 
 	it("turns a job off", async () => {

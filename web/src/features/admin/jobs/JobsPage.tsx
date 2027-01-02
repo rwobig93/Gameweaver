@@ -1,5 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type SimpleColumn, SimpleTable } from "@/components/data";
+import { PageFilterBar, usePageFilter } from "@/components/filter";
 import { Stack } from "@/components/layout";
 import { Badge, Button, EmptyState, ErrorState, Skeleton, Switch, Text } from "@/components/ui";
 import { describeError } from "@/lib/api/describeError";
@@ -11,23 +13,22 @@ import { AdminPage } from "../AdminPage";
 import { jobName } from "../labels";
 import { type JobView, jobsApi } from "./api";
 import { durationOf, outcomeTone } from "./format";
+import { RunProgress } from "./RunProgress";
 import { ScheduleDialog } from "./ScheduleDialog";
+import { useJobList } from "./useJobList";
 
-/** Polling interval while a run is in progress; stops as soon as nothing runs. */
-export const RUNNING_POLL_MS = 2000;
-
-/** Background jobs: next run, last outcome and duration, run now, enable or disable and schedule override. */
+/** Background jobs: next run, progress or last outcome, run now, enable or disable and schedule override. */
 export function JobsPage() {
 	const queryClient = useQueryClient();
-	const query = useQuery({
-		queryKey: queryKeys.admin.jobs(),
-		queryFn: () => jobsApi.list(),
-		retry: false,
-		staleTime: 0,
-		refetchInterval: (state) => (state.state.data?.some((job) => job.running) ? RUNNING_POLL_MS : false),
-	});
+	const navigate = useNavigate();
+	const filter = usePageFilter();
+	const query = useJobList();
 	const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.admin.jobs() });
-	const run = useMutation({ mutationFn: (name: string) => jobsApi.run(name), onSettled: refresh });
+	const run = useMutation({
+		mutationFn: (name: string) => jobsApi.run(name),
+		onSuccess: (runId) => void navigate({ to: "/admin/jobs/runs/$runId", params: { runId } }),
+		onSettled: refresh,
+	});
 	const toggle = useMutation({
 		mutationFn: ({ name, enabled }: { name: string; enabled: boolean }) => jobsApi.setEnabled(name, enabled),
 		onSettled: refresh,
@@ -40,7 +41,9 @@ export function JobsPage() {
 			primary: true,
 			cell: (job) => (
 				<>
-					{jobName(job.name)}
+					<Link to="/admin/jobs/$name" params={{ name: job.name }}>
+						{jobName(job.name)}
+					</Link>
 					<Text as="span" tone="muted" size="sm" className={classes.key}>
 						{job.name}
 					</Text>
@@ -65,15 +68,19 @@ export function JobsPage() {
 			header: "Last run",
 			cell: (job) =>
 				job.last_run ? (
-					<>
-						<Badge tone={outcomeTone(job.last_run.outcome)}>{job.last_run.outcome}</Badge> {formatDateTime(job.last_run.started_at)} (
-						{durationOf(job.last_run)})
+					<div>
+						<Badge tone={outcomeTone(job.last_run.outcome)}>{job.last_run.outcome}</Badge>{" "}
+						<Link to="/admin/jobs/runs/$runId" params={{ runId: job.last_run.id }} className={classes.stamp}>
+							{formatDateTime(job.last_run.started_at)}
+						</Link>{" "}
+						{job.last_run.finished_at ? <span className={classes.stamp}>({durationOf(job.last_run)})</span> : null}
+						{job.last_run.outcome === "running" ? <RunProgress run={job.last_run} label={`Progress of ${jobName(job.name)}`} /> : null}
 						{job.last_run.message ? (
 							<Text as="div" tone="muted" size="sm">
 								{job.last_run.message}
 							</Text>
 						) : null}
-					</>
+					</div>
 				) : (
 					"Never"
 				),
@@ -113,6 +120,7 @@ export function JobsPage() {
 		},
 	];
 
+	const jobs = (query.data ?? []).filter((job) => filter.matches([job.name, jobName(job.name), job.description]));
 	const error = query.isError ? describeError(query.error) : null;
 	return (
 		<AdminPage title="Jobs">
@@ -122,13 +130,25 @@ export function JobsPage() {
 			) : error ? (
 				<ErrorState message={error.message} {...(error.requestId ? { requestId: error.requestId } : {})} onRetry={() => void query.refetch()} />
 			) : (
-				<SimpleTable
-					caption="Jobs"
-					columns={columns}
-					rows={query.data ?? []}
-					rowKey={(job) => job.name}
-					empty={<EmptyState title="No jobs" description="No background jobs are registered." />}
-				/>
+				<>
+					<PageFilterBar filter={filter} label="Search jobs" />
+					<span role="status" className="gw-sr-only">
+						{filter.active ? `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} shown` : ""}
+					</span>
+					<SimpleTable
+						caption="Jobs"
+						columns={columns}
+						rows={jobs}
+						rowKey={(job) => job.name}
+						empty={
+							filter.active ? (
+								<EmptyState title="No results" description="No job matches the search." />
+							) : (
+								<EmptyState title="No jobs" description="No background jobs are registered." />
+							)
+						}
+					/>
+				</>
 			)}
 		</AdminPage>
 	);

@@ -12,3 +12,10 @@ export function requireVerb(session: Session, verb: string | null): void {
 		throw notFound();
 	}
 }
+
+/** Route guard for a page that any one of `verbs` opens. */
+export function requireAnyVerb(session: Session, verbs: readonly string[]): void {
+	if (!verbs.some((verb) => mayUse(session.permissions, verb))) {
+		throw notFound();
+	}
+}

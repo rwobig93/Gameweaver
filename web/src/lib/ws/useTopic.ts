@@ -5,6 +5,8 @@ import { wsManager } from "./manager";
 import { useConnectionState } from "./useConnectionState";
 
 export interface UseTopicOptions {
+	/** Called when the server confirms the subscription, also after a reconnect. */
+	onSubscribed?: () => void;
 	/** Called after the topic's mapped queries were invalidated because events were missed. */
 	onResync?: () => void;
 	/** Called when the server withdrew access to the topic. */
@@ -17,6 +19,7 @@ export interface UseTopicOptions {
  */
 export function useTopic(topic: string | null, onEvent: (payload: EventPayload, seq: number) => void, options: UseTopicOptions = {}): ConnectionState {
 	const handleEvent = useEffectEvent(onEvent);
+	const handleSubscribed = useEffectEvent(() => options.onSubscribed?.());
 	const handleResync = useEffectEvent(() => options.onResync?.());
 	const handleDenied = useEffectEvent(() => options.onDenied?.());
 
@@ -39,6 +42,7 @@ export function useTopic(topic: string | null, onEvent: (payload: EventPayload, 
 				queue.push([payload, seq]);
 				frame ||= requestAnimationFrame(flush);
 			},
+			onSubscribed: () => handleSubscribed(),
 			onResync: () => handleResync(),
 			onDenied: () => handleDenied(),
 		});

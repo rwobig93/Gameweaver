@@ -14,6 +14,7 @@ import { type Game, gamesApi } from "./api";
 import { CatalogLinkSection } from "./CatalogLinkSection";
 import { CatalogUpdatesNotice } from "./CatalogUpdatesNotice";
 import { EditGameDialog } from "./EditGameDialog";
+import { SteamSyncActions } from "./SteamSyncActions";
 import { VersionCheckForm } from "./VersionCheckForm";
 import { VersionFilesDialog } from "./VersionFilesDialog";
 import { VersionTable } from "./VersionTable";
@@ -46,12 +47,6 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 			toast({ title: "Version check finished", tone: "success" });
 		},
 		onError: failed("Could not check for a new version"),
-	});
-	const sync = useMutation({
-		mutationFn: () => gamesApi.syncSteam(),
-		onSuccess: () =>
-			toast({ title: "Steam sync started", description: "The first run can take half an hour. Admin > Jobs shows the result.", tone: "info" }),
-		onError: failed("Could not start the Steam sync"),
 	});
 	const remove = useMutation({
 		mutationFn: () => gamesApi.remove(gameId),
@@ -151,9 +146,7 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 							<Button intent="neutral" pending={checkNow.isPending} onClick={() => checkNow.mutate()}>
 								Check now
 							</Button>
-							<Button intent="neutral" pending={sync.isPending} onClick={() => sync.mutate()}>
-								Sync Steam catalog
-							</Button>
+							<SteamSyncActions />
 						</>
 					) : (
 						<VersionFilesDialog gameId={gameId} trigger={<Button intent="neutral">Manage version files</Button>} />

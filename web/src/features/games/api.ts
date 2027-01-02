@@ -81,8 +81,9 @@ export class GamesApi {
 		return unwrap(await api.POST("/api/v1/catalog/steam/check/{game_id}", { params: { path: { game_id: id } } }));
 	}
 
-	public async syncSteam(): Promise<void> {
-		unwrap(await api.POST("/api/v1/catalog/steam/sync"));
+	/** Starts the Steam sync and answers with the id of its run. */
+	public async syncSteam(): Promise<string> {
+		return unwrap(await api.POST("/api/v1/catalog/steam/sync")).run_id;
 	}
 
 	//#region Version files

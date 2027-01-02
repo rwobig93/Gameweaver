@@ -8,6 +8,8 @@ type Schemas = components["schemas"];
 type Server = Schemas["ServerView"];
 type Host = Schemas["HostDetail"];
 type Game = Schemas["GameView"];
+type Job = Schemas["JobView"];
+type Run = Schemas["RunView"];
 type Activity = Schemas["ActivityView"] & { host_name: string | null; server_name: string | null };
 
 const NOW = "2026-12-01T10:00:00Z";
@@ -18,6 +20,7 @@ export const IDS = {
 	game: "00000000-0000-4000-8000-0000000000c1",
 	server: "00000000-0000-4000-8000-0000000000b1",
 	user: "u1",
+	run: "00000000-0000-4000-8000-0000000000e1",
 } as const;
 
 export interface Request {
@@ -46,6 +49,9 @@ export class World {
 	public games: Game[] = [];
 	public servers: Server[] = [];
 	public activities: Activity[] = [];
+	public jobs: Job[] = [];
+	public runs: Run[] = [];
+	public runLines: Schemas["JobLogLine"][] = [];
 	public grantedVerbs: string[] | null = null;
 	public ownerOfServers = true;
 	public consoleLines: Array<{ at: number; seq: number; stream: string; text: string }> = [];
@@ -62,6 +68,12 @@ export class World {
 		this.hosts = [this.makeHost("Alpha")];
 		this.games = [this.makeGame("Minecraft")];
 		this.servers = [this.makeServer("Survival", "running")];
+		this.runs = [this.makeRun("steam.sync")];
+		this.runLines = [{ seq: 1, at: NOW, level: "info", text: "Reading the server list" }];
+		this.jobs = [
+			this.makeJob("steam.sync", "Add the dedicated servers of the game catalog from Steam"),
+			this.makeJob("audit.retention", "Delete old audit events"),
+		];
 		this.defaults();
 	}
 
@@ -202,6 +214,42 @@ export class World {
 		};
 	}
 
+	/** A run that is in the middle of its work. */
+	public makeRun(job: string, id: string = IDS.run): Run {
+		return {
+			counters: { added: 3 },
+			done: 30,
+			finished_at: null,
+			id,
+			job,
+			log_dropped: 0,
+			log_lines: 1,
+			message: "",
+			outcome: "running",
+			progress_at: NOW,
+			stage: "Reading servers",
+			started_at: NOW,
+			started_by: { id: IDS.user, name: "ada" },
+			total: 120,
+			trigger: "manual",
+		};
+	}
+
+	public makeJob(name: string, description: string): Job {
+		const last = this.runs.find((entry) => entry.job === name) ?? null;
+		return {
+			default_schedule: "daily 04:00",
+			description,
+			enabled: true,
+			last_run: last,
+			name,
+			next_run: NOW,
+			overridden: false,
+			running: last?.outcome === "running",
+			schedule: "daily 04:00",
+		};
+	}
+
 	/** The catalog state before anything was published, which is what a new server reports. */
 	public catalogStatus(): Schemas["CatalogStatusView"] {
 		return {
@@ -285,6 +333,16 @@ export class World {
 			};
 		};
 		this.route("GET", /^\/dashboard\/summary$/, () => ({ json: summary() }));
+		this.route("GET", /^\/jobs$/, () => ({ json: this.jobs }));
+		this.route("GET", /^\/jobs\/([^/]+)\/runs$/, (_, m) => ({ json: page1(this.runs.filter((entry) => entry.job === m[1])) }));
+		const run = (id: string | undefined, answer: (found: Run) => Reply): Reply => {
+			const found = this.runs.find((entry) => entry.id === id);
+			return found ? answer(found) : { status: 404, json: this.error("not_found", "no such run") };
+		};
+		this.route("GET", /^\/jobs\/runs\/([^/]+)$/, (_, m) => run(m[1], (found) => ({ json: found })));
+		this.route("GET", /^\/jobs\/runs\/([^/]+)\/log$/, (request, m) =>
+			run(m[1], () => ({ json: { lines: this.runLines.filter((line) => line.seq > Number(request.query.get("after") ?? 0)), more: false } })),
+		);
 		this.route("GET", /^\/servers$/, (request) => ({ json: page1(this.filtered(this.servers, request, "state", (entry) => entry.actual_state)) }));
 		this.route("GET", /^\/servers\/([^/]+)$/, (_, m) => {
 			const found = this.servers.find((entry) => entry.id === m[1]);

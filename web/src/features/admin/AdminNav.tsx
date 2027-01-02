@@ -33,5 +33,6 @@ export function visibleSections(permissions: Session["permissions"]): AdminSecti
 /** Links between the admin pages the signed-in account may open; nothing outside a signed-in route. */
 export function AdminNav() {
 	const { session } = useRouteContext({ strict: false }) as { session?: Session };
-	return session ? <SectionNav label="Admin sections" items={visibleSections(session.permissions)} wrap /> : null;
+	const sections = session ? visibleSections(session.permissions) : [];
+	return sections.length > 0 ? <SectionNav label="Admin sections" items={sections} wrap /> : null;
 }

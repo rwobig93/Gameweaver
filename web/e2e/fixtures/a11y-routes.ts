@@ -57,6 +57,8 @@ export const AUTHED_ROUTES: A11yRoute[] = [
 	authed("/admin/roles/{roleId}"),
 	authed("/admin/audit"),
 	authed("/admin/jobs"),
+	authed("/admin/jobs/audit.retention"),
+	authed("/admin/jobs/runs/00000000-0000-4000-8000-0000000000e1"),
 	authed("/admin/security"),
 	authed("/admin/ip-rules"),
 	authed("/admin/notification-channels"),

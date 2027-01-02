@@ -237,3 +237,27 @@ async fn a_seeded_demo_is_complete_and_stays_offline() {
     assert!(audit.iter().all(|row| row.at < clock.text()));
     db.close().await;
 }
+
+#[tokio::test]
+async fn demo_jobs_are_one_running_and_one_failed_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(dir.path()).await;
+    let clock = DemoClock::current();
+    let (_, people) = people::create(&db, clock).await.unwrap();
+
+    super::jobs::DemoJobs::new(&db, clock)
+        .insert(people.admin())
+        .await
+        .unwrap();
+
+    let repo = SqlJobRunRepo::new(db.clone());
+    let running = repo.last_run("steam.sync").await.unwrap().unwrap();
+    assert_eq!(
+        (running.outcome.as_str(), running.done, running.total),
+        ("running", 46, Some(120))
+    );
+    assert!(repo.running_without_lease().await.unwrap().is_empty());
+    let failed = repo.last_run("catalog.upstream").await.unwrap().unwrap();
+    assert_eq!((failed.outcome.as_str(), failed.log_lines), ("failed", 2));
+    db.close().await;
+}

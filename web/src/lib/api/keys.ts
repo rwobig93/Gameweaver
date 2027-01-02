@@ -110,6 +110,8 @@ export const queryKeys = {
 		role: (id: string) => ["admin", "roles", "detail", id] as const,
 		audit: () => ["admin", "audit"] as const,
 		jobs: () => ["admin", "jobs"] as const,
+		jobRuns: (name: string, page: number) => ["admin", "jobs", "runs", name, page] as const,
+		jobRun: (id: string) => ["admin", "jobs", "run", id] as const,
 		notificationChannels: () => ["admin", "notification-channels"] as const,
 		ipRules: () => ["admin", "ip-rules"] as const,
 	},
@@ -128,6 +130,8 @@ export const topicQueries: Record<string, (id: string) => QueryKey[]> = {
 	host: (id) => [queryKeys.hosts.detail(id), queryKeys.hosts.lists()],
 	server: (id) => [queryKeys.servers.detail(id), queryKeys.servers.lists(), queryKeys.servers.permissions(id)],
 	system: () => [queryKeys.updates.status()],
+	jobs: () => [queryKeys.admin.jobs()],
+	job: (id) => [queryKeys.admin.jobRun(id)],
 };
 
 /** The queries mapped to a topic key such as `server:abc`; empty when the family has no mapping. */
