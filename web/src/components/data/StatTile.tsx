@@ -24,8 +24,8 @@ export function StatTile({ label, value, detail, tone = "neutral", link }: StatT
 	const className = cx(classes.tile, classes[tone], "border-rainbow", link ? classes.link : undefined);
 	const content = (
 		<>
-			<span className={classes.value}>{value}</span>
-			<span className={classes.label}>{label}</span>
+			{/* The spaces keep the words apart where the text is read as one string; the column layout drops them */}
+			<span className={classes.value}>{value}</span> <span className={classes.label}>{label}</span>{" "}
 			{detail ? <span className={classes.detail}>{detail}</span> : null}
 		</>
 	);

@@ -110,7 +110,7 @@ describe("StatTile as a link", () => {
 		);
 		const link = screen.getByRole("link", { name: "0 Hosts offline none, show these hosts" });
 		expect(link).toHaveAttribute("href", "/hosts");
-		expect(link).toHaveTextContent("0Hosts offlinenone");
+		expect(link).toHaveTextContent("0 Hosts offline none");
 		expect(link).toHaveClass("border-rainbow");
 		expect(await axeViolations()).toEqual([]);
 	});
