@@ -19,7 +19,7 @@ use axum::http::{Method, StatusCode};
 use axum::routing::get;
 use gw_common::net::{HostAllowlist, NetClientBuilder, SharedAllowlist};
 use gw_db::Db;
-use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
+use gw_db::repo::games::{GameManager, GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_server::auth::{now, timestamp};
 use gw_server::catalog::export::{Exporter, ImportReport, Importer, RawBundle};
@@ -906,6 +906,137 @@ async fn files_of_servers_move_only_when_somebody_looks_at_the_import() {
             assert_eq!(entry.held, Vec::<String>::new());
             assert!(entry.warnings[0].contains("saves/two.zip"), "{entry:?}");
         }
+    })
+    .await;
+}
+
+async fn unlink(db: &Db, slug: &str, new_slug: &str) {
+    let repo = SqlGameRepo::new(db.clone());
+    let mut row = games(db)
+        .await
+        .into_iter()
+        .find(|g| g.slug == slug)
+        .unwrap();
+    new_slug.clone_into(&mut row.slug);
+    db.tx(move |tx| {
+        Box::pin(async move {
+            repo.set_manager_in(tx, &row.id, &GameManager::local(), &row.updated_at)
+                .await?;
+            repo.update_in(tx, &row).await
+        })
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_unlinked_from_the_upstream_gets_no_second_copy() {
+    with_each_backend(|db, _| async move {
+        let games_of = || [manual("shared", "Shared", Some(&definition()))];
+        import_as_upstream(&db, None, &games_of()).await;
+        unlink(&db, "shared", "mine").await;
+        let before = games(&db).await;
+        let report = import_as_upstream(&db, None, &games_of()).await;
+        assert!(report.new.is_empty(), "{report:?}");
+        assert!(
+            report.rejected[0].reasons.concat().contains("unlinked"),
+            "{report:?}"
+        );
+        assert_eq!(games(&db).await, before);
+
+        // Another game of the upstream with its slug is not mistaken for it.
+        let report = import_as_upstream(&db, None, &[manual("mine-too", "Mine Too", None)]).await;
+        assert_eq!(report.new.len(), 1, "{report:?}");
+    })
+    .await;
+}
+
+/// Let somebody else change games while an import runs: adding `first` gives the default profile
+/// of `second` another version and unlinks `third`.
+async fn meddle(db: &Db) {
+    let change = "UPDATE profiles SET version = version + 1 WHERE game_id = \
+            (SELECT id FROM games WHERE slug = 'second'); \
+        UPDATE games SET managed_by = 'local', catalog_entry_id = NULL, unlinked = TRUE \
+            WHERE slug = 'third';";
+    match db {
+        Db::Sqlite(p) => {
+            let sql = format!(
+                "CREATE TRIGGER meddle AFTER INSERT ON games WHEN NEW.slug = 'first' \
+                 BEGIN {change} END"
+            );
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                .execute(&p.writer)
+                .await
+                .unwrap();
+        }
+        Db::Postgres(p) => {
+            let sql = format!(
+                "CREATE FUNCTION meddle() RETURNS trigger LANGUAGE plpgsql AS \
+                 $$ BEGIN {change} RETURN NEW; END $$; \
+                 CREATE TRIGGER meddle AFTER INSERT ON games FOR EACH ROW \
+                 WHEN (NEW.slug = 'first') EXECUTE FUNCTION meddle()"
+            );
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+                .execute(&p.pool)
+                .await
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_that_changed_during_an_upstream_import_is_left_out_alone() {
+    with_each_backend(|db, _| async move {
+        let profile = |args: &[&str]| {
+            let mut document = definition();
+            document["launch"][0]["args"] = json!(args);
+            document
+        };
+        let (old, new) = (profile(&["-old"]), profile(&["-new"]));
+        let held = |name: &str, profile: &Value| {
+            ["second", "third", "fourth"].map(|slug| {
+                let mut game = manual(slug, &format!("{name} {slug}"), Some(profile));
+                // Other texts too, which must not be half written.
+                game["metadata"]["description"] = json!(name);
+                game
+            })
+        };
+        import_as_upstream(&db, None, &held("Old", &old)).await;
+        meddle(&db).await;
+        let mut all = vec![manual("first", "First", Some(&new))];
+        all.extend(held("New", &new));
+        let report = import_as_upstream(&db, None, &all).await;
+        assert_eq!(report.skipped, ["New second", "New third"], "{report:?}");
+        let slugs_of = |list: &[gw_server::catalog::export::ImportEntry]| {
+            list.iter()
+                .map(|entry| entry.slug.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(slugs_of(&report.new), ["first"]);
+        assert_eq!(slugs_of(&report.updated), ["fourth"]);
+        assert!(report.rejected.is_empty(), "{report:?}");
+        assert!(
+            report.summary().contains("2 skipped"),
+            "{}",
+            report.summary()
+        );
+        for (slug, args, text) in [
+            ("first", "-new", "Shared"),
+            ("second", "-old", "Old"),
+            ("third", "-old", "Old"),
+            ("fourth", "-new", "New"),
+        ] {
+            let stored = stored_definition(&db, slug).await;
+            assert_eq!(stored["launch"][0]["args"], json!([args]), "{slug}");
+            let all = games(&db).await;
+            let game = all.iter().find(|game| game.slug == slug).unwrap();
+            assert_eq!(game.description, text, "{slug}");
+        }
+
+        // The next run takes the game that only changed meanwhile.
+        let report = import_as_upstream(&db, None, &all).await;
+        assert_eq!(slugs_of(&report.updated), ["second"], "{report:?}");
+        assert_eq!(report.skipped, [""; 0]);
     })
     .await;
 }

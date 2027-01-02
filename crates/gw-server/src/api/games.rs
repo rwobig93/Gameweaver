@@ -734,9 +734,11 @@ async fn delete(
             // As it is now: a sync may have linked or changed the game since it was read.
             let game = repo.get_in(tx, &game_id).await?;
             let manager = repo.manager_in(tx, &game_id).await?;
+            let former = repo.former_in(tx, &game_id).await?;
+            let entry = manager.catalog_entry_id;
             let removed = DismissedRow {
                 id: gw_db::new_id(),
-                entry_id: manager.catalog_entry_id,
+                entry_id: entry.or_else(|| former?.catalog_entry_id),
                 steam_server_app_id: game.steam_server_app_id,
                 slug: game.slug,
                 name: game.name,

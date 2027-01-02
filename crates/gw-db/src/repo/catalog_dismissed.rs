@@ -13,7 +13,7 @@ use crate::{Db, DbError, Tx, TxConn};
 pub struct DismissedRow {
     /// Row id (`UUIDv7`).
     pub id: String,
-    /// The entry the game followed; null for a local one.
+    /// The entry the game followed, last if somebody unlinked it; null for any other local one.
     pub entry_id: Option<String>,
     /// Steam app id of its dedicated server.
     pub steam_server_app_id: Option<i64>,
@@ -60,6 +60,8 @@ pub struct ExistingGame {
     pub source_kind: String,
     /// It follows the entry.
     pub follows: bool,
+    /// It followed the entry until somebody unlinked it.
+    pub followed: bool,
     /// Steam app id of its dedicated server.
     pub steam_server_app_id: Option<i64>,
 }
@@ -90,11 +92,13 @@ pub trait DismissedRepo: Send + Sync {
         tx: &mut Tx,
         keys: &EntryKeys,
     ) -> impl Future<Output = Result<u64, DbError>> + Send;
-    /// The game that stands for the entry `keys` name: the one that follows it in the game
-    /// catalog, else the one with its Steam server app, else the one with its slug.
+    /// The game that stands for the entry `keys` name in the catalog `managed_by`: the one that
+    /// follows it, else the one with its Steam server app, else the one that followed it until
+    /// somebody unlinked it, else the one with its slug.
     fn existing_in(
         &self,
         tx: &mut Tx,
+        managed_by: &str,
         keys: &EntryKeys,
     ) -> impl Future<Output = Result<Option<ExistingGame>, DbError>> + Send;
 }
@@ -125,11 +129,13 @@ mod sql {
     pub const CLEAR: &str = "DELETE FROM catalog_dismissed \
         WHERE entry_id = $1 OR steam_server_app_id = $2 OR slug = $3";
     pub const EXISTING: &str = "SELECT id, name, source_kind, steam_server_app_id, \
-        managed_by = 'catalog' AND COALESCE(catalog_entry_id = $1, FALSE) AS follows FROM games \
-        WHERE (managed_by = 'catalog' AND catalog_entry_id = $1) OR steam_server_app_id = $2 \
-        OR slug = $3 \
-        ORDER BY CASE WHEN managed_by = 'catalog' AND catalog_entry_id = $1 THEN 0 \
-        WHEN steam_server_app_id = $2 THEN 1 ELSE 2 END, id LIMIT 1";
+        managed_by = $4 AND COALESCE(catalog_entry_id = $1, FALSE) AS follows, \
+        COALESCE(former_managed_by = $4 AND former_entry_id = $1, FALSE) AS followed FROM games \
+        WHERE (managed_by = $4 AND catalog_entry_id = $1) OR steam_server_app_id = $2 \
+        OR (former_managed_by = $4 AND former_entry_id = $1) OR slug = $3 \
+        ORDER BY CASE WHEN managed_by = $4 AND catalog_entry_id = $1 THEN 0 \
+        WHEN steam_server_app_id = $2 THEN 1 \
+        WHEN former_managed_by = $4 AND former_entry_id = $1 THEN 2 ELSE 3 END, id LIMIT 1";
 }
 
 macro_rules! bind_keys {
@@ -214,11 +220,13 @@ impl DismissedRepo for SqlDismissedRepo {
     async fn existing_in(
         &self,
         tx: &mut Tx,
+        managed_by: &str,
         keys: &EntryKeys,
     ) -> Result<Option<ExistingGame>, DbError> {
         macro_rules! run {
             ($c:expr) => {
                 bind_keys!(sqlx::query_as(sql::EXISTING), keys)
+                    .bind(managed_by)
                     .fetch_optional($c)
                     .await?
             };

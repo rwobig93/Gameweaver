@@ -111,15 +111,24 @@ impl LinkTarget {
     }
 }
 
-/// The entry for `game`: the one asked for, else the one with its Steam server app id, else the
-/// one with its slug.
+/// The entry for `game`: the one asked for, else the `former` one that it followed until somebody
+/// unlinked it, else the one with its Steam server app id, else the one with its slug.
 pub fn target_for(
     catalog: &Catalog,
     game: &GameRow,
     entry_id: Option<&str>,
+    former: Option<&GameManager>,
 ) -> Result<LinkTarget, ApiError> {
+    let former = || {
+        let former = former.filter(|former| former.managed_by == MANAGED_CATALOG)?;
+        let entry = catalog.get(former.catalog_entry_id.as_deref()?)?;
+        entry.link_target().fits(game).then_some(entry)
+    };
     let found = entry_id
-        .map_or_else(|| entry_of(catalog, game), |id| catalog.get(id))
+        .map_or_else(
+            || former().or_else(|| entry_of(catalog, game)),
+            |id| catalog.get(id),
+        )
         .map(CatalogGame::link_target)
         .ok_or_else(|| ApiError::not_found("the catalog has no entry for this game"))?;
     if found.fits(game) {
@@ -828,7 +837,10 @@ impl Links {
                 Box::pin(async move {
                     let keys = target.keys();
                     links.dismissed.lock_in(tx).await?;
-                    if let Some(game) = links.dismissed.existing_in(tx, &keys).await? {
+                    if let Some(game) = (links.dismissed)
+                        .existing_in(tx, MANAGED_CATALOG, &keys)
+                        .await?
+                    {
                         return Ok(Ok(Some(Addition::Here(game))));
                     }
                     if let Some(removed) = links.dismissed.find_in(tx, &keys).await? {

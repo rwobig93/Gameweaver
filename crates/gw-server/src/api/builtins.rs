@@ -78,7 +78,7 @@ pub struct BuiltinView {
     /// Lowest Woven version a host needs for it.
     min_woven_version: String,
     /// Whether this server has the game: one with this slug or Steam server app, or one that
-    /// follows the entry.
+    /// follows the entry or did so until somebody unlinked it.
     added: bool,
     /// That game; null when there is none.
     #[schema(required = true)]
@@ -97,11 +97,10 @@ pub struct BuiltinView {
 
 impl BuiltinView {
     fn new(game: &CatalogGame, here: &Presence) -> Self {
-        let own = here
-            .game(game)
-            .map(|(row, linked)| (row.id.clone(), linked));
+        let own = here.game(game);
         let removed = own.is_none() && here.removed_at(&game.link_target()).is_some();
-        let (game_id, linked) = own.map_or((None, false), |(id, linked)| (Some(id), linked));
+        let linked = own.is_some_and(|own| own.follows);
+        let game_id = own.map(|own| own.game.id.clone());
         Self {
             id: game.id().to_owned(),
             slug: game.info().slug.clone(),

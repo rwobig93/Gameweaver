@@ -183,7 +183,8 @@ fn links(state: &AppState) -> Result<Links, ApiError> {
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 struct PreviewQuery {
-    /// Catalog entry; by default the one with the game's Steam server app or slug.
+    /// Catalog entry; by default the one the game followed until it was unlinked, else the one
+    /// with its Steam server app or slug.
     entry_id: Option<String>,
 }
 
@@ -212,10 +213,16 @@ async fn preview(
     Query(query): Query<PreviewQuery>,
 ) -> Result<Json<CatalogLinkView>, ApiError> {
     let game = find(&state, &id).await?;
+    let former = SqlGameRepo::new(state.db()?.clone()).former().await;
+    let mut former = former.map_err(ApiError::internal)?.into_iter();
+    let former = former
+        .find(|(of, _)| *of == game.id)
+        .map(|(_, entry)| entry);
     let target = target_for(
         &*state.current_catalog().await?,
         &game,
         query.entry_id.as_deref(),
+        former.as_ref(),
     )?;
     let outcome = links(&state)?
         .replace_default(
@@ -277,6 +284,7 @@ async fn link(
         &*state.current_catalog().await?,
         &game,
         Some(&body.entry_id),
+        None,
     )?;
     let actor = authz.clone();
     let expected = body.default_version;

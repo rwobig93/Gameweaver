@@ -14,7 +14,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 
-use gw_db::Db;
 use gw_db::repo::catalog_dismissed::{DismissedRepo, EntryKeys, SqlDismissedRepo};
 use gw_db::repo::game_images::{GameImageRepo, KIND_COVER, KIND_HEADER, SqlGameImageRepo};
 use gw_db::repo::game_servers::{GameServerRepo, SqlGameServerRepo};
@@ -25,6 +24,7 @@ use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
 use gw_db::repo::profiles::{
     KIND_DEFAULT, ProfileQuery, ProfileRepo, ProfileRow, ProfileSort, SqlProfileRepo,
 };
+use gw_db::{Db, DbError, Tx};
 use gw_gamedef::Definition;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -441,6 +441,10 @@ pub struct ImportReport {
     /// Names of games the upstream has and somebody removed here, which stay away.
     #[serde(skip)]
     pub dismissed: Vec<String>,
+    /// Names of games left out of an import of the upstream because somebody changed them while
+    /// it ran.
+    #[serde(skip)]
+    pub skipped: Vec<String>,
 }
 
 impl ImportReport {
@@ -450,14 +454,28 @@ impl ImportReport {
         known.filter(|entry| !entry.held.is_empty())
     }
 
+    /// Take a game out that was not written although it was accepted.
+    fn skip(&mut self, slug: &str) {
+        for list in [&mut self.new, &mut self.updated, &mut self.unchanged] {
+            if let Some(at) = list.iter().position(|entry| entry.slug == slug) {
+                self.skipped.push(list.remove(at).name);
+                return;
+            }
+        }
+    }
+
     /// One line for logs and job reports.
     pub fn summary(&self) -> String {
+        let skipped = match self.skipped.len() {
+            0 => String::new(),
+            skipped => format!(", {skipped} skipped"),
+        };
         let held = match self.held().count() {
             0 => String::new(),
             held => format!(", {held} held"),
         };
         format!(
-            "{} new, {} updated, {} unchanged, {} rejected{held}{}",
+            "{} new, {} updated, {} unchanged, {} rejected{held}{skipped}{}",
             self.new.len(),
             self.updated.len(),
             self.unchanged.len(),
@@ -523,6 +541,8 @@ pub(super) struct Index {
     managers: BTreeMap<String, GameManager>,
     /// Ids of the games someone unlinked.
     unlinked: HashSet<String>,
+    /// The unlinked games by the entry of the upstream they followed.
+    by_former: HashMap<String, usize>,
     /// What the upstream and Steam last said about the games.
     sources: StoredSources,
     by_slug: HashMap<String, usize>,
@@ -539,6 +559,7 @@ impl Index {
             with_servers: HashSet::new(),
             managers: BTreeMap::new(),
             unlinked: HashSet::new(),
+            by_former: HashMap::new(),
             sources: StoredSources::default(),
             by_slug: HashMap::new(),
             by_server: HashMap::new(),
@@ -567,6 +588,17 @@ impl Index {
         }
     }
 
+    /// Find the unlinked games by the entry of the upstream that they followed too.
+    fn remember(&mut self, former: Vec<(String, GameManager)>) {
+        let at: HashMap<&str, usize> = (self.rows.iter().enumerate())
+            .map(|(at, row)| (row.id.as_str(), at))
+            .collect();
+        self.by_former = (former.into_iter().rev())
+            .filter(|(_, manager)| manager.managed_by == MANAGED_UPSTREAM)
+            .filter_map(|(id, manager)| Some((manager.catalog_entry_id?, *at.get(id.as_str())?)))
+            .collect();
+    }
+
     fn push(&mut self, row: GameRow) {
         self.rows.push(row);
         self.link(self.rows.len() - 1);
@@ -582,8 +614,18 @@ impl Index {
 
     /// The game `keys` name: by its dedicated server app, which no two entries of a game share.
     /// Otherwise by slug, unless the game there has another server app and so is another entry. A
-    /// game without a server app may also be the only one here with its Steam app and none.
+    /// game without a server app may also be the only one here with its Steam app and none. Else it
+    /// is the one that followed the document until somebody unlinked it.
     pub(super) fn find(&self, keys: GameKeys<'_>) -> Found {
+        match self.find_by_name(keys) {
+            Found::None => {
+                (self.by_former.get(keys.slug)).map_or(Found::None, |at| Found::One(*at))
+            }
+            found => found,
+        }
+    }
+
+    fn find_by_name(&self, keys: GameKeys<'_>) -> Found {
         let by_slug = self.by_slug.get(keys.slug).copied();
         let only = |hits: &[usize]| match hits {
             [] => Found::None,
@@ -631,6 +673,113 @@ fn entry_keys(game: &BundleGame) -> EntryKeys {
         entry_id: Some(game.slug.clone()),
         steam_server_app_id: game.steam_server_app_id,
         slug: Some(game.slug.clone()),
+    }
+}
+
+/// Writes what an import decided about one game.
+#[derive(Clone)]
+struct Writer {
+    games: SqlGameRepo,
+    profiles: SqlProfileRepo,
+    licenses: SqlGameLicenseRepo,
+    dismissed: SqlDismissedRepo,
+    details: Details,
+    upstream: bool,
+}
+
+impl Writer {
+    /// Write one game. A document without a license takes none away.
+    async fn write(&self, tx: &mut Tx, planned: Planned) -> Result<(), DbError> {
+        let Planned {
+            keys,
+            plan,
+            license,
+            texts,
+        } = planned;
+        let row = plan_game(&plan);
+        let follows = if matches!(plan, Plan::New(..)) {
+            if self.upstream {
+                // Somebody may have added or removed it since it was judged.
+                let same = EntryKeys {
+                    slug: None,
+                    ..keys.clone()
+                };
+                let here = self.dismissed.existing_in(tx, MANAGED_UPSTREAM, &same);
+                if here.await?.is_some() || self.dismissed.find_in(tx, &keys).await?.is_some() {
+                    return Err(DbError::Conflict);
+                }
+            } else {
+                self.dismissed.clear_in(tx, &keys).await?;
+            }
+            self.games.create_in(tx, row).await?;
+            false
+        } else {
+            // Someone may have linked or unlinked it since it was judged.
+            let manager = self.games.manager_in(tx, &row.id).await?;
+            let follows = manager.managed_by == MANAGED_UPSTREAM;
+            let unlinked = self.games.unlinked_in(tx, &row.id).await?;
+            let refused = if self.upstream {
+                !follows && (manager.is_linked() || unlinked)
+            } else {
+                manager.is_linked()
+            };
+            if refused {
+                return Err(DbError::Conflict);
+            }
+            follows
+        };
+        if license.is_some() {
+            self.licenses
+                .set_in(tx, &row.id, license.as_deref())
+                .await?;
+        }
+        if self.upstream && !follows {
+            let manager =
+                GameManager::linked(MANAGED_UPSTREAM, keys.slug.as_deref().unwrap_or_default());
+            self.games
+                .set_manager_in(tx, &row.id, &manager, &row.updated_at)
+                .await?;
+        }
+        let profile = match plan {
+            Plan::New(row, profile) => {
+                if self.upstream {
+                    self.details.record_entry_in(tx, &row.id, &texts).await?;
+                }
+                profile
+            }
+            Plan::Update(mut row, profile) => {
+                if self.upstream {
+                    let now = self.games.get_in(tx, &row.id).await?;
+                    Texts::of(&now).write_to(&mut row);
+                    self.details.take_entry_in(tx, &mut row, &texts).await?;
+                }
+                self.games.update_in(tx, &row).await?;
+                profile
+            }
+            Plan::Adopt(row) => {
+                let mut now = self.games.get_in(tx, &row.id).await?;
+                // A server that reads this catalog gets the new texts.
+                if self.details.take_entry_in(tx, &mut now, &texts).await? {
+                    now.updated_at = timestamp(crate::auth::now());
+                    self.games.update_in(tx, &now).await?;
+                }
+                None
+            }
+        };
+        let (document, version) = match profile {
+            Some(ProfileWrite::Create(p)) => (p, None),
+            Some(ProfileWrite::Update(p, version)) => (p, Some(version)),
+            None => return Ok(()),
+        };
+        match version {
+            _ if self.upstream => {
+                self.profiles
+                    .write_managed_default_in(tx, &document, version)
+                    .await
+            }
+            None => self.profiles.create_in(tx, &document).await,
+            Some(version) => self.profiles.update_in(tx, &document, version).await,
+        }
     }
 }
 
@@ -748,6 +897,8 @@ impl Importer {
             index.sources = StoredSources::load(&self.db, None)
                 .await
                 .map_err(ApiError::internal)?;
+            let former = SqlGameRepo::new(self.db.clone()).former().await;
+            index.remember(former.map_err(ApiError::internal)?);
         }
         let mut report = ImportReport {
             dry_run,
@@ -831,129 +982,63 @@ impl Importer {
             }
         }
         if !dry_run && !plans.is_empty() {
-            self.apply(plans).await?;
+            for slug in self.apply(plans).await? {
+                report.skip(&slug);
+            }
         }
         Ok(report)
     }
 
-    /// Write `plans`. A document without a license takes none away.
-    async fn apply(&self, plans: Vec<Planned>) -> Result<(), ApiError> {
-        let (games, profiles, licenses) = (
-            SqlGameRepo::new(self.db.clone()),
-            SqlProfileRepo::new(self.db.clone()),
-            SqlGameLicenseRepo::new(self.db.clone()),
-        );
-        let (upstream, details) = (self.upstream, self.details.clone());
-        let dismissed = SqlDismissedRepo::new(self.db.clone());
+    /// Write `plans` and answer with the slugs of the games left out. Somebody may change a game
+    /// after it was judged: an upstream import goes on without that game, and one that a person
+    /// asked for writes nothing.
+    async fn apply(&self, plans: Vec<Planned>) -> Result<Vec<String>, ApiError> {
+        let writer = Writer {
+            games: SqlGameRepo::new(self.db.clone()),
+            profiles: SqlProfileRepo::new(self.db.clone()),
+            licenses: SqlGameLicenseRepo::new(self.db.clone()),
+            dismissed: SqlDismissedRepo::new(self.db.clone()),
+            details: self.details.clone(),
+            upstream: self.upstream,
+        };
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
-                    dismissed.lock_in(tx).await?;
-                    for planned in &plans {
-                        let Planned {
-                            keys,
-                            plan,
-                            license,
-                            texts,
-                        } = planned;
-                        let row = plan_game(plan);
-                        let follows = if matches!(plan, Plan::New(..)) {
-                            if upstream {
-                                // Somebody may have added or removed it since it was judged.
-                                let same = EntryKeys {
-                                    steam_server_app_id: keys.steam_server_app_id,
-                                    ..EntryKeys::default()
-                                };
-                                if dismissed.existing_in(tx, &same).await?.is_some()
-                                    || dismissed.find_in(tx, keys).await?.is_some()
-                                {
-                                    return Err(gw_db::DbError::Conflict);
-                                }
-                            } else {
-                                dismissed.clear_in(tx, keys).await?;
-                            }
-                            games.create_in(tx, row).await?;
-                            false
-                        } else {
-                            // Someone may have linked or unlinked it since it was judged.
-                            let manager = games.manager_in(tx, &row.id).await?;
-                            let follows = manager.managed_by == MANAGED_UPSTREAM;
-                            let unlinked = games.unlinked_in(tx, &row.id).await?;
-                            let refused = if upstream {
-                                !follows && (manager.is_linked() || unlinked)
-                            } else {
-                                manager.is_linked()
-                            };
-                            if refused {
-                                return Err(gw_db::DbError::Conflict);
-                            }
-                            follows
-                        };
-                        if license.is_some() {
-                            licenses.set_in(tx, &row.id, license.as_deref()).await?;
+                    writer.dismissed.lock_in(tx).await?;
+                    let mut skipped = Vec::new();
+                    for planned in plans {
+                        if !writer.upstream {
+                            writer.write(tx, planned).await?;
+                            continue;
                         }
-                        if upstream && !follows {
-                            let manager = GameManager::linked(
-                                MANAGED_UPSTREAM,
-                                keys.slug.as_deref().unwrap_or_default(),
-                            );
-                            games
-                                .set_manager_in(tx, &row.id, &manager, &row.updated_at)
-                                .await?;
-                        }
-                        let profile = match plan {
-                            Plan::New(_, profile) => {
-                                if upstream {
-                                    details.record_entry_in(tx, &row.id, texts).await?;
-                                }
-                                profile
-                            }
-                            Plan::Update(row, profile) => {
-                                let mut row = row.clone();
-                                if upstream {
-                                    let now = games.get_in(tx, &row.id).await?;
-                                    Texts::of(&now).write_to(&mut row);
-                                    details.take_entry_in(tx, &mut row, texts).await?;
-                                }
-                                games.update_in(tx, &row).await?;
-                                profile
-                            }
-                            Plan::Adopt(row) => {
-                                let mut now = games.get_in(tx, &row.id).await?;
-                                // A server that reads this catalog gets the new texts.
-                                if details.take_entry_in(tx, &mut now, texts).await? {
-                                    now.updated_at = timestamp(crate::auth::now());
-                                    games.update_in(tx, &now).await?;
-                                }
-                                continue;
-                            }
-                        };
-                        let (document, version) = match profile {
-                            Some(ProfileWrite::Create(p)) => (p, None),
-                            Some(ProfileWrite::Update(p, version)) => (p, Some(*version)),
-                            None => continue,
-                        };
-                        match version {
-                            _ if upstream => {
-                                profiles
-                                    .write_managed_default_in(tx, document, version)
-                                    .await?;
-                            }
-                            None => profiles.create_in(tx, document).await?,
-                            Some(version) => profiles.update_in(tx, document, version).await?,
+                        let slug = plan_game(&planned.plan).slug.clone();
+                        let writer = writer.clone();
+                        let written = tx
+                            .part(move |tx| {
+                                Box::pin(async move { writer.write(tx, planned).await })
+                            })
+                            .await;
+                        match written {
+                            Ok(()) => {}
+                            Err(
+                                DbError::Conflict
+                                | DbError::VersionConflict
+                                | DbError::GameLinked
+                                | DbError::NotFound
+                                | DbError::SystemInUse(_),
+                            ) => skipped.push(slug),
+                            Err(error) => return Err(error),
                         }
                     }
-                    Ok(())
+                    Ok(skipped)
                 })
             })
             .await
             .map_err(|e| match e {
-                gw_db::DbError::Conflict
-                | gw_db::DbError::VersionConflict
-                | gw_db::DbError::GameLinked => {
+                DbError::Conflict | DbError::VersionConflict | DbError::GameLinked => {
                     ApiError::Conflict("the catalog changed during the import; try again".into())
                 }
-                gw_db::DbError::SystemInUse(system) => system_in_use(system),
+                DbError::SystemInUse(system) => system_in_use(system),
                 other => ApiError::internal(other),
             })
     }

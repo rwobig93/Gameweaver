@@ -47,6 +47,9 @@ const REPORT_PREFIX: &str = "upstream: ";
 /// Start of the message of a run that held a new default profile back. It starts no window, so
 /// the next run gets the same games again and applies them once nothing is in the way.
 const HELD_PREFIX: &str = "held back ";
+/// Start of the report of a run that left games out because somebody changed them while it ran. It
+/// starts no window either, so the next run gets these games again.
+const SKIPPED_PREFIX: &str = "some games changed meanwhile, ";
 const FIRST_SINCE: &str = "1970-01-01T00:00:00.000Z";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const JOB_TIMEOUT: Duration = Duration::from_mins(10);
@@ -384,6 +387,11 @@ impl UpstreamSync {
             self.progress
                 .info(&format!("{name} was removed here and stays away"));
         }
+        for name in &report.skipped {
+            self.progress.warn(&format!(
+                "left out {name}: somebody changed it meanwhile; the next run tries again"
+            ));
+        }
         for entry in report.held() {
             self.progress.warn(&format!(
                 "held back the default profile of {}: {}",
@@ -470,7 +478,7 @@ impl UpstreamImport {
     /// The message of the run with `report`. Admins hear of what was held back when it differs
     /// from what the run before them held.
     async fn message(&self, report: &ImportReport, runs: &[JobRunRow]) -> String {
-        let summary = format!("{REPORT_PREFIX}{}", report.summary());
+        let summary = summary(report);
         let Some((mark, held)) = held_back(report) else {
             return summary;
         };
@@ -488,6 +496,16 @@ impl UpstreamImport {
         }
         format!("{mark}{summary}")
     }
+}
+
+/// The message of a run with `report` that held nothing back.
+fn summary(report: &ImportReport) -> String {
+    let skipped = if report.skipped.is_empty() {
+        ""
+    } else {
+        SKIPPED_PREFIX
+    };
+    format!("{skipped}{REPORT_PREFIX}{}", report.summary())
 }
 
 /// How a run with `report` starts its message and what it held back, one game per line; `None`
@@ -598,6 +616,16 @@ mod tests {
         assert_eq!(UpstreamImport::since(&[]), FIRST_SINCE);
         assert_eq!(UpstreamImport::since(&[held("3"), took("2")]), "2");
         assert_eq!(UpstreamImport::since(&[took("4"), held("3")]), "4");
+
+        // The same goes for a run that left a game out.
+        let left_out = ImportReport {
+            skipped: vec!["Game".to_owned()],
+            ..ImportReport::default()
+        };
+        let (all, left_out) = (summary(&ImportReport::default()), summary(&left_out));
+        assert!(left_out.contains("1 skipped"), "{left_out}");
+        let runs = [run("5", left_out), run("4", all)];
+        assert_eq!(UpstreamImport::since(&runs), "4");
     }
 
     #[test]

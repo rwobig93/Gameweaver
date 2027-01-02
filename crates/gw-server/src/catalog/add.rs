@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gw_db::repo::catalog_dismissed::{DismissedRepo, DismissedRow, SqlDismissedRepo};
-use gw_db::repo::games::{GameRow, MANAGED_CATALOG, SqlGameRepo};
+use gw_db::repo::games::{GameManager, GameRow, MANAGED_CATALOG, SqlGameRepo};
 use gw_db::repo::job_runs::{JobRunRepo, SqlJobRunRepo};
 use gw_db::{Db, DbError};
 use serde::{Deserialize, Serialize};
@@ -63,11 +63,23 @@ pub fn is_automatic(settings: Option<&Settings>) -> bool {
     settings.is_some_and(|s| s.get::<bool>(AUTO_ADD_SETTING).unwrap_or_default())
 }
 
+/// The game that stands for an entry.
+#[derive(Debug, Clone, Copy)]
+pub struct Standing<'a> {
+    /// The game.
+    pub game: &'a GameRow,
+    /// It follows the entry.
+    pub follows: bool,
+    /// It followed the entry until somebody unlinked it.
+    pub followed: bool,
+}
+
 /// The games here and the removed ones, looked up by what an entry says.
 #[derive(Debug)]
 pub struct Presence {
     games: Vec<GameRow>,
     by_entry: HashMap<String, usize>,
+    by_former: HashMap<String, usize>,
     by_app: HashMap<i64, usize>,
     by_slug: HashMap<String, usize>,
     dismissed: Vec<DismissedRow>,
@@ -87,12 +99,17 @@ impl Presence {
                 by_app.entry(app).or_insert(at);
             }
         }
-        let by_entry = (repo.linked().await?.into_iter())
-            .filter(|(_, manager)| manager.managed_by == MANAGED_CATALOG)
-            .filter_map(|(id, manager)| Some((manager.catalog_entry_id?, *by_id.get(id.as_str())?)))
-            .collect();
+        let of_catalog = |managers: Vec<(String, GameManager)>| {
+            (managers.into_iter().rev())
+                .filter(|(_, manager)| manager.managed_by == MANAGED_CATALOG)
+                .filter_map(|(id, manager)| {
+                    Some((manager.catalog_entry_id?, *by_id.get(id.as_str())?))
+                })
+                .collect()
+        };
         Ok(Self {
-            by_entry,
+            by_entry: of_catalog(repo.linked().await?),
+            by_former: of_catalog(repo.former().await?),
             by_app,
             by_slug,
             games,
@@ -100,16 +117,24 @@ impl Presence {
         })
     }
 
-    /// The game that stands for `entry`, and whether it follows it: the one that does, else the
-    /// one with its Steam server app, else the one with its slug.
-    pub fn game(&self, entry: &CatalogGame) -> Option<(&GameRow, bool)> {
-        if let Some(at) = self.by_entry.get(entry.id()) {
-            return Some((&self.games[*at], true));
-        }
+    /// The game that stands for `entry`: the one that follows it, else the one with its Steam
+    /// server app, else the one that followed it until somebody unlinked it, else the one with its
+    /// slug.
+    pub fn game(&self, entry: &CatalogGame) -> Option<Standing<'_>> {
+        let (follows, former) = (
+            self.by_entry.get(entry.id()),
+            self.by_former.get(entry.id()),
+        );
         let app = entry.entry().steam_server_app_id;
-        app.and_then(|app| self.by_app.get(&app))
-            .or_else(|| self.by_slug.get(&entry.info().slug))
-            .map(|at| (&self.games[*at], false))
+        let at = follows
+            .or_else(|| app.and_then(|app| self.by_app.get(&app)))
+            .or(former)
+            .or_else(|| self.by_slug.get(&entry.info().slug))?;
+        Some(Standing {
+            game: &self.games[*at],
+            follows: follows.is_some(),
+            followed: former == Some(at),
+        })
     }
 
     /// When somebody removed the game of `target`, if nobody added it again.
@@ -228,9 +253,9 @@ impl Adder {
                 break;
             }
             let target = entry.link_target();
-            if let Some((game, follows)) = here.game(entry) {
-                let fits = follows || target.fits(game);
-                self.keep(&mut out, entry, &game.name, fits);
+            if let Some(found) = here.game(entry) {
+                let fits = found.follows || found.followed || target.fits(found.game);
+                self.keep(&mut out, entry, &found.game.name, fits);
             } else if (here.removed_at(&target))
                 .is_some_and(|at| removed_before.is_none_or(|time| at > time))
             {
@@ -269,8 +294,9 @@ impl Adder {
                 out.added.push(game.name);
             }
             Ok(Addition::Here(game)) => {
-                let fits =
-                    game.follows || target.is_of(&game.source_kind, game.steam_server_app_id);
+                let fits = game.follows
+                    || game.followed
+                    || target.is_of(&game.source_kind, game.steam_server_app_id);
                 self.keep(out, entry, &game.name, fits);
             }
             Ok(Addition::Removed(_)) => out.removed += 1,

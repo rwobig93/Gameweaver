@@ -208,8 +208,17 @@ pub trait GameRepo: Send + Sync {
         tx: &mut Tx,
         id: &str,
     ) -> impl Future<Output = Result<bool, DbError>> + Send;
-    /// Change who manages a game. Making it local marks it as unlinked. [`DbError::NotFound`] when the id is unknown,
-    /// [`DbError::Conflict`] when another game follows the entry.
+    /// The entries that the unlinked games followed last, by game id.
+    fn former(&self) -> impl Future<Output = Result<Vec<(String, GameManager)>, DbError>> + Send;
+    /// The entry that a game followed last when it is unlinked, inside `tx`.
+    fn former_in(
+        &self,
+        tx: &mut Tx,
+        id: &str,
+    ) -> impl Future<Output = Result<Option<GameManager>, DbError>> + Send;
+    /// Change who manages a game. Making it local marks it as unlinked and keeps the entry it
+    /// followed as the former one; linking it forgets that. [`DbError::NotFound`] when the id is
+    /// unknown, [`DbError::Conflict`] when another game follows the entry.
     fn set_manager_in(
         &self,
         tx: &mut Tx,
@@ -255,6 +264,24 @@ impl SqlGameRepo {
     /// Repository over `db`.
     pub fn new(db: Db) -> Self {
         Self { db }
+    }
+
+    /// The managers that `query` names by game id.
+    async fn managers(&self, query: &'static str) -> Result<Vec<(String, GameManager)>, DbError> {
+        let rows: Vec<(String, String, Option<String>)> = match &self.db {
+            Db::Sqlite(p) => sqlx::query_as(query).fetch_all(&p.reader).await?,
+            Db::Postgres(p) => sqlx::query_as(query).fetch_all(&p.pool).await?,
+        };
+        Ok(rows
+            .into_iter()
+            .map(|(id, managed_by, catalog_entry_id)| {
+                let manager = GameManager {
+                    managed_by,
+                    catalog_entry_id,
+                };
+                (id, manager)
+            })
+            .collect())
     }
 }
 
@@ -315,7 +342,16 @@ mod sql {
     pub const IS_UNLINKED: &str = "SELECT unlinked FROM games WHERE id = $1";
     pub const SET_MANAGER: &str = "UPDATE games SET managed_by = $2, catalog_entry_id = $3, \
         unlinked = ($3 IS NULL), \
+        former_managed_by = CASE WHEN $3 IS NOT NULL THEN NULL \
+            WHEN managed_by <> 'local' THEN managed_by ELSE former_managed_by END, \
+        former_entry_id = CASE WHEN $3 IS NOT NULL THEN NULL \
+            WHEN managed_by <> 'local' THEN catalog_entry_id ELSE former_entry_id END, \
         updated_at = $4 WHERE id = $1";
+    pub const FORMER: &str = "SELECT id, former_managed_by, former_entry_id FROM games \
+        WHERE former_entry_id IS NOT NULL ORDER BY id";
+    pub const FORMER_OF: &str = "SELECT former_managed_by AS managed_by, \
+        former_entry_id AS catalog_entry_id FROM games \
+        WHERE id = $1 AND former_entry_id IS NOT NULL";
     pub const DELETE: &str = "DELETE FROM games WHERE id = $1";
     pub const VERSIONS: &str = "SELECT id, game_id, version, build_id, detected_at, source, \
         notes, is_current FROM game_versions WHERE game_id = $1 \
@@ -568,20 +604,26 @@ impl GameRepo for SqlGameRepo {
     }
 
     async fn linked(&self) -> Result<Vec<(String, GameManager)>, DbError> {
-        let rows: Vec<(String, String, Option<String>)> = match &self.db {
-            Db::Sqlite(p) => sqlx::query_as(sql::LINKED).fetch_all(&p.reader).await?,
-            Db::Postgres(p) => sqlx::query_as(sql::LINKED).fetch_all(&p.pool).await?,
-        };
-        Ok(rows
-            .into_iter()
-            .map(|(id, managed_by, catalog_entry_id)| {
-                let manager = GameManager {
-                    managed_by,
-                    catalog_entry_id,
-                };
-                (id, manager)
-            })
-            .collect())
+        self.managers(sql::LINKED).await
+    }
+
+    async fn former(&self) -> Result<Vec<(String, GameManager)>, DbError> {
+        self.managers(sql::FORMER).await
+    }
+
+    async fn former_in(&self, tx: &mut Tx, id: &str) -> Result<Option<GameManager>, DbError> {
+        macro_rules! run {
+            ($c:expr) => {
+                sqlx::query_as(sql::FORMER_OF)
+                    .bind(id)
+                    .fetch_optional($c)
+                    .await?
+            };
+        }
+        Ok(match tx.conn() {
+            TxConn::Sqlite(c) => run!(c),
+            TxConn::Postgres(c) => run!(c),
+        })
     }
 
     async fn unlinked(&self) -> Result<Vec<String>, DbError> {

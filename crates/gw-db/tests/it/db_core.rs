@@ -570,3 +570,32 @@ async fn templates_of_other_migration_sets_are_dropped_unless_in_use() {
     .await;
     let _ = sqlx::Connection::close(admin).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_part_of_a_transaction_undoes_only_itself() {
+    with_each_backend(|db, _| async move {
+        exec(&db, "CREATE TABLE parts (id BIGINT PRIMARY KEY)").await;
+        db.tx(|tx| {
+            Box::pin(async move {
+                insert_in(tx, "parts", 1).await?;
+                let failed = tx
+                    .part(|tx| {
+                        Box::pin(async move {
+                            insert_in(tx, "parts", 2).await?;
+                            // PostgreSQL refuses every later statement after this one.
+                            insert_in(tx, "parts", 1).await
+                        })
+                    })
+                    .await;
+                assert!(failed.is_err());
+                tx.part(|tx| Box::pin(insert_in(tx, "parts", 3))).await?;
+                insert_in(tx, "parts", 4).await
+            })
+        })
+        .await
+        .expect("commits");
+        assert_eq!(count(&db, "parts").await, 3);
+        assert_eq!(count(&db, "parts WHERE id = 2").await, 0);
+    })
+    .await;
+}

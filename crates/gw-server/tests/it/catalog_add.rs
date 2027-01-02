@@ -883,3 +883,72 @@ async fn the_steam_sync_and_the_catalog_add_a_game_once_and_both_leave_a_removed
     })
     .await;
 }
+
+/// Whatever the slug of an unlinked game is by then, it stands for the entry it followed.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unlinked_game_with_another_slug_gets_no_second_copy() {
+    with_each_backend(|db, _| async move {
+        let source = source(&db).await;
+        let world = &source.world;
+        source.run().await;
+        let call = admin(world);
+        // Minecraft has no Steam app: only the former entry tells.
+        let id = id_of(&db, "minecraft-java").await;
+        let (game, link) = (
+            format!("{GAMES}/{id}"),
+            format!("{GAMES}/{id}/catalog-link"),
+        );
+        let unlink = async || {
+            let (status, body) = call(Method::DELETE, &link, None).await;
+            assert!(status.is_success(), "{status} {body}");
+        };
+        unlink().await;
+        let renamed = json!({ "name": "Blocks", "slug": "blocks" });
+        let (status, body) = call(Method::PATCH, &game, Some(renamed)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let here = ["blocks", "valheim"];
+        assert_eq!(slugs(&db).await, here);
+
+        let stays = async || {
+            let report = source.run().await;
+            let added = report.added.clone().unwrap();
+            assert_eq!((added.added.len(), added.present), (0, 2), "{report}");
+            assert!(added.clashes.is_empty(), "{report}");
+            // So it does when a run looked before somebody unlinked it.
+            let catalog = source.catalog().await;
+            let target = catalog.get("minecraft-java").unwrap().link_target();
+            let found = links(&db).add_missing(&target, None).await.unwrap();
+            assert!(matches!(found, Addition::Here(g) if g.id == id && !g.follows));
+            let listed = entry(world, "minecraft-java").await;
+            assert_eq!(listed["game_id"], id, "{listed}");
+            assert_eq!(listed["linked"], false, "{listed}");
+            assert_eq!(slugs(&db).await, here);
+        };
+        stays().await;
+        // Nobody has to look for the entry to link the game again.
+        let (status, preview) = call(Method::GET, &format!("{link}/preview"), None).await;
+        assert_eq!(status, StatusCode::OK, "{preview}");
+        assert_eq!(preview["entry_id"], "minecraft-java");
+        let body = json!({ "entry_id": "minecraft-java",
+            "default_version": preview["default_version"] });
+        let (status, body) = call(Method::POST, &link, Some(body)).await;
+        assert!(status.is_success(), "{status} {body}");
+        assert_eq!(entry(world, "minecraft-java").await["linked"], true);
+        unlink().await;
+        let (status, body) = call(Method::PATCH, &game, Some(json!({ "slug": "blocks" }))).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        stays().await;
+
+        // Deleting it keeps the entry away, and adding the entry by hand brings it back.
+        remove(world, "blocks").await;
+        let rows = dismissed(&db).await;
+        assert_eq!(rows[0].entry_id.as_deref(), Some("minecraft-java"));
+        let report = source.run().await;
+        assert_eq!(report.added.clone().unwrap().removed, 1, "{report}");
+        assert_eq!(slugs(&db).await, ["valheim"]);
+        let (status, body) = call(Method::POST, &format!("{LIST}/minecraft-java"), None).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        assert_eq!(slugs(&db).await, ["minecraft-java", "valheim"]);
+    })
+    .await;
+}

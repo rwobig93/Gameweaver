@@ -16,7 +16,9 @@ use std::time::Duration;
 use gw_db::DbError;
 use gw_db::repo::catalog_dismissed::{DismissedRepo, EntryKeys, SqlDismissedRepo};
 use gw_db::repo::game_steam_details::{SqlSteamDetailsRepo, SteamDetailsRepo, SteamDetailsRow};
-use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, SqlGameRepo};
+use gw_db::repo::games::{
+    GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, MANAGED_CATALOG, SqlGameRepo,
+};
 use gw_db::repo::profiles::{KIND_DEFAULT, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_gamedef::{Definition, SCHEMA_VERSION};
 use tokio_util::sync::CancellationToken;
@@ -602,7 +604,8 @@ impl SteamCatalog {
                             slug: None,
                             ..keys.clone()
                         };
-                        if dismissed.existing_in(tx, &here).await?.is_some() {
+                        let here = dismissed.existing_in(tx, MANAGED_CATALOG, &here).await?;
+                        if here.is_some() {
                             return Ok(Import::Here);
                         }
                         if dismissed.find_in(tx, &keys).await?.is_some() {
