@@ -4,8 +4,7 @@ import type { Game } from "./api";
 
 type Schemas = components["schemas"];
 
-/** `removed` and the route of `addAll` are not in the generated schema yet. */
-export type CatalogEntry = Schemas["BuiltinView"] & { removed?: boolean };
+export type CatalogEntry = Schemas["BuiltinView"];
 export type CatalogStatus = Schemas["CatalogStatusView"];
 export type CatalogUpdate = Schemas["CatalogUpdateView"];
 export type CatalogLink = Schemas["CatalogLinkView"];
@@ -24,8 +23,7 @@ export class CatalogApi {
 
 	/** Starts the run that adds every missing game and answers with its id. */
 	public async addAll(includeRemoved: boolean): Promise<string> {
-		const path = "/api/v1/catalog/builtins/add-all" as "/api/v1/catalog/steam/sync";
-		const started = unwrap(await api.POST(path, { body: { include_removed: includeRemoved } as never }));
+		const started = unwrap(await api.POST("/api/v1/catalog/builtins/add-all", { body: { include_removed: includeRemoved } }));
 		return started.run_id;
 	}
 

@@ -28,6 +28,7 @@ function entry(id: string, name: string, overrides: Partial<CatalogEntry> = {}):
 		added: false,
 		game_id: null,
 		linked: false,
+		removed: false,
 		java_min_major: null,
 		eula_url: null,
 		...overrides,
