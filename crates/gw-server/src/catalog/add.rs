@@ -202,7 +202,7 @@ impl Adder {
         )?;
         Ok(Self {
             db: db.clone(),
-            links: Links::new(db, rules),
+            links: Links::new(db, rules).with_settings(settings),
             auth: Arc::clone(auth),
             job,
             progress: progress.clone(),

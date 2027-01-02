@@ -24,6 +24,7 @@ use crate::audit::diff::{REDACTED, secret_changed};
 use crate::audit::{AuditEvent, AuditOutcome};
 use crate::auth::stepup::{self, OperationGroup};
 use crate::catalog::add::{AUTO_ADD_SETTING, is_automatic};
+use crate::catalog::details::{self, Details};
 use crate::catalog::repo_sync::JOB_NAME as SYNC_JOB;
 use crate::client_ip::ClientIp;
 use crate::error::ApiError;
@@ -268,6 +269,18 @@ async fn update(
         && let Some(jobs) = &state.jobs
     {
         jobs.request(SYNC_JOB, authz.account_id());
+    }
+
+    // Both texts are stored, so the games show the other one at once.
+    if applied
+        .iter()
+        .any(|a| a.changed && a.key == details::SOURCE_SETTING)
+    {
+        let games = Details::new(state.db()?, Some(settings));
+        if let Err(error) = games.settle_all().await {
+            tracing::warn!(%error, "some games still show the texts of the former source");
+            state.game_images.request_run();
+        }
     }
 
     let actor = audit_actor(&authz);

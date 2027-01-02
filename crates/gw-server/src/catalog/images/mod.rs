@@ -4,7 +4,8 @@
 //! set wins, which is a link or an uploaded file. Steam's images and links are downloaded once,
 //! re-encoded and served by this server, so a browser never contacts another host.
 //! [`GameImages`] holds the store and the downloader, [`refresh`] brings the copies up to date
-//! and [`job`] runs that every day.
+//! and [`job`] runs that every day. The same run asks Steam for the texts of the games that follow
+//! a catalog, see [`super::details`].
 //!
 //! An uploaded file goes through the same encoding, but it is data and not a copy: it is kept in
 //! the database, so backups include it, and neither the refresh nor the size limit of the store
@@ -13,6 +14,7 @@
 //! A copy belongs to an origin: the Steam app id or the link it was made for. When the game
 //! changes, the old copy no longer matches and is not shown, even before it is removed.
 
+mod details;
 pub mod fetch;
 pub mod job;
 pub mod refresh;
@@ -53,7 +55,7 @@ const SAVE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Downloads at once; the refresh uses fewer, so saving a link never waits for it.
 const MAX_DOWNLOADS: usize = 4;
 /// Time until a stored copy is checked again.
-const REFRESH_AFTER: Duration = Duration::from_hours(30 * 24);
+pub(crate) const REFRESH_AFTER: Duration = Duration::from_hours(30 * 24);
 /// First pause after a failure; shorter than a day, so the next daily run tries again.
 const RETRY_AFTER: Duration = Duration::from_hours(20);
 /// Time until an image is due again that Steam did not answer about; less than [`RETRY_PAUSE`].
@@ -262,7 +264,7 @@ fn retry_after(failures: i32) -> Duration {
         .min(REFRESH_AFTER)
 }
 
-fn later(now: Timestamp, after: Duration) -> String {
+pub(crate) fn later(now: Timestamp, after: Duration) -> String {
     stamp(now.checked_add(after).unwrap_or(now))
 }
 

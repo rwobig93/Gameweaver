@@ -5,7 +5,8 @@
 //! A bundle is JSON (`format` `gameweaver-catalog`, `schema_version` 1) with one entry per
 //! game: identity, Steam ids, metadata and the default profile (a `gw-gamedef` definition).
 //! It holds no secrets: definitions carry placeholder templates, never values, and servers,
-//! hosts, files and version history are not part of it.
+//! hosts, files and version history are not part of it. Of a game that follows a catalog, the texts
+//! that came from Steam are left out too: the bundle has those of the entry and those written here.
 //!
 //! Bundles are untrusted input. The importer judges every game on its own, so one invalid
 //! game never blocks the others, and runs the same checks as the games and profiles APIs.
@@ -30,6 +31,7 @@ use serde_json::Value;
 use utoipa::ToSchema;
 
 use super::checks::{CheckedGame, GameDraft};
+use super::details::{Details, StoredSources, Texts};
 use super::games::{ImagePolicy, Slug, is_steam_default, list_from_json, store_url};
 use super::link::{Links, moved_files};
 use super::profiles::{DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_SETTING, ProfileRules};
@@ -348,6 +350,9 @@ impl Exporter {
         let profiles = SqlProfileRepo::new(self.db.clone());
         let licenses = SqlGameLicenseRepo::new(self.db.clone()).all().await;
         let licenses = licenses.map_err(ApiError::internal)?;
+        let managers = Links::managers(&self.db).await?;
+        let sources = StoredSources::load(&self.db, None).await;
+        let sources = sources.map_err(ApiError::internal)?;
         let mut games = Vec::with_capacity(rows.len());
         for row in rows {
             let default = profiles
@@ -356,6 +361,11 @@ impl Exporter {
                 .map_err(ApiError::internal)?;
             let default_profile =
                 default.and_then(|p| serde_json::from_str::<Value>(&p.definition_json).ok());
+            let texts = if managers.contains_key(&row.id) {
+                sources.of(&row.id).shared(&row)
+            } else {
+                Texts::of(&row)
+            };
             games.push(BundleGame {
                 slug: row.slug,
                 name: row.name,
@@ -363,15 +373,15 @@ impl Exporter {
                 steam_app_id: row.steam_app_id,
                 steam_server_app_id: row.steam_server_app_id,
                 metadata: BundleMetadata {
-                    description: row.description,
+                    description: texts.description,
                     supports_windows: row.supports_windows,
                     supports_linux: row.supports_linux,
                     cover_image_url: row.cover_image_url,
                     header_image_url: row.header_image_url,
                     store_url: row.store_url,
-                    developers: list_from_json(&row.developers),
-                    publishers: list_from_json(&row.publishers),
-                    genres: list_from_json(&row.genres),
+                    developers: list_from_json(&texts.developers),
+                    publishers: list_from_json(&texts.publishers),
+                    genres: list_from_json(&texts.genres),
                 },
                 default_profile,
                 eula_url: licenses.get(&row.id).cloned(),
@@ -465,8 +475,20 @@ enum ProfileWrite {
 enum Plan {
     New(GameRow, Option<ProfileWrite>),
     Update(GameRow, Option<ProfileWrite>),
-    /// A game that says what the document says already and only starts to follow the upstream.
+    /// A game that shows what it should already. It only starts to follow the upstream, or the
+    /// upstream has other texts than those the game shows.
     Adopt(GameRow),
+}
+
+/// What an import writes about one game.
+struct Planned {
+    /// The keys of the game in the document.
+    keys: EntryKeys,
+    plan: Plan,
+    /// The license in the document.
+    license: Option<String>,
+    /// Its texts there.
+    texts: Texts,
 }
 
 /// The keys a document names a game by.
@@ -501,6 +523,8 @@ pub(super) struct Index {
     managers: BTreeMap<String, GameManager>,
     /// Ids of the games someone unlinked.
     unlinked: HashSet<String>,
+    /// What the upstream and Steam last said about the games.
+    sources: StoredSources,
     by_slug: HashMap<String, usize>,
     by_server: HashMap<i64, Vec<usize>>,
     by_app: HashMap<i64, Vec<usize>>,
@@ -515,6 +539,7 @@ impl Index {
             with_servers: HashSet::new(),
             managers: BTreeMap::new(),
             unlinked: HashSet::new(),
+            sources: StoredSources::default(),
             by_slug: HashMap::new(),
             by_server: HashMap::new(),
             by_app: HashMap::new(),
@@ -612,6 +637,7 @@ fn entry_keys(game: &BundleGame) -> EntryKeys {
 /// Writes bundle games into the catalog.
 pub struct Importer {
     db: Db,
+    details: Details,
     images: ImagePolicy,
     rules: ProfileRules,
     allow_extra_args: bool,
@@ -624,6 +650,7 @@ impl Importer {
     /// of imported definitions; without it they are removed.
     pub fn new(db: Db, images: ImagePolicy, rules: ProfileRules, allow_extra_args: bool) -> Self {
         Self {
+            details: Details::new(&db, None),
             db,
             images,
             rules,
@@ -677,12 +704,16 @@ impl Importer {
         let limit = settings
             .and_then(|s| s.get::<i64>(MAX_FILE_BYTES_SETTING).ok())
             .unwrap_or(DEFAULT_MAX_FILE_BYTES);
-        Self::new(
-            db,
-            ImagePolicy::from_settings(settings),
-            ProfileRules::with_limit(limit),
-            allow_extra_args,
-        )
+        let details = Details::new(&db, settings);
+        Self {
+            details,
+            ..Self::new(
+                db,
+                ImagePolicy::from_settings(settings),
+                ProfileRules::with_limit(limit),
+                allow_extra_args,
+            )
+        }
     }
 
     /// Judge every game of `bundle` and, unless `dry_run`, write the accepted ones in one
@@ -713,6 +744,11 @@ impl Importer {
             .map_err(ApiError::internal)?
             .into_iter()
             .collect();
+        if self.upstream {
+            index.sources = StoredSources::load(&self.db, None)
+                .await
+                .map_err(ApiError::internal)?;
+        }
         let mut report = ImportReport {
             dry_run,
             ..ImportReport::default()
@@ -765,7 +801,7 @@ impl Importer {
                 continue;
             }
             match self.plan(&game, &mut index).await {
-                Ok((plan, mut entry)) => {
+                Ok((plan, texts, mut entry)) => {
                     entry.slug.clone_from(&plan_game(&plan).slug);
                     entry.name.clone_from(&plan_game(&plan).name);
                     match (&plan, entry.changed.is_empty()) {
@@ -777,7 +813,12 @@ impl Importer {
                             continue;
                         }
                     }
-                    plans.push((entry_keys(&game), plan, game.eula_url));
+                    plans.push(Planned {
+                        keys: entry_keys(&game),
+                        plan,
+                        license: game.eula_url,
+                        texts,
+                    });
                 }
                 Err(reasons) => report.rejected.push(ImportRejection {
                     slug: hint,
@@ -795,21 +836,26 @@ impl Importer {
         Ok(report)
     }
 
-    /// Write `plans`, each with the keys and the license of the game in the document. A document
-    /// without a license takes none away.
-    async fn apply(&self, plans: Vec<(EntryKeys, Plan, Option<String>)>) -> Result<(), ApiError> {
+    /// Write `plans`. A document without a license takes none away.
+    async fn apply(&self, plans: Vec<Planned>) -> Result<(), ApiError> {
         let (games, profiles, licenses) = (
             SqlGameRepo::new(self.db.clone()),
             SqlProfileRepo::new(self.db.clone()),
             SqlGameLicenseRepo::new(self.db.clone()),
         );
-        let upstream = self.upstream;
+        let (upstream, details) = (self.upstream, self.details.clone());
         let dismissed = SqlDismissedRepo::new(self.db.clone());
         self.db
             .tx(move |tx| {
                 Box::pin(async move {
                     dismissed.lock_in(tx).await?;
-                    for (keys, plan, license) in &plans {
+                    for planned in &plans {
+                        let Planned {
+                            keys,
+                            plan,
+                            license,
+                            texts,
+                        } = planned;
                         let row = plan_game(plan);
                         let follows = if matches!(plan, Plan::New(..)) {
                             if upstream {
@@ -856,12 +902,31 @@ impl Importer {
                                 .await?;
                         }
                         let profile = match plan {
-                            Plan::New(_, profile) => profile,
-                            Plan::Update(row, profile) => {
-                                games.update_in(tx, row).await?;
+                            Plan::New(_, profile) => {
+                                if upstream {
+                                    details.record_entry_in(tx, &row.id, texts).await?;
+                                }
                                 profile
                             }
-                            Plan::Adopt(_) => continue,
+                            Plan::Update(row, profile) => {
+                                let mut row = row.clone();
+                                if upstream {
+                                    let now = games.get_in(tx, &row.id).await?;
+                                    Texts::of(&now).write_to(&mut row);
+                                    details.take_entry_in(tx, &mut row, texts).await?;
+                                }
+                                games.update_in(tx, &row).await?;
+                                profile
+                            }
+                            Plan::Adopt(row) => {
+                                let mut now = games.get_in(tx, &row.id).await?;
+                                // A server that reads this catalog gets the new texts.
+                                if details.take_entry_in(tx, &mut now, texts).await? {
+                                    now.updated_at = timestamp(crate::auth::now());
+                                    games.update_in(tx, &now).await?;
+                                }
+                                continue;
+                            }
                         };
                         let (document, version) = match profile {
                             Some(ProfileWrite::Create(p)) => (p, None),
@@ -899,7 +964,7 @@ impl Importer {
         &self,
         game: &BundleGame,
         index: &mut Index,
-    ) -> Result<(Plan, ImportEntry), Vec<String>> {
+    ) -> Result<(Plan, Texts, ImportEntry), Vec<String>> {
         let CheckedGame {
             name,
             slug,
@@ -1041,6 +1106,32 @@ impl Importer {
         let at = timestamp(now());
         let mut changed = Vec::new();
         let source = source.map_or("manual", GameSource::as_str);
+        let texts = Texts {
+            description,
+            developers,
+            publishers,
+            genres,
+        };
+        let mut shown = texts.clone();
+        let mut has_news = false;
+        if let Some(existing) = existing.as_ref().filter(|_| self.upstream) {
+            let before = index.sources.of(&existing.id);
+            let mut follower = existing.clone();
+            follower.steam_app_id = game.steam_app_id.or(follower.steam_app_id);
+            has_news = before.entry.as_ref() != Some(&texts);
+            before.follow(
+                &before.with_entry(texts.clone()),
+                &mut follower,
+                self.details.preference(),
+            );
+            shown = Texts::of(&follower);
+        }
+        let Texts {
+            description,
+            developers,
+            publishers,
+            genres,
+        } = shown;
         let (row, is_new) = match existing {
             None => (
                 GameRow {
@@ -1227,11 +1318,12 @@ impl Importer {
         Ok((
             if is_new {
                 Plan::New(row, profile)
-            } else if starts_to_follow && entry.changed.is_empty() {
+            } else if (starts_to_follow || has_news) && entry.changed.is_empty() {
                 Plan::Adopt(row)
             } else {
                 Plan::Update(row, profile)
             },
+            texts,
             entry,
         ))
     }

@@ -8,18 +8,17 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use gw_db::repo::games::{GameManager, MANAGED_CATALOG};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
 use super::auth::JsonBody;
+use super::game_images::with_image;
 use super::games::GameView;
 use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::catalog::add::{AddAllInput, JOB_NAME, Presence};
 use crate::catalog::collection::CatalogGame;
-use crate::catalog::images::StoredImages;
 use crate::catalog::link::Links;
 use crate::catalog::profiles::ProfileRules;
 use crate::client_ip::ClientIp;
@@ -173,16 +172,17 @@ async fn add(
     Authorized(authz, _): Authorized<verb::GameManage>,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<GameView>), ApiError> {
-    let rules = ProfileRules::from_settings(state.settings()?)?;
+    let settings = state.settings()?;
+    let rules = ProfileRules::from_settings(settings)?;
     let by = authz.account_id().map(str::to_owned);
     let catalog = state.current_catalog().await?;
     let entry = catalog
         .get(&id)
         .ok_or_else(|| ApiError::not_found("the catalog has no such game"))?;
     let row = Links::new(state.db()?, rules)
+        .with_settings(Some(settings))
         .add(&entry.link_target(), by.as_deref())
         .await?;
-    let manager = GameManager::linked(MANAGED_CATALOG, entry.id());
     state.game_images.request_run();
     state.auth.audit(
         AuditEvent::new("game.add_builtin", audit_actor(&authz))
@@ -193,10 +193,7 @@ async fn add(
                 crate::audit::summary::label(&row.name)
             )),
     );
-    Ok((
-        StatusCode::CREATED,
-        Json(GameView::new(row, &StoredImages::default(), manager)),
-    ))
+    Ok((StatusCode::CREATED, Json(with_image(&state, row).await?)))
 }
 
 /// What to add.

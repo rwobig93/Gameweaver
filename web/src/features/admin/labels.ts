@@ -29,6 +29,7 @@ const SETTING_NAMES: ReadonlyMap<string, string> = new Map([
 	["catalog.custom_minisign_pubkey", "Custom catalog public key"],
 	["catalog.custom_unsigned_url", "Custom catalog used without a signature"],
 	["catalog.custom_url", "Custom catalog address"],
+	["catalog.details_source", "Texts of games"],
 	["catalog.max_import_bytes", "Largest catalog import (bytes)"],
 	["catalog.overwrite_edited", "Take over games with an edited default profile"],
 	["catalog.public_export", "Public catalog export"],
@@ -81,7 +82,7 @@ const JOB_NAMES: ReadonlyMap<string, string> = new Map([
 	["commands.lease_expiry", "Requeue expired commands"],
 	["commands.retention", "Finished activity cleanup"],
 	["email.retention", "Email cleanup"],
-	["games.images", "Game images"],
+	["games.images", "Game images and texts"],
 	["hosts.enroll_tokens_cleanup", "Expired enrollment token cleanup"],
 	["hosts.metrics_retention", "Host metric history cleanup"],
 	["jobs.prune", "Job history cleanup"],
@@ -107,6 +108,7 @@ function sentence(parts: readonly string[]): string {
 
 /** Names for the values of a choice setting that do not read as one. */
 const OPTION_NAMES: ReadonlyMap<string, Readonly<Record<string, string>>> = new Map([
+	["catalog.details_source", { steam: "Steam first", catalog: "Game catalog first" }],
 	["catalog.source", { github: "GitHub", gitlab: "GitLab", custom: "Custom", off: "Off" }],
 ]);
 

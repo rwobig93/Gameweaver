@@ -40,6 +40,8 @@ const MAX_DESCRIPTION: usize = 4000;
 const MAX_LIST_ENTRIES: usize = 16;
 const MAX_LIST_ENTRY: usize = 100;
 const MAX_URL: usize = 512;
+/// Longest character reference that is resolved, with its `&` and `;`.
+const MAX_REFERENCE: usize = 10;
 const MAX_BUILD_ID: usize = 20;
 /// Most branches read of one app; the largest games have a few hundred.
 const MAX_BRANCHES: usize = 2000;
@@ -173,6 +175,71 @@ pub fn clean_text(raw: &str, max: usize, multiline: bool) -> String {
     kept.trim().chars().take(max).collect()
 }
 
+/// `html` as plain text: without its tags, with its character references resolved.
+pub fn plain_text(html: &str) -> String {
+    let mut text = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        text.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let is_tag =
+            rest[1..].starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!'));
+        if !is_tag {
+            text.push('<');
+            rest = &rest[1..];
+            continue;
+        }
+        let Some(end) = rest.find('>') else { break };
+        let name: String = rest[1..end]
+            .trim_start_matches('/')
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        if ["br", "p", "li"].contains(&name.to_ascii_lowercase().as_str()) {
+            text.push('\n');
+        }
+        rest = &rest[end + 1..];
+    }
+    text.push_str(rest);
+    unescape(&text)
+}
+
+/// `text` with the character references that Steam uses resolved, each one once.
+pub fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let end = rest.bytes().take(MAX_REFERENCE).position(|b| b == b';');
+        let found = end.and_then(|end| Some((referenced(&rest[1..end])?, end)));
+        // A `&` that starts no reference stands for itself.
+        let (found, end) = found.unwrap_or(('&', 0));
+        out.push(found);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character that the reference `name` stands for.
+fn referenced(name: &str) -> Option<char> {
+    let code = match name {
+        "amp" => return Some('&'),
+        "lt" => return Some('<'),
+        "gt" => return Some('>'),
+        "quot" => return Some('"'),
+        "apos" => return Some('\''),
+        "nbsp" => return Some(' '),
+        _ => name.strip_prefix('#')?,
+    };
+    let code = match code.strip_prefix(['x', 'X']) {
+        Some(hex) => u32::from_str_radix(hex, 16),
+        None => code.parse(),
+    };
+    char::from_u32(code.ok()?)
+}
+
 /// Paces requests: at most one per interval, across every caller of the client.
 #[derive(Debug)]
 struct Pacer {
@@ -204,6 +271,7 @@ pub struct SteamClient {
     net: NetClient,
     endpoints: SteamEndpoints,
     pacer: Arc<Pacer>,
+    backoff: fn(u32) -> Duration,
     progress: Progress,
     cancel: CancellationToken,
 }
@@ -223,6 +291,7 @@ impl SteamClient {
             net,
             endpoints,
             pacer: Arc::new(Pacer::new(REQUEST_INTERVAL)),
+            backoff: backoff_after,
             progress: Progress::detached(),
             cancel: CancellationToken::new(),
         }
@@ -236,6 +305,7 @@ impl SteamClient {
             net: self.net.clone(),
             endpoints: self.endpoints.clone(),
             pacer: Arc::clone(&self.pacer),
+            backoff: self.backoff,
             progress: progress.clone(),
             cancel: cancel.clone(),
         }
@@ -245,6 +315,13 @@ impl SteamClient {
     #[must_use]
     pub fn with_interval(mut self, interval: Duration) -> Self {
         self.pacer = Arc::new(Pacer::new(interval));
+        self
+    }
+
+    /// The same client waiting after the `n`th 429 as long as `backoff` says.
+    #[must_use]
+    pub fn with_backoff(mut self, backoff: fn(u32) -> Duration) -> Self {
+        self.backoff = backoff;
         self
     }
 
@@ -277,7 +354,7 @@ impl SteamClient {
                         return Err(SteamError::RateLimited);
                     }
                     tracing::warn!(attempt, "Steam rate limited the request; pausing");
-                    let pause = backoff_after(attempt);
+                    let pause = (self.backoff)(attempt);
                     self.progress.warn(&format!(
                         "Steam asks for fewer requests; waiting {} seconds",
                         pause.as_secs()
@@ -406,7 +483,7 @@ fn parse_store_details(body: &[u8], app_id: i64) -> Result<StoreLookup, SteamErr
         app_id,
         kind: clean_text(&data.kind, 32, false).to_lowercase(),
         name: clean_text(&data.name, MAX_APP_NAME, false),
-        description: clean_text(&data.short_description, MAX_DESCRIPTION, true),
+        description: clean_text(&plain_text(&data.short_description), MAX_DESCRIPTION, true),
         developers: clean_list(data.developers),
         publishers: clean_list(data.publishers),
         genres: clean_list(data.genres.into_iter().map(|g| g.description)),
@@ -543,7 +620,7 @@ mod tests {
     #[test]
     fn store_details_are_validated_and_cleaned() {
         let body = br#"{"10":{"success":true,"data":{"type":"Game","name":"A\u0007 Game",
-            "steam_appid":10,"short_description":"Line\nTwo <b>x</b>",
+            "steam_appid":10,"short_description":"Line\nTwo <b>x</b> &amp; 1 &lt; 2",
             "developers":["Dev"," "],"publishers":[],"genres":[{"description":"RPG"}],
             "platforms":{"windows":true,"mac":false,"linux":false}}}}"#;
         let Ok(StoreLookup::Found(found)) = parse_store_details(body, 10) else {
@@ -551,7 +628,7 @@ mod tests {
         };
         assert_eq!(found.kind, "game");
         assert_eq!(found.name, "A Game");
-        assert_eq!(found.description, "Line\nTwo <b>x</b>");
+        assert_eq!(found.description, "Line\nTwo x & 1 < 2");
         assert_eq!(found.developers, ["Dev"]);
         assert_eq!(found.genres, ["RPG"]);
         assert!(parse_store_details(body, 11).is_err());
@@ -568,6 +645,30 @@ mod tests {
         }
         for unusable in ["[1]", "null", "<html>"] {
             assert!(parse_store_details(unusable.as_bytes(), 10).is_err());
+        }
+    }
+
+    #[test]
+    fn markup_becomes_plain_text() {
+        for (html, text) in [
+            ("", ""),
+            ("one<br>two<BR/>three", "one\ntwo\nthree"),
+            ("<script>alert(1)</script>", "alert(1)"),
+            ("1 < 2 > 1 <3", "1 < 2 > 1 <3"),
+            ("cut <a href=", "cut <a href="),
+            ("<!-- x -->a", "a"),
+            (
+                "Tom &amp; Jerry&#39;s &#x22;\u{e9}&quot;",
+                "Tom & Jerry's \"\u{e9}\"",
+            ),
+            ("&amp;lt;b&amp;gt;", "&lt;b&gt;"),
+            ("&lt;b&gt;", "<b>"),
+            (
+                "a &unknown; b & c &#xD800; &#99999999999; &\u{e9}\u{e9}\u{e9}\u{e9}\u{e9};",
+                "a &unknown; b & c &#xD800; &#99999999999; &\u{e9}\u{e9}\u{e9}\u{e9}\u{e9};",
+            ),
+        ] {
+            assert_eq!(plain_text(html), text, "{html}");
         }
     }
 

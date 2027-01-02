@@ -92,6 +92,7 @@ The config file holds what the server needs before it can start: addresses, the 
 | `catalog.upstream_minisign_pubkey` | empty | Minisign public key (Ed25519 or SLH-DSA) the upstream bundles must be signed with; only an Admin can change it |
 | `catalog.source` | `github` | Where the [game catalog](catalog.md#choose-where-the-catalog-comes-from) comes from: `github` or `gitlab` (the public catalog; each stands in for the other), `custom` or `off`; only an Admin can change it |
 | `catalog.auto_add` | `true` | Add every game of the catalog that this server does not have, with each check of the catalog; games somebody removed stay away; only an Admin can change it; see [games are added by themselves](catalog.md#games-are-added-by-themselves) |
+| `catalog.details_source` | `steam` | Whose description, developers, publishers and genres win for games that follow a catalog and have a Steam app: `steam` or `catalog`; the other one fills the gaps, and edited texts stay; only an Admin can change it; see [texts from Steam](catalog.md#texts-from-steam) |
 | `catalog.custom_url` | empty | Address (https) of a GitHub or GitLab repository, or of a `.tar.gz` archive, for the `custom` source; only an Admin can change it; see [use your own catalog](catalog.md#use-your-own-catalog) |
 | `catalog.custom_branch` | `stable` | Branch of the custom repository; only an Admin can change it |
 | `catalog.custom_minisign_pubkey` | empty | Minisign public key the custom catalog must be signed with; only an Admin can change it |
@@ -107,7 +108,7 @@ The config file holds what the server needs before it can start: addresses, the 
 | `hosts.default_visibility` | `private` | `public` or `private`: the visibility a newly enrolled host starts with; see [hosts](hosts.md#sharing-and-limits) |
 | `ui.banner_top`, `ui.banner_bottom` | off | Banners above and below the page content; only an Admin can change them; see [administer the server](admin.md#banners) |
 | `steam.sync_enabled` | `false` | Add the Steam games with a dedicated server that this release knows, once a day; only an Admin can change it; see [Steam sync](games.md#steam-sync) |
-| `steam.images_enabled` | `true` | Fetch the default images of games with a Steam app id from Steam and keep a copy on this server; off keeps the copies already stored; only an Admin can change it; see [images](games.md#images) |
+| `steam.images_enabled` | `true` | Fetch the default images of games with a Steam app id, and the texts of those that follow a catalog, from Steam and keep a copy on this server; off keeps what is already stored; only an Admin can change it; see [images](games.md#images) |
 | `steam.excluded_name_patterns` | empty | Words or phrases; the Steam sync leaves out an entry whose name, game or server contains one; only an Admin can change it |
 | `profiles.max_file_bytes` | `10485760` | Largest profile document and raw config file, 1 KiB to 1 GiB; only an Admin can change it |
 | `profiles.auto_cleanup` | `true` | Delete shared profiles that allow it once unused for 30 days; see [profiles](profiles.md#automatic-cleanup) |

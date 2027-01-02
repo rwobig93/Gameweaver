@@ -4,11 +4,15 @@ import { api, apiTransport, unwrap } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/gen/schema";
 
-export type Game = components["schemas"]["GameView"];
+/** Where a text of a game comes from: a store, the entry the game follows, or somebody who wrote it here. */
+export type TextOrigin = "steam" | "catalog" | "edited";
+export type TextOrigins = Record<"description" | "developers" | "publishers" | "genres", TextOrigin | null>;
+/** `text_origins` is not in the generated schema yet. */
+export type Game = components["schemas"]["GameView"] & { text_origins?: TextOrigins | null };
 export type GameList = components["schemas"]["ListPage_GameView"];
 export type CreateGame = components["schemas"]["CreateGame"];
 export type GameChanges = components["schemas"]["PatchGame"];
-export type SavedGame = components["schemas"]["SavedGame"];
+export type SavedGame = components["schemas"]["SavedGame"] & Pick<Game, "text_origins">;
 export type ImageWarning = components["schemas"]["ImageWarning"];
 export type GameImage = components["schemas"]["GameImageView"];
 export type GameVersion = components["schemas"]["VersionView"];

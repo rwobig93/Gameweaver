@@ -154,6 +154,7 @@ Notification channels (`notifications/channels.rs`, `delivery.rs`, `webhook.rs`)
 
 - Every hop must be `https` without credentials or a port on an allowed host: Steam's image hosts for the defaults, `ui.allowed_image_hosts` for links. The guarded client follows no redirects by itself; `fetch.rs` follows at most 3 and applies the same rule to each
 - `net.allowed_private_hosts` applies to links only; the requests for the defaults never reach a private address
+- The same job reads the texts of games that follow a catalog from `store.steampowered.com`, with the client of the Steam sync. They are converted to plain text and cut to a length before they are stored (`catalog/steam/client.rs`)
 - File names in Steam's answer are checked to stay below the folder of that app before they become an address
 - A download or an upload is limited to 8 MiB, 8192 pixels per side and 16 megapixels. The format is decided by the content (PNG, JPEG or WebP), never by a name or a declared type, and the size is checked before any pixel is decoded (`media.rs`, shared with avatars). Of an animated file only the first picture is kept
 - Every picture is encoded again as a JPEG, so metadata and trailing data are gone. The original bytes are never stored or served

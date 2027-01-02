@@ -264,7 +264,33 @@ pub struct Settings {
     secrets: Arc<SecretStore>,
     events: Arc<EventBus>,
     forced: HashMap<&'static str, Value>,
-    loaded: RwLock<Loaded>,
+    loaded: Arc<RwLock<Loaded>>,
+}
+
+/// One setting of a running server, read anew each time, for code that outlives a borrow of
+/// [`Settings`] such as a transaction.
+#[derive(Clone)]
+pub struct LiveSetting {
+    key: &'static str,
+    loaded: Arc<RwLock<Loaded>>,
+}
+
+impl std::fmt::Debug for LiveSetting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("LiveSetting").field(&self.key).finish()
+    }
+}
+
+impl LiveSetting {
+    /// The value now, or `None` when it is no `T`.
+    pub fn get<T: FromSetting>(&self) -> Option<T> {
+        let loaded = self.loaded.read().unwrap_or_else(PoisonError::into_inner);
+        loaded
+            .snapshot
+            .values
+            .get(self.key)
+            .and_then(T::from_setting)
+    }
 }
 
 impl std::fmt::Debug for Settings {
@@ -298,7 +324,7 @@ impl Settings {
             secrets,
             events,
             forced,
-            loaded: RwLock::new(Loaded::default()),
+            loaded: Arc::new(RwLock::new(Loaded::default())),
         });
         settings.reload().await?;
         Ok(settings)
@@ -377,6 +403,16 @@ impl Settings {
                 key: key.to_owned(),
                 expected: std::any::type_name::<T>(),
             })
+    }
+
+    /// A handle on `key` that always reads the current value; `None` for an unknown or a
+    /// sensitive one.
+    pub fn live(&self, key: &str) -> Option<LiveSetting> {
+        let def = self.registry.get(key).filter(|def| !def.sensitive)?;
+        Some(LiveSetting {
+            key: def.key,
+            loaded: Arc::clone(&self.loaded),
+        })
     }
 
     /// The current value of the sensitive setting `key`, or `None` while it is unset.

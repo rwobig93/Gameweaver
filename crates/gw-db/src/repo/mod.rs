@@ -20,6 +20,7 @@ pub mod favorites;
 pub mod game_files;
 pub mod game_images;
 pub mod game_servers;
+pub mod game_steam_details;
 pub mod games;
 pub mod grants;
 pub mod host_allotment;

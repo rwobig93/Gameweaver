@@ -375,7 +375,7 @@ impl Applier {
             db: db.clone(),
             games: SqlGameRepo::new(db.clone()),
             records: SqlCatalogRepo::new(db.clone()),
-            links: Links::new(db, rules),
+            links: Links::new(db, rules).with_settings(settings),
             auth: Arc::clone(auth),
             overwrite: settings
                 .and_then(|s| s.get::<bool>(OVERWRITE_SETTING).ok())

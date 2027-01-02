@@ -22,7 +22,7 @@ use gw_db::Db;
 use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, SqlGameRepo};
 use gw_db::repo::profiles::{ProfileRepo, SqlProfileRepo};
 use gw_server::auth::{now, timestamp};
-use gw_server::catalog::export::{Exporter, Importer, RawBundle};
+use gw_server::catalog::export::{Exporter, ImportReport, Importer, RawBundle};
 use gw_server::catalog::upstream_job::{MinisignKey, UpstreamError, UpstreamSync};
 use gw_server::notifications::Notifier;
 use gw_server::settings::Settings;
@@ -335,6 +335,20 @@ async fn stored_definition(db: &Db, slug: &str) -> Value {
         .unwrap()
         .unwrap();
     serde_json::from_str(&profile.definition_json).unwrap()
+}
+
+/// Import `games` as the upstream of the server with `settings` does.
+pub(crate) async fn import_as_upstream(
+    db: &Db,
+    settings: Option<&Settings>,
+    games: &[Value],
+) -> ImportReport {
+    let raw = RawBundle::parse(bundle(games).to_string().as_bytes(), 1 << 20).unwrap();
+    Importer::from_settings(db.clone(), settings, false)
+        .upstream()
+        .import(raw, false)
+        .await
+        .unwrap()
 }
 
 async fn import_with(db: &Db, keep_extra_args: bool, games: &[Value]) {

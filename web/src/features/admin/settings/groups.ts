@@ -16,6 +16,7 @@ export const BANNER_KEYS: readonly string[] = ["ui.banner_top", "ui.banner_botto
 export const GAME_CATALOG_KEYS: readonly string[] = [
 	"catalog.source",
 	"catalog.auto_add",
+	"catalog.details_source",
 	"catalog.custom_url",
 	"catalog.custom_branch",
 	"catalog.custom_minisign_pubkey",

@@ -173,10 +173,9 @@ async fn find(state: &AppState, id: &str) -> Result<GameRow, ApiError> {
 }
 
 fn links(state: &AppState) -> Result<Links, ApiError> {
-    Ok(Links::new(
-        state.db()?,
-        ProfileRules::from_settings(state.settings()?)?,
-    ))
+    let settings = state.settings()?;
+    let rules = ProfileRules::from_settings(settings)?;
+    Ok(Links::new(state.db()?, rules).with_settings(Some(settings)))
 }
 
 /// Which entry to preview.

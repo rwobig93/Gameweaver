@@ -19,12 +19,13 @@ use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 
 use super::auth::JsonBody;
-use super::game_images::{GameImageView, SavedGame, with_images};
+use super::game_images::{GameImageView, SavedGame, with_image, with_images};
 use super::list::{ListDoc, ListPage, ListQuery, ListSpec, SortDir};
 use super::openapi::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
+use crate::catalog::details::{Details, Origins};
 use crate::catalog::games::{
     GameUsages, ImagePolicy, Slug, clean_description, clean_name, list_from_json, list_json,
     store_url,
@@ -120,6 +121,9 @@ pub struct GameView {
     /// The catalog entry the game follows; null for a local game.
     #[schema(required = true)]
     catalog_entry_id: Option<String>,
+    /// Where the texts of a game that follows a catalog come from; null for a local game.
+    #[schema(required = true)]
+    text_origins: Option<Origins>,
     /// Creation time.
     created_at: String,
     /// Last change.
@@ -127,9 +131,16 @@ pub struct GameView {
 }
 
 impl GameView {
-    /// The view of `row`, which `manager` manages, with its images among those in `images`.
-    pub fn new(row: GameRow, images: &StoredImages, manager: GameManager) -> Self {
+    /// The view of `row`, which `manager` manages, with its images among those in `images` and
+    /// the `origins` of its texts.
+    pub fn new(
+        row: GameRow,
+        images: &StoredImages,
+        manager: GameManager,
+        origins: Option<Origins>,
+    ) -> Self {
         Self {
+            text_origins: origins,
             managed_by: manager.managed_by,
             catalog_entry_id: manager.catalog_entry_id,
             cover_image: GameImageView::new(&row, ImageKind::Cover, images),
@@ -167,6 +178,10 @@ fn steam_id(what: &str, value: Option<i64>) -> Result<Option<i64>, ApiError> {
         Some(id) if id < 1 => Err(invalid(format!("{what}: must be a positive number"))),
         other => Ok(other),
     }
+}
+
+fn steam_ids(row: &GameRow) -> (Option<i64>, Option<i64>) {
+    (row.steam_app_id, row.steam_server_app_id)
 }
 
 async fn find(repo: &SqlGameRepo, id: &str) -> Result<GameRow, ApiError> {
@@ -255,7 +270,9 @@ async fn list(
         .list(&query)
         .await
         .map_err(ApiError::internal)?;
-    Ok(Json(params.page_of(with_images(db, rows).await?, total)))
+    Ok(Json(
+        params.page_of(with_images(&state, rows).await?, total),
+    ))
 }
 
 /// One game.
@@ -279,11 +296,7 @@ async fn get_one(
 ) -> Result<Json<GameView>, ApiError> {
     let db = state.db()?;
     let row = find(&SqlGameRepo::new(db.clone()), &id).await?;
-    with_images(db, vec![row])
-        .await?
-        .pop()
-        .map(Json)
-        .ok_or_else(|| ApiError::not_found("no such game"))
+    Ok(Json(with_image(&state, row).await?))
 }
 
 /// A game to add.
@@ -484,6 +497,53 @@ struct PatchGame {
 }
 
 impl PatchGame {
+    /// Write the fields that were sent to `row`, when every one of them is valid.
+    fn apply(&self, row: &mut GameRow, images: &ImagePolicy) -> Result<(), ApiError> {
+        if let Some(name) = &self.name {
+            row.name = clean_name(name).map_err(invalid)?;
+        }
+        if let Some(slug) = &self.slug {
+            row.slug = Slug::check(slug).map_err(invalid)?;
+        }
+        if let Some(text) = &self.description {
+            row.description = clean_description(text).map_err(invalid)?;
+        }
+        if self.steam_app_id.is_some() {
+            row.steam_app_id = steam_id("steam_app_id", self.steam_app_id)?;
+        }
+        if self.steam_server_app_id.is_some() {
+            row.steam_server_app_id = steam_id("steam_server_app_id", self.steam_server_app_id)?;
+        }
+        if let Some(flag) = self.supports_windows {
+            row.supports_windows = flag;
+        }
+        if let Some(flag) = self.supports_linux {
+            row.supports_linux = flag;
+        }
+        if self.supports_windows.is_some() || self.supports_linux.is_some() {
+            Systems::of(row).check().map_err(invalid)?;
+        }
+        if let Some(url) = &self.cover_image_url {
+            row.cover_image_url = images.image("cover_image_url", url).map_err(invalid)?;
+        }
+        if let Some(url) = &self.header_image_url {
+            row.header_image_url = images.image("header_image_url", url).map_err(invalid)?;
+        }
+        if let Some(url) = &self.store_url {
+            row.store_url = store_url(url).map_err(invalid)?;
+        }
+        if let Some(items) = &self.developers {
+            row.developers = list_json("developers", items).map_err(invalid)?;
+        }
+        if let Some(items) = &self.publishers {
+            row.publishers = list_json("publishers", items).map_err(invalid)?;
+        }
+        if let Some(items) = &self.genres {
+            row.genres = list_json("genres", items).map_err(invalid)?;
+        }
+        Ok(())
+    }
+
     fn is_empty(&self) -> bool {
         self.name.is_none()
             && self.slug.is_none()
@@ -532,6 +592,10 @@ fn changed_summary(before: &GameRow, after: &GameRow, sent: &[ImageKind]) -> Str
 
 /// Change a game. Needs `game.manage`.
 ///
+/// A description, developers, publishers or genres that are neither those of the catalog entry nor
+/// those of Steam are an edit, which no sync changes. Sending them empty brings the text of the
+/// source back in a game that follows a catalog.
+///
 /// Refused with 409 `game_system_in_use` when it takes away a system that hosts of the game's
 /// servers run, and with 409 `game_linked` when it changes the systems or Steam ids of a game
 /// that follows the catalog.
@@ -561,67 +625,12 @@ async fn patch(
 ) -> Result<Json<SavedGame>, ApiError> {
     let db = state.db()?.clone();
     let repo = SqlGameRepo::new(db.clone());
-    let mut row = find(&repo, &id).await?;
+    find(&repo, &id).await?;
     if body.is_empty() {
         return Err(invalid("send at least one field to change".into()));
     }
-    let original = row.clone();
-    let images = ImagePolicy::from_settings(Some(state.settings()?));
-    let before = (row.steam_app_id, row.steam_server_app_id);
-    if let Some(name) = &body.name {
-        row.name = clean_name(name).map_err(invalid)?;
-    }
-    if let Some(slug) = &body.slug {
-        row.slug = Slug::check(slug).map_err(invalid)?;
-    }
-    if let Some(text) = &body.description {
-        row.description = clean_description(text).map_err(invalid)?;
-    }
-    if body.steam_app_id.is_some() {
-        row.steam_app_id = steam_id("steam_app_id", body.steam_app_id)?;
-    }
-    if body.steam_server_app_id.is_some() {
-        row.steam_server_app_id = steam_id("steam_server_app_id", body.steam_server_app_id)?;
-    }
-    if let Some(flag) = body.supports_windows {
-        row.supports_windows = flag;
-    }
-    if let Some(flag) = body.supports_linux {
-        row.supports_linux = flag;
-    }
-    if body.supports_windows.is_some() || body.supports_linux.is_some() {
-        Systems::of(&row).check().map_err(invalid)?;
-    }
-    if let Some(url) = &body.cover_image_url {
-        row.cover_image_url = images.image("cover_image_url", url).map_err(invalid)?;
-    }
-    if let Some(url) = &body.header_image_url {
-        row.header_image_url = images.image("header_image_url", url).map_err(invalid)?;
-    }
-    if let Some(url) = &body.store_url {
-        row.store_url = store_url(url).map_err(invalid)?;
-    }
-    if let Some(items) = &body.developers {
-        row.developers = list_json("developers", items).map_err(invalid)?;
-    }
-    if let Some(items) = &body.publishers {
-        row.publishers = list_json("publishers", items).map_err(invalid)?;
-    }
-    if let Some(items) = &body.genres {
-        row.genres = list_json("genres", items).map_err(invalid)?;
-    }
-    let steam_ids_changed = (row.steam_app_id, row.steam_server_app_id) != before;
-    if (steam_ids_changed || Systems::of(&row) != Systems::of(&original))
-        && repo
-            .manager(&row.id)
-            .await
-            .map_err(ApiError::internal)?
-            .managed_by
-            == MANAGED_CATALOG
-    {
-        return Err(entry_decides("its systems and Steam ids"));
-    }
-    row.updated_at = timestamp(now());
+    let settings = state.settings()?;
+    let policy = ImagePolicy::from_settings(Some(settings));
     let sent: Vec<ImageKind> = [
         (ImageKind::Cover, body.cover_image_url.is_some()),
         (ImageKind::Header, body.header_image_url.is_some()),
@@ -629,32 +638,54 @@ async fn patch(
     .into_iter()
     .filter_map(|(kind, sent)| sent.then_some(kind))
     .collect();
-    let (write, update) = (repo.clone(), row.clone());
-    let (images, linked) = (SqlGameImageRepo::new(db.clone()), sent.clone());
-    db.tx(move |tx| {
-        Box::pin(async move {
-            for kind in linked {
-                if !kind.link(&update).is_empty() {
-                    images
-                        .delete_upload_in(tx, &update.id, kind.as_str())
-                        .await?;
+    let (games, details, linked) = (
+        repo.clone(),
+        Details::new(&db, Some(settings)),
+        sent.clone(),
+    );
+    let images = SqlGameImageRepo::new(db.clone());
+    let (original, row) = db
+        .tx(move |tx| {
+            Box::pin(async move {
+                // As it is now: a job may have written the game since the request came.
+                let manager = games.manager_in(tx, &id).await?;
+                let original = games.get_in(tx, &id).await?;
+                let mut row = original.clone();
+                if let Err(error) = body.apply(&mut row, &policy) {
+                    return Ok(Err(error));
                 }
-            }
-            write.update_in(tx, &update).await
+                if (steam_ids(&row) != steam_ids(&original)
+                    || Systems::of(&row) != Systems::of(&original))
+                    && manager.managed_by == MANAGED_CATALOG
+                {
+                    return Ok(Err(entry_decides("its systems and Steam ids")));
+                }
+                if manager.is_linked() {
+                    let sources = details.sources_in(tx, &id).await?;
+                    sources.follow(&sources, &mut row, details.preference());
+                }
+                row.updated_at = timestamp(now());
+                for kind in linked {
+                    if !kind.link(&row).is_empty() {
+                        images.delete_upload_in(tx, &row.id, kind.as_str()).await?;
+                    }
+                }
+                games.update_in(tx, &row).await?;
+                Ok(Ok((original, row)))
+            })
         })
-    })
-    .await
-    .map_err(write_error)?;
+        .await
+        .map_err(write_error)??;
     state.auth.audit(
         AuditEvent::new("game.update", audit_actor(&authz))
             .target("game", &row.id)
             .ip(ip.addr)
             .summary(changed_summary(&original, &row, &sent)),
     );
-    if steam_ids_changed {
+    if steam_ids(&row) != steam_ids(&original) {
         state.game_images.request_run();
     }
-    SavedGame::adopt(&state, find(&repo, &id).await?, &sent).await
+    SavedGame::adopt(&state, find(&repo, &row.id).await?, &sent).await
 }
 
 /// Remove a game. Refused with 409 while servers use it. No sync adds it again until somebody

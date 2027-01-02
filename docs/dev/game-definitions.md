@@ -607,7 +607,22 @@ Admins get one notice, not one per run: after 3 failed runs in a row, when the n
 - A game that follows an upstream, or that somebody unlinked, is left alone. This also holds when it was unlinked while the run was going on.
 - With `catalog.source` = `off` no game is linked by itself, not even a new one of the Steam sync. Admins can still link a game by hand.
 
-An entry sets the definition, the systems, the Steam ids and the version check. Its name, description, images and lists change only while the game still has what the last version of the entry said (`catalog/follow.rs`).
+An entry sets the definition, the systems, the Steam ids and the version check. Its name, images and store page change only while the game still has what the last version of the entry said (`catalog/follow.rs`). The other texts have two sources, see below.
+
+### Texts of a game
+
+The description, developers, publishers and genres of a game that follows a catalog come from its entry or, when it has a Steam app, from the Steam store. `catalog.details_source` (`steam` by default, or `catalog`) says which one wins; the other one fills what it leaves empty. `catalog/details.rs` holds the one rule, `Sources::follow`:
+
+- The last text of both sources is stored per game, so a change of the setting asks nobody. The settings route applies it with `Details::settle_all`, and every run of `games.images` does so first.
+- A field that is empty, or has a text that one of the sources has now or had before, takes the text of the winner. Any other text was written here and stays. So no flag says "edited", and clearing a field brings the source back.
+- The text of another Steam app than the game has now is no answer, but no edit either.
+- A game that follows no catalog is never changed or asked about. What is stored about it counts when it is linked.
+- Every writer (link, catalog sync, upstream import, `PATCH /api/v1/games/{id}`, the job, a change of the setting) locks the game with `GameRepo::manager_in`, and reads the setting (`Settings::live`) and both sources after that. So whoever comes last writes what holds by then. A new writer of these fields has to do the same.
+- `games.images` asks Steam after the images (`catalog/images/details.rs`): one request per app to `store.steampowered.com/api/appdetails`, games with servers first, again after 30 days. A 429 pauses it as in the Steam sync. When Steam gives no answer, the rest waits for the next run.
+- The answer is foreign input: size cap, plain text without tags, length limits. The web client shows it as text.
+- A bundle (`catalog/export.rs`) of a game that follows a catalog has the texts of the entry and the edits, never those of Steam. An upstream import follows the same rule as an entry.
+
+The migration `20270101130000` decides once for the games of earlier releases. A text that differs from the entry counts as Steam's only when nobody can have written it: an audit event from before the game still exists, so retention removed nothing about it; no `game.create` of it and no import by a person since; and every `game.update` of it names its fields, without this one. In any other case the text counts as an edit until a source says the same.
 
 ### Games that are added
 
@@ -616,7 +631,7 @@ An entry sets the definition, the systems, the Steam ids and the version check. 
 - An entry has a game when one follows it, has its Steam server app, or has its slug, in this order (`Presence`, also behind `added` in the list). A game that only has the slug and another source or app is another game: the entry is not added, and the run names the clash.
 - A game that somebody deleted stays away (`catalog_dismissed`, [database.md](database.md)). `steam.sync` and `catalog.upstream` respect that too. `include_removed` brings back what was deleted before the run was asked for, not what is deleted while it goes on.
 - `Links::add_missing` looks and adds in one transaction per game, which starts with the lock of `catalog_dismissed`. So a run may stop after any game, two runs or a delete at the same time lead to no second game, and a game that cannot be added leaves nothing behind.
-- A sync writes one audit entry `catalog.add_games` and one notification for all new games. Games get their images from one run of `games.images`. When Steam gives no answer, that run is repeated after an hour, at most 6 times in a row.
+- A sync writes one audit entry `catalog.add_games` and one notification for all new games. Games get their images and the texts from Steam from one run of `games.images`. When Steam gives no answer, that run is repeated after an hour, at most 6 times in a row.
 - `catalog.sync` also starts at the first start of an installation that never synced (`start_first_sync`, not on the demo server) and when `catalog.auto_add` is turned on.
 
 An unlinked game without a Steam app whose slug was changed no longer names its entry, so the entry is added again.

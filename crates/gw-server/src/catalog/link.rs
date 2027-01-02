@@ -23,6 +23,7 @@ use gw_db::repo::game_files::{GameFileRepo, SqlGameFileRepo, VersionCheckRow};
 use gw_db::repo::game_servers::{
     GameServerRepo, GameServerRow, HOST_PROFILE_OLDER, HostProfile, SqlGameServerRepo,
 };
+use gw_db::repo::game_steam_details::{SqlSteamDetailsRepo, SteamDetailsRepo};
 use gw_db::repo::games::{GameManager, GameRepo, GameRow, MANAGED_CATALOG, SqlGameRepo};
 use gw_db::repo::grants::SqlGrantRepo;
 use gw_db::repo::licenses::{GameLicenseRepo, SqlGameLicenseRepo};
@@ -37,6 +38,7 @@ use gw_gamedef::{
 };
 
 use super::collection::{Catalog, CatalogGame};
+use super::details::{Chosen, Preference};
 use super::entry::{CheckedEntry, Entry};
 use super::follow::Followed;
 use super::profiles::{ProfileLayers, ProfileRules, game_linked, stored_overlay};
@@ -52,6 +54,7 @@ use crate::servers::config::host_os;
 use crate::servers::host_profile::{definition_hash, paths_before_records, process_hash};
 use crate::servers::ports::{AddedPorts, PortFiller};
 use crate::servers::service::ServerService;
+use crate::settings::Settings;
 
 /// Name of the shared profile that takes the local differences.
 const LOCAL_PROFILE_NAME: &str = "Local changes";
@@ -403,6 +406,7 @@ impl Plan {
         mut before: Snapshot,
         target: &LinkTarget,
         cause: &Cause,
+        prefer: Preference,
         rules: ProfileRules,
     ) -> Result<Self, ApiError> {
         let at = timestamp(now());
@@ -614,6 +618,7 @@ impl Plan {
         let followed = before.followed.after(
             target,
             matches!(cause, Cause::Update),
+            prefer,
             Systems {
                 windows: runs(Os::Windows),
                 linux: runs(Os::Linux),
@@ -688,6 +693,8 @@ pub struct Links {
     records: SqlCatalogRepo,
     licenses: SqlGameLicenseRepo,
     dismissed: SqlDismissedRepo,
+    steam: SqlSteamDetailsRepo,
+    chosen: Chosen,
 }
 
 /// What came of an entry that a job wanted to add.
@@ -718,7 +725,16 @@ impl Links {
             records: SqlCatalogRepo::new(db.clone()),
             licenses: SqlGameLicenseRepo::new(db.clone()),
             dismissed: SqlDismissedRepo::new(db.clone()),
+            steam: SqlSteamDetailsRepo::new(db.clone()),
+            chosen: Chosen::default(),
         }
+    }
+
+    /// Take the source of the texts that wins from `settings`.
+    #[must_use]
+    pub fn with_settings(mut self, settings: Option<&Settings>) -> Self {
+        self.chosen = Chosen::of(settings);
+        self
     }
 
     async fn snapshot(&self, tx: &mut Tx, game_id: &str) -> Result<Snapshot, DbError> {
@@ -741,6 +757,7 @@ impl Links {
                 game: self.games.get_in(tx, game_id).await?,
                 check: self.files.check_in(tx, game_id).await?,
                 record: self.records.game_in(tx, game_id).await?,
+                steam: self.steam.get_in(tx, game_id).await?,
             },
             default: self.profiles.default_for_game_in(tx, game_id).await?,
             overlays: self.profiles.overlays_of_game_in(tx, game_id).await?,
@@ -929,10 +946,12 @@ impl Links {
         }
         let before = self.snapshot(tx, &game.id).await?;
         // Nothing is written yet, so an error may end the transaction normally.
-        let plan = match Plan::new(game, before, target, cause, self.rules).and_then(|plan| {
+        let prefer = self.chosen.now();
+        let planned = Plan::new(game, before, target, cause, prefer, self.rules).and_then(|plan| {
             approve(&plan.outcome)?;
             Ok(plan)
-        }) {
+        });
+        let plan = match planned {
             Ok(plan) => plan,
             Err(error) => return Ok(Err(error)),
         };

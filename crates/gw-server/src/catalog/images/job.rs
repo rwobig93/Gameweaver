@@ -15,7 +15,8 @@ const TIMEOUT: Duration = Duration::from_mins(35);
 /// The run ends by itself before [`TIMEOUT`], so a large catalog is no failure.
 const WORK_TIME: Duration = Duration::from_mins(30);
 
-/// Keeps the server's copies of the game images up to date.
+/// Keeps the server's copies of the game images, and of what Steam says about the games, up to
+/// date.
 pub struct RefreshGameImages {
     db: gw_db::Db,
     settings: Option<Arc<Settings>>,
@@ -41,7 +42,7 @@ impl Job for RefreshGameImages {
     }
 
     fn description(&self) -> &'static str {
-        "Fetch missing and old game images and keep copies on this server; the defaults come from Steam while steam.images_enabled is on"
+        "Fetch missing and old game images and keep copies on this server; the defaults and the texts of catalog games come from Steam while steam.images_enabled is on"
     }
 
     fn schedule(&self) -> Schedule {

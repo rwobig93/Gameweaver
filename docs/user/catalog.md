@@ -28,7 +28,7 @@ A game with a license shows a link to it. You accept it for each server, and Gam
 
 Gameweaver adds every game of the catalog that you do not have, at its first start and with each daily check. Admins get one notice that names the new games
 
-- A game on the **Games** page costs nothing: Gameweaver checks for versions of a game and downloads its files only once the game has a server. Only the pictures of Steam games are fetched
+- A game on the **Games** page costs nothing: Gameweaver checks for versions of a game and downloads its files only once the game has a server. Only the pictures and [texts](#texts-from-steam) of Steam games are fetched
 - No license is accepted for you
 - Games you made or changed stay as they are. When one of them has the Steam app id of a server in the catalog, or the same short name, no second game is added
 - A game you [delete](games.md#remove-a-game) stays away
@@ -62,6 +62,33 @@ An example with Minecraft. You make a shared profile **Family** that sets the me
 | RCON port | The port Gameweaver assigned | not set | not set | The assigned port |
 
 A catalog update reaches `Creative` for every setting that neither **Family** nor the server sets. The catalog never writes to the shared profile or to the server's own settings. How to edit them is in [profiles](profiles.md)
+
+## Texts from Steam
+
+Two sources describe a game that follows the catalog and has a Steam app: its catalog entry and its Steam store page. By default the text of Steam shows. This is about the description, developers, publishers and genres. The name, the systems and everything a server needs always come from the catalog
+
+An Admin chooses the source with **Texts of games** in the **Game catalog** section of **Admin > Settings**. A change applies at once
+
+| Choice | What a game shows |
+| --- | --- |
+| **Steam first** (default) | The text of Steam. The text of the catalog shows until Steam answered, and where Steam has none |
+| **Game catalog first** | The text of the catalog. The text of Steam shows where the entry has none |
+
+- A text you write with **Edit game** stays, whatever the source says later. To get the text of the source back, empty the field and choose **Save**
+- **Source of the texts** on the page of a game says where each text comes from
+- A text you write that is the same as the one of a source counts as the text of that source
+- Gameweaver asks Steam once per game, and again after 30 days. When Steam asks for fewer requests, the rest waits. Nothing is asked while [**Steam images enabled**](games.md#control-image-downloads) is off
+- A game you unlinked or made yourself keeps its texts
+
+### After the update to 0.5.0
+
+Games that follow the catalog change to the text of Steam where they show the text of the catalog. Where a game shows another text, Gameweaver looks up in **Admin > Audit** whether somebody may have written it. If so, the text stays, also when this cannot be ruled out:
+
+- The audit entries from the time the game was added are gone, by default after 365 days
+- The game was added by hand, or somebody imported a file after it was added
+- Somebody changed the game with version 0.1.0 or 0.2.0, which did not record what changed
+
+To let such a game follow a source, empty the field and choose **Save**. To keep the texts of the catalog for all games, choose **Game catalog first**, or set `GW_SETTING__CATALOG__DETAILS_SOURCE=catalog` before the update
 
 ## Updates
 
@@ -115,6 +142,8 @@ The public catalog is signed. A copy whose signature or files do not match is no
 Your games keep working. Gameweaver uses the last catalog it downloaded, or the definitions that came with its release, whichever is newer. So an upgrade can bring newer definitions
 
 Set **Game catalog source** to **Off** to stop the download attempts. With **Off**, no game is added or starts to follow the catalog by itself. You can still [add all games](#add-all-games-at-once) that came with your release and [link a game](#link-and-unlink-a-game) by hand. You can also serve a catalog yourself as a [custom source](#use-your-own-catalog)
+
+Turn off [**Steam images enabled**](games.md#control-image-downloads) too, so that Gameweaver does not ask Steam for pictures and texts
 
 ## Use your own catalog
 

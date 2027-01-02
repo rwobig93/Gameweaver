@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use gw_db::DbError;
 use gw_db::repo::catalog_dismissed::{DismissedRepo, EntryKeys, SqlDismissedRepo};
+use gw_db::repo::game_steam_details::{SqlSteamDetailsRepo, SteamDetailsRepo, SteamDetailsRow};
 use gw_db::repo::games::{GameQuery, GameRepo, GameRow, GameSort, GameVersionRow, SqlGameRepo};
 use gw_db::repo::profiles::{KIND_DEFAULT, ProfileRepo, ProfileRow, SqlProfileRepo};
 use gw_gamedef::{Definition, SCHEMA_VERSION};
@@ -27,7 +28,7 @@ use super::servers::{KnownServer, ServerList};
 use crate::auth::{now, timestamp};
 use crate::catalog::collection::CatalogGame;
 use crate::catalog::games::{MAX_NAME, Slug, list_json};
-use crate::catalog::images::GameImages;
+use crate::catalog::images::{self, GameImages};
 use crate::catalog::link::{LinkTarget, Links};
 use crate::catalog::profiles::{DEFAULT_MAX_FILE_BYTES, ProfileRules};
 use crate::catalog::repo_sync::store::{CatalogStore, Selection};
@@ -411,7 +412,7 @@ impl SteamCatalog {
                 .and_then(|c| c.by_server_app(candidate.known.server_app_id))
                 .map(CatalogGame::link_target);
             let keys = keys_of(candidate.known.server_app_id);
-            match self.import(&repo, &candidate, entry, keys).await {
+            match Box::pin(self.import(&repo, &candidate, entry, keys)).await {
                 Ok(Import::Here) => report.existing += 1,
                 Ok(Import::Removed) => report.removed += 1,
                 Ok(Import::Added) => {
@@ -470,12 +471,22 @@ impl SteamCatalog {
         game: &GameRow,
         systems: Systems,
     ) -> Result<(), DbError> {
-        let (repo, mut row) = (repo.clone(), game.clone());
-        row.supports_windows = systems.windows;
-        row.supports_linux = systems.linux;
-        row.updated_at = timestamp(now());
+        let (repo, id) = (repo.clone(), game.id.clone());
         self.db
-            .tx(move |tx| Box::pin(async move { repo.update_in(tx, &row).await }))
+            .tx(move |tx| {
+                Box::pin(async move {
+                    // As it is now: others write it too.
+                    repo.manager_in(tx, &id).await?;
+                    let mut row = repo.get_in(tx, &id).await?;
+                    if Systems::of(&row).any() {
+                        return Ok(());
+                    }
+                    row.supports_windows = systems.windows;
+                    row.supports_linux = systems.linux;
+                    row.updated_at = timestamp(now());
+                    repo.update_in(tx, &row).await
+                })
+            })
             .await
     }
 
@@ -531,7 +542,7 @@ impl SteamCatalog {
             game_id: row.id.clone(),
             version: info.build_id.clone(),
             build_id: info.build_id.clone(),
-            detected_at: at,
+            detected_at: at.clone(),
             source: "steam".to_owned(),
             notes: String::new(),
             is_current: true,
@@ -542,12 +553,38 @@ impl SteamCatalog {
             .as_deref()
             .and_then(|s| ProfileRules::from_settings(s).ok())
             .unwrap_or_else(|| ProfileRules::with_limit(DEFAULT_MAX_FILE_BYTES));
-        let links = Links::new(&self.db, rules);
+        let links = Links::new(&self.db, rules).with_settings(self.settings.as_deref());
+        // So a text of Steam is never taken for one that somebody wrote.
+        let steam = has_page.then(|| SteamDetailsRow {
+            game_id: row.id.clone(),
+            steam_app_id: known.game_app_id,
+            description: row.description.clone(),
+            developers: row.developers.clone(),
+            publishers: row.publishers.clone(),
+            genres: row.genres.clone(),
+            fetched_at: Some(at.clone()),
+            failures: 0,
+            next_attempt_at: images::later(jiff::Timestamp::now(), images::REFRESH_AFTER),
+        });
         for attempt in 0..2 {
-            let (repo, game, version, profile, links, entry, profiles, dismissed, keys) = (
+            let (
+                repo,
+                game,
+                version,
+                steam,
+                details,
+                profile,
+                links,
+                entry,
+                profiles,
+                dismissed,
+                keys,
+            ) = (
                 repo.clone(),
                 row.clone(),
                 version.clone(),
+                steam.clone(),
+                SqlSteamDetailsRepo::new(self.db.clone()),
                 profile.clone(),
                 links.clone(),
                 entry.clone(),
@@ -574,6 +611,9 @@ impl SteamCatalog {
                         repo.create_in(tx, &game).await?;
                         if let Some(version) = &version {
                             repo.record_version_in(tx, version).await?;
+                        }
+                        if let Some(steam) = &steam {
+                            details.put_in(tx, steam).await?;
                         }
                         if let Some(entry) = &entry {
                             match links.link_in(tx, &game, entry).await? {

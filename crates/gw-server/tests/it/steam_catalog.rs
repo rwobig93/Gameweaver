@@ -17,6 +17,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use gw_db::repo::game_steam_details::{SqlSteamDetailsRepo, SteamDetailsRepo};
 use gw_db::repo::games::{GameRepo, GameRow, SqlGameRepo};
 use gw_db::repo::job_runs::SqlJobRunRepo;
 use gw_db::repo::notifications::{NotificationRepo, SqlNotificationRepo};
@@ -412,6 +413,8 @@ async fn the_sync_adds_one_game_per_listed_server() {
         );
 
         let games = all_games(&db).await;
+        // So the next run of `games.images` need not ask about them.
+        let asked = SqlSteamDetailsRepo::new(db.clone()).all().await.unwrap();
         let of = |name: &str| games.iter().find(|g| g.name == name).unwrap();
         let hosted = of("Counter-Strike 2");
         assert_eq!(hosted.steam_app_id, hosted.steam_server_app_id);
@@ -421,7 +424,8 @@ async fn the_sync_adds_one_game_per_listed_server() {
             "Valheim",
         ] {
             let game = of(name);
-            assert_eq!(game.description, "A <b>fine</b> game");
+            assert_eq!(game.description, "A fine game", "plain text");
+            assert!(asked.iter().any(|row| row.game_id == game.id), "{name}");
             assert_eq!(game.genres, r#"["Survival"]"#);
             assert_eq!(game.latest_version, "111");
             // The links belong to admins; the Steam images are the default without one.

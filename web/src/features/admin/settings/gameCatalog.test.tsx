@@ -40,6 +40,7 @@ function Harness({ source, onChange }: { source: string; onChange: (key: string,
 	const entries = [
 		setting("catalog.source", source),
 		setting("catalog.auto_add", true),
+		setting("catalog.details_source", "steam"),
 		setting("catalog.custom_url", "https://example.test/games"),
 		setting("catalog.custom_minisign_pubkey", ""),
 		setting("catalog.custom_unsigned_url", ""),
@@ -70,6 +71,7 @@ describe("GameCatalogSection", () => {
 		expect(screen.getByText("0123456789ab")).toBeInTheDocument();
 		expect(screen.queryByText("field catalog.custom_url")).not.toBeInTheDocument();
 		expect(screen.getByText("field catalog.auto_add")).toBeInTheDocument();
+		expect(screen.getByText("field catalog.details_source")).toBeInTheDocument();
 		expect(await axeViolations()).toEqual([]);
 		await userEvent.click(screen.getByRole("button", { name: "Sync now" }));
 		expect(run).toHaveBeenCalledWith("catalog.sync");

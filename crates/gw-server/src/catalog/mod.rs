@@ -6,6 +6,7 @@ pub mod add;
 pub mod builtin;
 pub mod checks;
 pub mod collection;
+pub mod details;
 pub mod discovery;
 pub mod entry;
 pub mod export;
@@ -59,4 +60,5 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
     upstream_job::register_settings(registry);
     repo_sync::register_settings(registry);
     add::register_settings(registry);
+    details::register_settings(registry);
 }

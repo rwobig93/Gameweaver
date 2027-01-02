@@ -12,7 +12,7 @@ use crate::settings::{SettingDef, SettingKind, Settings, SettingsRegistry};
 pub const SYNC_ENABLED_SETTING: &str = "steam.sync_enabled";
 /// Setting holding the phrases that leave a listed server out.
 pub const EXCLUDED_PATTERNS_SETTING: &str = "steam.excluded_name_patterns";
-/// Setting that lets the server fetch the default game images from Steam.
+/// Setting that lets the server fetch the default images and the texts of games from Steam.
 pub const IMAGES_ENABLED_SETTING: &str = "steam.images_enabled";
 
 /// Register the Steam settings.
@@ -42,7 +42,7 @@ pub fn register_settings(registry: &mut SettingsRegistry) {
         SettingDef::boolean(
             IMAGES_ENABLED_SETTING,
             true,
-            "Fetch the default images of games with a Steam app id from Steam and keep a copy on this server; off keeps the copies already stored",
+            "Fetch the default images of games with a Steam app id, and the texts of those that follow a catalog, from Steam and keep a copy on this server; off keeps what is already stored",
         )
         .admin_only(),
     );

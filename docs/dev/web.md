@@ -393,6 +393,7 @@ The public pages live in `features/auth/` with thin route files under `routes/`;
 - `features/games/catalogApi.ts` (`CatalogApi`) holds the calls. `AddFromCatalogDialog` (Games page), `CatalogLinkSection` (game page) and `CatalogUpdatesNotice` (both) are the pages' parts; `Untested.tsx` supplies the mark, also used by the games grid and table and the create wizard. `AddAllGames` is the button with the question that starts `catalog.add_all`; the dialog and the settings section share it
 - `features/admin/settings/GameCatalogSection` shows the catalog settings with the state from `GET /api/v1/catalog/status`; `catalog.custom_unsigned_url` has no field of its own, the confirmation writes it
 - A default profile of a game with `managed_by` `catalog` or `upstream` renders read only with `FromCatalogNotice`
+- `GameDetail` names the source of each text from `text_origins` and shows texts of Steam and the catalog as plain text. Only the text of a local game and an edited one may hold the markup of the store, which `SafeRichText` cleans
 - `features/servers/MissingProgramOffer` offers a found program from a pending discovery report
 - `features/shell/useCan` hides controls the signed-in account would be refused; tests pass a session to `renderWithApp`
 

@@ -21,6 +21,7 @@ use super::upload::{MULTIPART_OVERHEAD, read_file};
 use crate::app::AppState;
 use crate::audit::AuditEvent;
 use crate::auth::{now, timestamp};
+use crate::catalog::details::{Chosen, StoredSources};
 use crate::catalog::images::fetch::{ImageError, MAX_DOWNLOAD_BYTES};
 use crate::catalog::images::{
     self, CustomType, ImageKind, ImageSource, LinkProblem, Shown, StoredImages,
@@ -151,31 +152,39 @@ impl SavedGame {
             .await
             .map_err(ApiError::internal)?;
         Ok(Json(Self {
-            game: with_image(db, game).await?,
+            game: with_image(state, game).await?,
             image_warnings: problems.into_iter().map(ImageWarning::from).collect(),
         }))
     }
 }
 
-/// The views of `games` with their images.
-pub async fn with_images(db: &Db, games: Vec<GameRow>) -> Result<Vec<GameView>, ApiError> {
+/// The views of `games` with their images and where their texts come from.
+pub async fn with_images(state: &AppState, games: Vec<GameRow>) -> Result<Vec<GameView>, ApiError> {
+    let db = state.db()?;
     let ids: Vec<String> = games.iter().map(|game| game.id.clone()).collect();
     let stored = StoredImages::load(db, &ids)
         .await
         .map_err(ApiError::internal)?;
     let mut managers = Links::managers(db).await?;
+    let sources = StoredSources::load(db, Some(&ids))
+        .await
+        .map_err(ApiError::internal)?;
+    let prefer = Chosen::of(state.settings.as_deref()).now();
     Ok(games
         .into_iter()
         .map(|game| {
             let manager = managers.remove(&game.id).unwrap_or_else(GameManager::local);
-            GameView::new(game, &stored, manager)
+            let origins = manager
+                .is_linked()
+                .then(|| sources.of(&game.id).origins(&game, prefer));
+            GameView::new(game, &stored, manager, origins)
         })
         .collect())
 }
 
 /// The view of one game with its images.
-async fn with_image(db: &Db, game: GameRow) -> Result<GameView, ApiError> {
-    with_images(db, vec![game])
+pub async fn with_image(state: &AppState, game: GameRow) -> Result<GameView, ApiError> {
+    with_images(state, vec![game])
         .await?
         .pop()
         .ok_or_else(|| ApiError::internal(anyhow::anyhow!("the game has no view")))
@@ -357,7 +366,7 @@ async fn put_image(
             )),
     );
     let (game, _) = find(db, &game.id, kind.as_str()).await?;
-    Ok(Json(with_image(db, game).await?))
+    Ok(Json(with_image(&state, game).await?))
 }
 
 /// Remove the uploaded file or the link of an image, so the game shows the image from Steam again
@@ -411,5 +420,5 @@ async fn delete_image(
         );
     }
     let (game, _) = find(db, &game.id, kind.as_str()).await?;
-    Ok(Json(with_image(db, game).await?))
+    Ok(Json(with_image(&state, game).await?))
 }

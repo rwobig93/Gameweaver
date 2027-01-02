@@ -104,6 +104,8 @@ ALLOW="$(
 ^crates/gw-server/catalog/(games/.*|steam/servers)\.json$ .*
 # Names and hashes of third-party packages
 (^|/)(Cargo\.lock|pnpm-lock\.yaml)$ .*
+# The audit action as release 0.1.0 stored it
+^crates/gw-db/(migrations/(sqlite|postgres)/20270101130000_game_steam_details\.sql|tests/it/game_steam_details_repo\.rs)$ catalogue\.import
 # License texts
 (^|/)LICENSE$|^packaging/licenses/[a-z-]*\.txt$ .*
 # Keys and signatures: base64 can spell anything

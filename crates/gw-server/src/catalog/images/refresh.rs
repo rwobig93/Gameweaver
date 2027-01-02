@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::fetch::ImageError;
 use super::{GameImages, ImageKind, ImageSource, REFRESH_AFTER, Target, later};
+use crate::catalog::details::Details;
 use crate::catalog::games::GameUsages;
 use crate::catalog::steam::client::{IMAGE_BATCH, SteamError, StoreImages};
 use crate::catalog::steam::settings::IMAGES_ENABLED_SETTING;
@@ -27,7 +28,7 @@ use crate::settings::Settings;
 /// Downloads at once.
 const CONCURRENCY: usize = 3;
 /// Downloads without an answer in a row after which Steam counts as unreachable.
-const GIVE_UP_AFTER: usize = 3;
+pub(super) const GIVE_UP_AFTER: usize = 3;
 /// Files without a row are kept this long, so a copy written during a run survives it.
 const SWEEP_AGE: Duration = Duration::from_hours(1);
 
@@ -49,11 +50,11 @@ pub struct RefreshRun<'a> {
 }
 
 impl RefreshRun<'_> {
-    fn stopped(&self) -> bool {
+    pub(super) fn stopped(&self) -> bool {
         self.cancel.is_cancelled() || Instant::now() >= self.deadline
     }
 
-    fn steam_enabled(&self) -> bool {
+    pub(super) fn steam_enabled(&self) -> bool {
         self.settings
             .and_then(|s| s.get::<bool>(IMAGES_ENABLED_SETTING).ok())
             .unwrap_or(true)
@@ -75,7 +76,9 @@ pub struct RefreshReport {
     pub removed: usize,
     /// Why the run could not do everything, when it could not.
     pub trouble: Option<String>,
-    /// Steam gave no answer about some images, so another run soon may get them.
+    /// Steam apps whose texts were read.
+    pub details: usize,
+    /// Steam gave no answer about some images or texts, so another run soon may get them.
     pub unanswered: bool,
 }
 
@@ -86,6 +89,9 @@ impl fmt::Display for RefreshReport {
             "{} images stored, {} unchanged, {} not available, {} failed, {} removed",
             self.stored, self.unchanged, self.absent, self.failed, self.removed
         )?;
+        if self.details > 0 {
+            write!(f, "; texts of {} games read", self.details)?;
+        }
         match &self.trouble {
             Some(trouble) => write!(f, "; {trouble}"),
             None => Ok(()),
@@ -95,10 +101,10 @@ impl fmt::Display for RefreshReport {
 
 /// How far a run got; shared by its steps.
 #[derive(Debug, Default)]
-struct Progress {
-    report: RefreshReport,
+pub(super) struct Progress {
+    pub(super) report: RefreshReport,
     /// Steam's image hosts or store do not answer.
-    steam_down: bool,
+    pub(super) steam_down: bool,
     /// The app info mirror does not answer.
     mirror_down: bool,
     silent: usize,
@@ -110,15 +116,15 @@ struct Progress {
 }
 
 impl Progress {
-    fn trouble(&mut self, text: String) {
+    pub(super) fn trouble(&mut self, text: String) {
         if let Some(log) = &self.log {
             log.warn(&text);
         }
         self.report.trouble.get_or_insert(text);
     }
 
-    /// Count `n` images as done with the result `key`.
-    fn done(&self, key: &'static str, n: usize) {
+    /// Count `n` images or texts as done with the result `key`.
+    pub(super) fn done(&self, key: &'static str, n: usize) {
         if let Some(log) = &self.log {
             log.count(key, n);
             log.advance(n);
@@ -135,8 +141,10 @@ struct Download {
 }
 
 impl GameImages {
-    /// Bring every copy up to date.
+    /// Bring every copy up to date, and with them the texts from Steam.
     pub async fn refresh(&self, run: &RefreshRun<'_>) -> anyhow::Result<RefreshReport> {
+        // The setting may have changed while the server was off.
+        Details::new(run.db, run.settings).settle_all().await?;
         let games = all_games(run.db).await?;
         let first = GameUsages::with_servers().await?;
         let repo = SqlGameImageRepo::new(run.db.clone());
@@ -196,6 +204,9 @@ impl GameImages {
                     .await?;
             }
         }
+
+        self.refresh_details(run, &games, &first, &mut progress)
+            .await?;
 
         // Read the rows before the files: a copy stored in between is recent and stays.
         let keep = repo

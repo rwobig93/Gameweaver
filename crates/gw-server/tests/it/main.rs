@@ -53,6 +53,7 @@ mod discovery_api;
 mod docs_sync;
 mod email_smtp;
 mod fuzz_corpus;
+mod game_details;
 mod game_files_api;
 mod game_images;
 mod games_api;

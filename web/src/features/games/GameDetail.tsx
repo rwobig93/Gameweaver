@@ -10,7 +10,7 @@ import { useBreadcrumbs } from "@/features/shell/Breadcrumbs";
 import { describeError } from "@/lib/api/describeError";
 import { queryKeys } from "@/lib/api/keys";
 import { downloadJson } from "@/lib/download";
-import { type Game, gamesApi } from "./api";
+import { type Game, gamesApi, type TextOrigin, type TextOrigins } from "./api";
 import { CatalogLinkSection } from "./CatalogLinkSection";
 import { CatalogUpdatesNotice } from "./CatalogUpdatesNotice";
 import { EditGameDialog } from "./EditGameDialog";
@@ -18,6 +18,22 @@ import { SteamSyncActions } from "./SteamSyncActions";
 import { VersionCheckForm } from "./VersionCheckForm";
 import { VersionFilesDialog } from "./VersionFilesDialog";
 import { VersionTable } from "./VersionTable";
+
+const ORIGINS: readonly [TextOrigin, string][] = [
+	["steam", "Steam"],
+	["catalog", "Game catalog"],
+	["edited", "Edited here"],
+];
+
+/** The texts by where they come from, such as "Steam (description, genres), Game catalog (publishers)". */
+function textSources(origins: TextOrigins): string {
+	return ORIGINS.map(([origin, label]) => {
+		const fields = Object.entries(origins).filter(([, from]) => from === origin);
+		return fields.length > 0 ? `${label} (${fields.map(([field]) => field).join(", ")})` : "";
+	})
+		.filter((part) => part !== "")
+		.join(", ");
+}
 
 export interface GameDetailProps {
 	gameId: string;
@@ -87,11 +103,15 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 
 	const data = game.data;
 	const steam = data.source_kind === "steam";
+	const origin = data.text_origins?.description;
+	// A text that somebody wrote or an earlier release stored may have the markup of the store
+	const markup = steam && origin !== "steam" && origin !== "catalog";
 	const facts: KeyValueItem[] = [
 		{ label: "Latest version", value: data.latest_version || "unknown" },
 		{ label: "Developers", value: data.developers.join(", ") },
 		{ label: "Publishers", value: data.publishers.join(", ") },
 		{ label: "Genres", value: data.genres.join(", ") },
+		{ label: "Source of the texts", value: data.text_origins ? textSources(data.text_origins) : "" },
 		{ label: "Steam app id", value: data.steam_app_id === null ? "" : String(data.steam_app_id) },
 		{ label: "Dedicated server app id", value: data.steam_server_app_id === null ? "" : String(data.steam_server_app_id) },
 		{
@@ -133,7 +153,7 @@ export function GameDetail({ gameId, onDeleted }: GameDetailProps) {
 
 			{data.description ? (
 				<Section title="Description">
-					{steam ? <SafeRichText source={data.description} profile="store-description" format="html" /> : <Text>{data.description}</Text>}
+					{markup ? <SafeRichText source={data.description} profile="store-description" format="html" /> : <Text>{data.description}</Text>}
 				</Section>
 			) : null}
 

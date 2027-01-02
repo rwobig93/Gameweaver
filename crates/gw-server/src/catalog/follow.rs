@@ -3,15 +3,18 @@
 //! The systems, the Steam ids and the version check belong to the entry. Whether the check runs
 //! is a local choice, and so is a download it may do on its own once somebody turned that off.
 //! The descriptive fields stay editable: a field follows the entry as long as it says what the
-//! last version of the entry said, and a value somebody chose here stays.
+//! last version of the entry said, and a value somebody chose here stays. For some of them Steam
+//! has a say too, see [`super::details`].
 
 use gw_db::repo::catalog::GameCatalogRow;
 use gw_db::repo::game_files::VersionCheckRow;
+use gw_db::repo::game_steam_details::SteamDetailsRow;
 use gw_db::repo::games::GameRow;
 use gw_gamedef::Difference;
 use serde::{Deserialize, Serialize};
 
 use super::checks::CheckedGame;
+use super::details::{Preference, Sources, Texts};
 use super::link::LinkTarget;
 use super::manual::version_check::{CheckSetup, VersionCheckConfig};
 use super::repo_sync::apply::released;
@@ -61,6 +64,8 @@ pub struct Followed {
     pub check: Option<VersionCheckRow>,
     /// What it got from its entry so far.
     pub record: Option<GameCatalogRow>,
+    /// What Steam says about it.
+    pub steam: Option<SteamDetailsRow>,
 }
 
 impl Followed {
@@ -71,6 +76,7 @@ impl Followed {
         &self,
         target: &LinkTarget,
         update: bool,
+        prefer: Preference,
         used: Systems,
         at: &str,
         lost: &mut Vec<Difference>,
@@ -87,7 +93,6 @@ impl Followed {
         let old = applied.clone().unwrap_or_default();
         for (field, was, new) in [
             (&mut game.name, &old.name, &next.name),
-            (&mut game.description, &old.description, &next.description),
             (
                 &mut game.cover_image_url,
                 &old.cover_image_url,
@@ -99,12 +104,8 @@ impl Followed {
                 &next.header_image_url,
             ),
             (&mut game.store_url, &old.store_url, &next.store_url),
-            (&mut game.developers, &old.developers, &next.developers),
-            (&mut game.publishers, &old.publishers, &next.publishers),
-            (&mut game.genres, &old.genres, &next.genres),
         ] {
-            let unset = field.is_empty() || field == "[]";
-            if unset || (applied.is_some() && field == was) {
+            if field.is_empty() || (applied.is_some() && field == was) {
                 field.clone_from(new);
             }
         }
@@ -126,6 +127,17 @@ impl Followed {
         if target.entry.steam_app_id.is_some() {
             game.steam_app_id = target.entry.steam_app_id;
         }
+        let before = Sources {
+            entry: self.record.as_ref().and_then(Texts::of_entry),
+            steam: self.steam.clone(),
+        };
+        let now = before.with_entry(Texts {
+            description: next.description.clone(),
+            developers: next.developers.clone(),
+            publishers: next.publishers.clone(),
+            genres: next.genres.clone(),
+        });
+        before.follow(&now, &mut game, prefer);
         if game != self.game {
             at.clone_into(&mut game.updated_at);
         }
@@ -178,6 +190,7 @@ impl Followed {
             game,
             check,
             record: Some(record),
+            steam: self.steam.clone(),
         }
     }
 }

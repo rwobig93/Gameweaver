@@ -81,6 +81,11 @@ pub trait CatalogRepo: Send + Sync {
     ) -> impl Future<Output = Result<(), DbError>> + Send;
     /// The rows of every game that has one, by game id.
     fn games(&self) -> impl Future<Output = Result<Vec<GameCatalogRow>, DbError>> + Send;
+    /// The rows of the games with one of `ids`.
+    fn for_games(
+        &self,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<GameCatalogRow>, DbError>> + Send;
     /// The row of one game.
     fn game(
         &self,
@@ -141,6 +146,11 @@ mod sql {
         "SELECT ",
         game_columns!(),
         " FROM game_catalog ORDER BY game_id"
+    );
+    pub const GAMES_IN: &str = concat!(
+        "SELECT ",
+        game_columns!(),
+        " FROM game_catalog WHERE game_id IN ("
     );
     pub const GAME: &str = concat!(
         "SELECT ",
@@ -234,6 +244,27 @@ impl CatalogRepo for SqlCatalogRepo {
         Ok(match &self.db {
             Db::Sqlite(p) => sqlx::query_as(sql::GAMES).fetch_all(&p.reader).await?,
             Db::Postgres(p) => sqlx::query_as(sql::GAMES).fetch_all(&p.pool).await?,
+        })
+    }
+
+    async fn for_games(&self, ids: &[String]) -> Result<Vec<GameCatalogRow>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks: Vec<String> = (1..=ids.len()).map(|n| format!("${n}")).collect();
+        let text = format!("{}{})", sql::GAMES_IN, marks.join(", "));
+        macro_rules! run {
+            ($pool:expr) => {{
+                let mut query = sqlx::query_as(sqlx::AssertSqlSafe(text));
+                for id in ids {
+                    query = query.bind(id);
+                }
+                query.fetch_all($pool).await?
+            }};
+        }
+        Ok(match &self.db {
+            Db::Sqlite(p) => run!(&p.reader),
+            Db::Postgres(p) => run!(&p.pool),
         })
     }
 

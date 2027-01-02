@@ -14,6 +14,8 @@ import { IMAGE_KINDS, imageError, useGameImages } from "./useGameImages";
 
 const LINK_FIELD = { cover: "coverUrl", header: "headerUrl" } as const;
 const STORED_LINK = { cover: "cover_image_url", header: "header_image_url" } as const;
+/** What an empty field does in a game that follows a catalog. */
+const SOURCE_RETURNS = "Empty brings the text of the source back";
 const IMAGE = { cover: "cover_image", header: "header_image" } as const;
 
 /** What a save could not do, or could only do in part. */
@@ -142,6 +144,7 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 	const [outcome, setOutcome] = useState<Outcome | null>(null);
 	const images = useGameImages();
 	const steam = base.source_kind === "steam";
+	const listHint = base.text_origins ? `Separated by commas. ${SOURCE_RETURNS}` : "Separated by commas";
 	const set = (patch: Partial<Draft>) => setDraft((previous) => ({ ...previous, ...patch }));
 
 	const changes = changesOf(base, draft);
@@ -284,6 +287,7 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 							maxLength={4000}
 							rows={3}
 							value={draft.description}
+							hint={base.text_origins ? SOURCE_RETURNS : undefined}
 							onChange={(e) => set({ description: e.target.value })}
 						/>
 						<TextField
@@ -320,19 +324,9 @@ export function EditGameDialog({ game, trigger }: EditGameDialogProps) {
 								/>
 							))}
 						</div>
-						<TextField
-							label="Developers"
-							value={draft.developers}
-							hint="Separated by commas"
-							onChange={(e) => set({ developers: e.target.value })}
-						/>
-						<TextField
-							label="Publishers"
-							value={draft.publishers}
-							hint="Separated by commas"
-							onChange={(e) => set({ publishers: e.target.value })}
-						/>
-						<TextField label="Genres" value={draft.genres} hint="Separated by commas" onChange={(e) => set({ genres: e.target.value })} />
+						<TextField label="Developers" value={draft.developers} hint={listHint} onChange={(e) => set({ developers: e.target.value })} />
+						<TextField label="Publishers" value={draft.publishers} hint={listHint} onChange={(e) => set({ publishers: e.target.value })} />
+						<TextField label="Genres" value={draft.genres} hint={listHint} onChange={(e) => set({ genres: e.target.value })} />
 						<SystemsField
 							linux={draft.linux}
 							windows={draft.windows}

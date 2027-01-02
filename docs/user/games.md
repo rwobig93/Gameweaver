@@ -102,8 +102,8 @@ To go back to the Steam image, choose **Use the Steam image**. A game without on
 
 ### Control image downloads
 
-- **Steam images enabled** (setting `steam.images_enabled`, on by default): off stops all requests for default images and keeps the copies. Turn it off on a server without internet access. If you leave it on, one line a day in the server log is the only sign
-- The **Game images** job (`games.images`) runs every day, after a sync, an import or an added game, and when the server starts. It checks a copy again after 30 days
+- **Steam images enabled** (setting `steam.images_enabled`, on by default): off stops all requests for default images and for the [texts of games](catalog.md#texts-from-steam), and keeps what is stored. Turn it off on a server without internet access. If you leave it on, one line a day in the server log is the only sign
+- The **Game images and texts** job (`games.images`) runs every day, after a sync, an import or an added game, and when the server starts. It checks a copy again after 30 days
 - Downloaded copies take at most 512 MiB. After that no more are added; games with servers come first. Uploaded files do not count
 - `gw-server backup` does not include downloaded copies. The server fetches them again after a restore
 - An upgrade removes the image links that an earlier Steam sync stored, because those images are now the default
@@ -130,7 +130,7 @@ It then runs once a day. A Steam game page also has **Sync Steam catalog** for a
 
 To leave out entries, add words to **Excluded name patterns** (empty by default). An entry is left out when its name, the game's name or the server's name contains one of them
 
-The sync reads from `store.steampowered.com` and `api.steamcmd.net`, a third-party service not run by Valve. It sends app ids, no account data. The default images also need `api.steampowered.com` and Steam's image hosts
+The sync reads from `store.steampowered.com` and `api.steamcmd.net`, a third-party service not run by Valve. It sends app ids, no account data. Also without the sync, the default images need `api.steampowered.com` and Steam's image hosts, and the [texts of catalog games](catalog.md#texts-from-steam) need `store.steampowered.com`
 
 ### Why a game is missing
 
@@ -146,7 +146,7 @@ Gameweaver gets game definitions from the signed public [game catalog](catalog.m
 
 ## Sharing catalogs
 
-One Gameweaver can run the Steam sync and feed others. A shared bundle holds game details and default profiles, not servers, hosts, files or secrets
+One Gameweaver can run the Steam sync and feed others. A shared bundle holds game details and default profiles, not servers, hosts, files or secrets. Of a game that follows a catalog it has the texts of the catalog and those you wrote, not the ones from Steam
 
 To let others read yours without an account, turn on **Public catalog export**. Imports keep your own images, leave games alone that follow a catalog and, unless you may manage settings, remove extra launch arguments
 
@@ -156,7 +156,7 @@ To let others read yours without an account, turn on **Public catalog export**. 
 2. Set **Upstream catalog URL** (`https` only). It is imported daily
 3. To check signatures, set **Upstream catalog public key**, a minisign key. A bad signature imports nothing and notifies admins
 
-The import adds new games and updates the ones it finds here, by the Steam app ID or the short name. From then on they follow the upstream and their default profile is read only. Games that follow the catalog, and games you unlinked, stay as they are
+The import adds new games and updates the ones it finds here, by the Steam app ID or the short name. From then on they follow the upstream and their default profile is read only. Games that follow the catalog, and games you unlinked, stay as they are. Texts you wrote stay, and [texts from Steam](catalog.md#texts-from-steam) apply to these games too
 
 When the upstream moves the saves or other files of a game that has servers here, its new default profile is held back and admins are notified. It is taken once the game has no servers. To use it anyway, unlink the game and import it from a file
 
