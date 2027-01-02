@@ -308,6 +308,11 @@ async fn on_finished(service: &ServerService, done: &Finished) {
         Ok(open) if open.contains(&done.command_id) => {
             settle_profile(service, &done.command_id).await;
         }
+        Ok(_) if done.state != states::SUCCEEDED => {
+            if let Err(error) = service.start_given_up(&done.command_id).await {
+                tracing::warn!(%error, command = %done.command_id, "cannot read a command that did not succeed");
+            }
+        }
         Ok(_) => {}
         Err(error) => {
             tracing::warn!(%error, "cannot list the definitions on their way to hosts");

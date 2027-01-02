@@ -822,6 +822,8 @@ pub(crate) struct Host {
     pub(crate) woven: FakeWoven,
     handle: gw_server::woven::listener::ListenerHandle,
     pub(crate) id: String,
+    /// Generation of the newest desired state heard.
+    newest: u64,
 }
 
 impl Host {
@@ -846,7 +848,12 @@ impl Host {
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        Self { woven, handle, id }
+        Self {
+            woven,
+            handle,
+            id,
+            newest: 0,
+        }
     }
 
     pub(crate) async fn close(self, world: &World) {
@@ -897,7 +904,8 @@ impl Host {
     }
 
     /// Go through what the host gets, with every sync answered at once, until `done` is content
-    /// with the last desired state and the commands that wait for an answer.
+    /// with the newest desired state and the commands that wait for an answer. Like Woven, it
+    /// ignores a state older than one it has.
     async fn heard(
         &mut self,
         done: impl Fn(Option<&DesiredServer>, &[(Uuid, CommandKind)]) -> bool,
@@ -905,9 +913,16 @@ impl Host {
         let (mut desired, mut open) = (None, Vec::new());
         while !done(desired.as_ref(), &open) {
             let command = self.woven.command().await;
-            if let CommandKind::DesiredStateSync { servers, .. } = command.kind {
+            if let CommandKind::DesiredStateSync {
+                servers,
+                generation,
+            } = command.kind
+            {
                 finish(&mut self.woven, command.command_id).await;
-                desired = servers.into_iter().next();
+                if generation > self.newest {
+                    self.newest = generation;
+                    desired = servers.into_iter().next();
+                }
             } else {
                 self.woven.ack(command.command_id).await;
                 open.push((command.command_id, command.kind));
@@ -957,6 +972,41 @@ async fn the_desired_state_names_a_start_with_a_profile_until_it_has_ended() {
         wait_until_current(world, &server).await;
         let states = world.app.state.woven.as_ref().unwrap().desired_states();
         states.changed(&host.id).await.unwrap();
+        host.heard(|desired, _| settled(desired)).await;
+        host.close(world).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_behind_which_an_update_waits_is_not_waited_for_once_it_is_canceled() {
+    with_each_backend(|db, _| async move {
+        let source = linked(&db).await;
+        let world = &source.world;
+        let mut host = Host::connect(world, "0.3.0", true).await;
+        let server = insert_server(&db, &host.id, &plain(), None).await;
+        let post = async |path: String, body: Option<Value>| {
+            let (status, body) = admin(world)(Method::POST, &path, body).await;
+            assert!(status.is_success(), "{path}: {status} {body}");
+            body
+        };
+        // The backup goes on, so the start stays in the queue.
+        let path = format!("/api/v1/servers/{server}/backups");
+        post(path, Some(json!({}))).await;
+        loop {
+            let command = host.woven.command().await;
+            if matches!(command.kind, CommandKind::BackupCreate { .. }) {
+                host.woven.ack(command.command_id).await;
+                break;
+            }
+            finish(&mut host.woven, command.command_id).await;
+        }
+        let start = post(format!("/api/v1/servers/{server}/start"), None).await;
+        host.heard(|desired, _| desired.is_some_and(|d| d.start_pending))
+            .await;
+        host.act(world, &server, "update").await;
+        let id = start["activity_id"].as_str().unwrap();
+        post(format!("/api/v1/activity/{id}/cancel"), None).await;
         host.heard(|desired, _| settled(desired)).await;
         host.close(world).await;
     })
@@ -1041,10 +1091,17 @@ fn other_process(entry: &mut Value) {
     entry["definition"]["resources"][2]["items"][2]["value"] = json!("catalog");
 }
 
+/// Wait until the host has the current profile and the server knows how the command that brought it
+/// ended. A server whose profile did not change is current before.
 pub(crate) async fn wait_until_current(world: &World, server: &str) {
+    let servers = SqlGameServerRepo::new(world.db().clone());
     for _ in 0..200 {
         let config = effective(world, server).await;
-        if config["update_needed"] == false && config["applies_at_start"] == false {
+        let known = servers.host_profile(server).await.unwrap();
+        if config["update_needed"] == false
+            && config["applies_at_start"] == false
+            && known.sent_profile_command_id.is_none()
+        {
             return;
         }
         tokio::time::sleep(std::time::Duration::from_millis(30)).await;

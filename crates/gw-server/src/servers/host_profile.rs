@@ -38,6 +38,7 @@
 use std::collections::BTreeSet;
 
 use axum::http::StatusCode;
+use gw_db::DbError;
 use gw_db::repo::catalog::{CatalogRepo, SqlCatalogRepo};
 use gw_db::repo::commands::{self as states, CommandRepo, CommandRow};
 use gw_db::repo::game_servers::{
@@ -687,6 +688,18 @@ impl ServerService {
             self.desired_changed(&row.host_id).await;
         }
         Ok(None)
+    }
+
+    /// Tell the host not to wait for `command` any longer when it is a start that did not succeed.
+    /// [`Self::settle_profile`] does so only for the last command that carries a definition, and an
+    /// update asked for while the start was queued takes that place.
+    pub(super) async fn start_given_up(&self, command: &str) -> Result<(), DbError> {
+        if let Some(row) = self.commands().repo().get(command).await?
+            && is_start(&row.kind)
+        {
+            self.desired_changed(&row.host_id).await;
+        }
+        Ok(())
     }
 
     /// The configuration to send before a start, or `None` when the host keeps the whole old

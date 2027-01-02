@@ -4,12 +4,14 @@
 
 use crate::{authz, harness, woven_session, woven_support};
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gw_protocol::command::{CommandKind, DesiredServer};
 use gw_server::servers::desired_state::{DesiredStateSource, DesiredStates, SourceFuture};
 use harness::with_each_backend;
+use tokio::sync::Notify;
 use uuid::Uuid;
 use woven_session::{FakeWoven, Identity, WAIT, hello, serve, stop};
 use woven_support::rig;
@@ -28,6 +30,28 @@ impl DesiredStateSource for Source {
         self.asked.lock().unwrap().push(host_id.to_owned());
         let servers = self.servers.lock().unwrap().clone();
         Box::pin(std::future::ready(Ok(servers)))
+    }
+}
+
+/// A source that hands over what it read late, when `slow` is set.
+#[derive(Debug, Default)]
+struct SlowSource {
+    source: Source,
+    slow: AtomicBool,
+    read: Notify,
+    go_on: Notify,
+}
+
+impl DesiredStateSource for SlowSource {
+    fn host_servers<'a>(&'a self, host_id: &'a str) -> SourceFuture<'a> {
+        Box::pin(async move {
+            let servers = self.source.host_servers(host_id).await;
+            if self.slow.swap(false, Ordering::SeqCst) {
+                self.read.notify_one();
+                self.go_on.notified().await;
+            }
+            servers
+        })
     }
 }
 
@@ -117,6 +141,38 @@ async fn nothing_is_sent_without_a_source_or_without_servers() {
         states.register_source(Arc::new(Source::default()));
         assert_eq!(states.changed(&identity.host_id).await.unwrap().len(), 0);
         assert_eq!(next_sync(&mut fake, QUIET).await, None);
+        fake.close().await;
+        stop(&world, handle).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_state_read_before_a_change_never_passes_for_the_newer_one() {
+    with_each_backend(|db, _| async move {
+        let (world, _) = rig(db).await;
+        let (port, handle) = serve(&world).await;
+        let states = desired_states(&world);
+        let slow = Arc::new(SlowSource::default());
+        *slow.source.servers.lock().unwrap() = vec![desired(1, true)];
+        states.register_source(Arc::clone(&slow) as Arc<dyn DesiredStateSource>);
+        let identity = Identity::enroll(&world, 43).await;
+        let mut fake = FakeWoven::connect(port, &identity, hello("0.1.0")).await;
+        next_sync(&mut fake, WAIT).await.expect("a sync on connect");
+
+        slow.slow.store(true, Ordering::SeqCst);
+        let (sync, host) = (Arc::clone(&states), identity.host_id.clone());
+        let late = tokio::spawn(async move { sync.changed(&host).await.unwrap().len() });
+        slow.read.notified().await;
+        *slow.source.servers.lock().unwrap() = vec![desired(1, false)];
+        assert_eq!(states.changed(&identity.host_id).await.unwrap().len(), 1);
+        slow.go_on.notify_one();
+        assert_eq!(late.await.unwrap(), 1);
+
+        let one = next_sync(&mut fake, WAIT).await.expect("a sync");
+        let other = next_sync(&mut fake, WAIT).await.expect("another sync");
+        let newest = if one.1 > other.1 { one } else { other };
+        assert_eq!(newest.0, [desired(1, false)], "Woven keeps the newest");
         fake.close().await;
         stop(&world, handle).await;
     })

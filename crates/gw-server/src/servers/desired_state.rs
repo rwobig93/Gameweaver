@@ -104,8 +104,10 @@ impl DesiredStates {
         let Some(source) = self.source() else {
             return Ok(Vec::new());
         };
-        let servers = source.host_servers(host_id).await?;
+        // Taken before the read: two syncs can run at once, and a state read before a change must
+        // not pass for newer than the one read after it.
         let generation = self.next_generation();
+        let servers = source.host_servers(host_id).await?;
         let mut rows = Vec::new();
         for servers in servers.chunks(MAX_LIST_ITEMS) {
             let kind = CommandKind::DesiredStateSync {
